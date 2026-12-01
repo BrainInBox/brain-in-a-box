@@ -752,13 +752,13 @@ jobs:
           if ($hook -ne "$env:LOCALAPPDATA\Programs\Python\Python314\python.exe") { throw "the hooks run $hook" }
           $v = & $hook -c "import sys; print(sys.version.split()[0])"
           if ($v -ne '3.14.10') { throw "Python $v" }
-          # Git 2.56.0.4, put there after the runner's was taken away; a new process finds it.
+          # Git 2.56.1, put there after the runner's was taken away; a new process finds it.
           $proof = Get-Content "$env:RUNNER_TEMP\sans-git.json" -Raw | ConvertFrom-Json
           $git = @("$env:ProgramFiles\Git\cmd\git.exe", "$env:LOCALAPPDATA\Programs\Git\cmd\git.exe") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
           if (-not $git) { throw 'no git.exe where Find-Git looks' }
           if ((Get-Item -LiteralPath (Split-Path -Parent $git)).CreationTimeUtc -lt [DateTimeOffset]::FromUnixTimeSeconds($proof.fin_epoch).UtcDateTime) { throw "$git was there before" }
           $gv = & $git --version
-          if ($gv -ne 'git version 2.56.0.windows.4') { throw "git: $gv" }
+          if ($gv -ne 'git version 2.56.1.windows.1') { throw "git: $gv" }
           $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
           if (-not (Get-Command git -CommandType Application -ErrorAction SilentlyContinue)) { throw 'a new process does not find git' }
           # What its absence cost on 2026-10-22: the vault's history, Git Bash for Claude Code, gbrain.
@@ -770,12 +770,12 @@ jobs:
           foreach ($l in "> installeur officiel : Python 3.14.10 (x64) https://www.python.org/ftp/python/3.14.10/python-3.14.10-amd64.exe`r`ninstalleur officiel : code 0",
                          "> Python : $hook (installeur officiel)",
                          "> winget : sa source est en panne, Git non installe par winget",
-                         "> installeur officiel : Git 2.56.0.4 (x64) https://github.com/git-for-windows/git/releases/download/v2.56.0.windows.4/Git-2.56.0.4-64-bit.exe`r`ninstalleur officiel : code 0",
+                         "> installeur officiel : Git 2.56.1 (x64) https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.1/Git-2.56.1-64-bit.exe`r`ninstalleur officiel : code 0",
                          "> winget : sa source est en panne, Obsidian non installe par winget") {
             if (-not $log.Contains($l)) { throw "install.log does not say: $l" }
           }
           if ($log -notmatch '(?m)^> Git : .+\\git\.exe \(installeur officiel\)\r?$') { throw 'install.log does not say Git came from its official installer' }
-          foreach ($l in "winget : sa source ne s'ouvre pas, je la mets a jour", 'Python 3.14.10 : installeur officiel', 'Git 2.56.0.4 : installeur officiel',
+          foreach ($l in "winget : sa source ne s'ouvre pas, je la mets a jour", 'Python 3.14.10 : installeur officiel', 'Git 2.56.1 : installeur officiel',
                          '[OK] git (', '[!]  Obsidian non installe (optionnel') {
             if (-not $out.Contains($l)) { throw "the install did not say: $l" }
           }
