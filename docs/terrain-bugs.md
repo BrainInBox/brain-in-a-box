@@ -132,3 +132,37 @@ Une entrée :
 - Correctif : #37 (`newline=""` partout où l'octet compte).
 - Test de non-régression : le job `windows` de `test.yml` lance `engine/tests`.
 - Catégorie à surveiller : fins de ligne.
+
+## 2026-11-10 · Windows · Les installeurs officiels épinglés de Git et Python avaient 14 jours de retard
+- Symptôme : terrain des 2026-11-08 et 2026-11-09, `job / epingles-failure` (OS `windows`) :
+  Git for Windows 2.56.0.4 (sorti le 2026-10-26) et Python 3.14.10 (sorti le 2026-10-25) dépassaient les
+  14 jours, `install.ps1` épinglait encore 2.56.0.2 et 3.14.8.
+- Cause : deux nouvelles versions en amont ; personne n'avait monté `$OFFICIAL_INSTALLERS`. Pas un bug du
+  code : la garde a fait son travail.
+- Pourquoi les tests ne l'avaient pas vu : ils l'ont vu, c'est le rôle de `.github/ci/epingles.py` (avertissement
+  avant 14 jours, rouge après).
+- Correctif : PR `claude/terrain-epingles-git-python` (version, URL et SHA-256 x64 et ARM64 dans `install.ps1`,
+  versions attendues par `install-ps1-secours.ps1` et `test.yml`). Empreintes Python : page de version de
+  python.org et son API, identiques au fichier téléchargé. Empreintes Git : le fichier téléchargé et le
+  manifeste winget `Git.Git` 2.56.0.4 (microsoft/winget-pkgs), identiques ; l'API GitHub et les notes de
+  version de git-for-windows n'étaient pas lisibles depuis la session de l'agent : à vérifier à la relecture.
+- Test de non-régression : le job `epingles` de `terrain.yml` (rouge avant, vert après) ; `windows-winget-casse`
+  de `test.yml` lance les nouveaux installeurs.
+- Catégorie à surveiller : dépendances en amont, épingles.
+
+## 2026-12-01 · Windows · La PR des épingles avait vieilli et oubliait deux contrôles
+- Symptôme : terrain du 2026-11-30, toujours `job / epingles-failure` : Git for Windows 2.56.1 (2026-11-10)
+  dépasse les 14 jours, alors que la PR de l'entrée précédente épinglait 2.56.0.4. Les jobs `linux` et `hooks`
+  de cette PR étaient rouges : deux contrôles de `install-ps1-secours.ps1` cherchaient encore « Git 2.56.0.2 ».
+- Cause : une nouvelle version en amont pendant que la PR attendait sa relecture, et deux lignes de la PR
+  non montées. Le contrôle des épingles de `install-ps1-secours.ps1` construisait le tag d'une version à trois
+  nombres en `v2.56.windows.1` au lieu de `v2.56.1.windows.1` : il aurait refusé la première épingle d'une
+  version de Git (`.windows.1`, que `epingles.py` écrit sans quatrième nombre).
+- Pourquoi les tests ne l'avaient pas vu : jamais épinglé une première version de Git jusqu'ici ; les jobs
+  rouges de la PR ne bloquaient rien tant qu'elle attendait.
+- Correctif : PR `claude/terrain-epingles-git-python` (Git 2.56.1 : SHA-256 du fichier téléchargé et du
+  manifeste winget `Git.Git` 2.56.1, identiques ; l'API GitHub et les notes de version de git-for-windows ne
+  sont pas lisibles depuis la session de l'agent : à vérifier à la relecture). 2.56.1.2, sortie le 2026-11-30,
+  n'a pas encore deux sources : avertissement seulement.
+- Test de non-régression : `install-ps1-secours.ps1`, « pins: Git 2.56.1 » (rouge avec l'ancien calcul du tag).
+- Catégorie à surveiller : dépendances en amont, épingles.
