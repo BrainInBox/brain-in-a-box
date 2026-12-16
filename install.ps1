@@ -278,11 +278,11 @@ function Winget-Install($id, $label) {
 # tableau de ses notes de version ; pour Python, sa page sur python.org et l'API de python.org.
 $OFFICIAL_INSTALLERS = @{
     "Git" = @{
-        Version = "2.56.1"
-        x64 = @("https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.1/Git-2.56.1-64-bit.exe",
-                "c330c72e10b408cc39994bfefdb63542b0d93d21699325c3e0bd874af8a5a559")
-        arm64 = @("https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.1/Git-2.56.1-arm64.exe",
-                  "6fe770b534a459d1158011e6ec0cd8390a3bcf44e542bee9e9a650310e111234")
+        Version = "2.56.1.2"
+        x64 = @("https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/Git-2.56.1.2-64-bit.exe",
+                "4666c08263a3d9e2b2631cc27a4b4b4fac67ce9815470b8fe10219dc09bd8b1f")
+        arm64 = @("https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/Git-2.56.1.2-arm64.exe",
+                  "5ff5bb442ad5cfead030b4a3e490dc7e7d74b83f3a6b1ed85c8e66529c36cbff")
         # Inno Setup, sans fenetre ni message. Il ne demande jamais les droits admin (PrivilegesRequired=none)
         # et ignore /CURRENTUSER (aucun PrivilegesRequiredOverridesAllowed) : sans droits admin il va dans le
         # profil (%LOCALAPPDATA%\Programs\Git), lance d'un PowerShell administrateur dans Program Files, pour

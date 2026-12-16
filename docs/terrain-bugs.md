@@ -166,3 +166,19 @@ Une entrée :
   n'a pas encore deux sources : avertissement seulement.
 - Test de non-régression : `install-ps1-secours.ps1`, « pins: Git 2.56.1 » (rouge avec l'ancien calcul du tag).
 - Catégorie à surveiller : dépendances en amont, épingles.
+
+## 2026-12-16 · Windows · Git for Windows 2.56.1.2 dépasse les 14 jours pendant que la PR des épingles attend
+- Symptôme : terrain du 2026-12-15, `windows / job / epingles-failure` : « Git for Windows 2.56.1.2 est sortie
+  le 2026-11-30, il y a 15 jours ; install.ps1 épingle encore 2.56.0.2 ». Python 3.14.11 (2026-12-08) n'est
+  qu'un avertissement jusqu'au 2026-12-22.
+- Cause : la PR des épingles (Git 2.56.1) attend toujours la relecture ; une nouvelle version de Git est sortie
+  entre-temps et a passé le délai de 14 jours. Pas un bug du kit : l'épingle a vieilli.
+- Pourquoi les tests ne l'avaient pas vu : c'est le contrôle `epingles.py` qui l'a vu, comme prévu ; rien ne
+  monte une épingle tant que la PR n'est pas fusionnée.
+- Correctif : PR `claude/terrain-epingles-git-python`, Git 2.56.1 → 2.56.1.2 (tag `v2.56.1.windows.2`). SHA-256
+  x64 `4666c082…bd8b1f` et ARM64 `5ff5bb44…36cbff` : fichier téléchargé et manifeste winget `Git.Git` 2.56.1.2,
+  identiques ; l'API GitHub et les notes de version de git-for-windows ne sont toujours pas lisibles depuis la
+  session de l'agent : à vérifier à la relecture.
+- Test de non-régression : `install-ps1-secours.ps1`, « pins » (le tag d'une version à quatre nombres) et le job
+  `windows-winget-casse` de `test.yml`, qui installe réellement Git 2.56.1.2 par l'installeur officiel.
+- Catégorie à surveiller : dépendances en amont, épingles.
