@@ -132,3 +132,18 @@ Une entrée :
 - Correctif : #37 (`newline=""` partout où l'octet compte).
 - Test de non-régression : le job `windows` de `test.yml` lance `engine/tests`.
 - Catégorie à surveiller : fins de ligne.
+
+## 2026-12-18 · macOS (VM) · Le robot de l'app ne connaissait pas les écrans « Je laisse Hermes … ? »
+- Symptôme : run planifié du 2026-12-17, parcours `app`, scénario `app`, étape `app-inconnu` : « écran
+  « inconnu » depuis 180 s ; Bibo : « Je laisse Hermes se servir de ton écran ? … » », boutons « Plus tard »
+  et « Oui, vas-y ». Toute l'installation était passée avant (jusqu'à `installe` et la connexion repoussée).
+- Cause : #84 a ajouté à la fin de l'installation les demandes de ce qu'Hermes peut faire sur l'ordinateur
+  (`ACCESS` dans `app/src/app.js` : fichiers, écran, micro, dossiers protégés), une par écran. Le robot
+  (`ECRANS` dans `engine/tests/terrain_app.py`) ne les connaissait pas : il n'avait aucun bouton à cliquer.
+- Pourquoi les tests ne l'avaient pas vu : `test_every_word_the_robot_looks_for_is_in_the_app` vérifie
+  que les mots du robot sont dans l'app, pas l'inverse ; la fausse fenêtre des tests n'a pas reçu ces écrans.
+- Correctif : PR « Terrain : le robot de l'app repousse les accès d'Hermes » (branche
+  `claude/terrain-acces-hermes`) : un écran `acces-hermes`, auquel le robot répond « Plus tard ».
+- Test de non-régression : `test_terrain_app.Walk.test_what_hermes_may_do_is_put_off_on_the_way_to_the_brain`
+  et `test_terrain_app.ReadingTheWindow.test_every_screen_of_what_hermes_may_do_is_one_the_robot_knows`.
+- Catégorie à surveiller : écrans de l'app nouveaux, inconnus du robot.

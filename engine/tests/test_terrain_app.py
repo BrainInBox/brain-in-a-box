@@ -574,6 +574,23 @@ class Walk(Base):
         self.assertEqual(self.t.details["conseil"], "Ton cerveau marche avec Claude : il te faudra un abonnement Claude Pro ou Max.")
         self.assertTrue(self.t.details["import"]["phrase"])
 
+    def test_what_hermes_may_do_is_put_off_on_the_way_to_the_brain(self):
+        # app.js's ACCESS (Hermes on this computer, #84) asks at the end of the run: the robot has no person
+        # to grant it, so « Plus tard », one screen after the other, then the end (2026-12-17: « inconnu »).
+        login = dict(neuf(lambda: False)["login"], boutons={"Plus tard": "acces-ecran", "Connecter mon compte Claude": None})
+        ecran = {"titre": "Je laisse Hermes se servir de ton écran" + NB + "?",
+                 "texte": "Avec ça, il fait les choses à ta place : il voit l’écran, il clique et il tape comme toi.",
+                 "boutons": {"Plus tard": "acces-micro", "Oui, vas-y": None}}
+        micro = {"titre": "Je laisse Hermes t’entendre" + NB + "?",
+                 "texte": "Avec ça, tu lui parles au lieu de taper : tu lui dictes un message, il l’écrit pour toi.",
+                 "boutons": {"Plus tard": "fini", "Oui, demande-le": None}}
+        p = FauxPilote(self.h, change={"login": login, "acces-ecran": ecran, "acces-micro": micro})
+        self.parcours(p).premier_lancement({"HOME": "/h"})
+        self.assertEqual(p.clics, ["Vérifier mon Mac", "Voir le détail", "Tout installer", "Plus tard", "Plus tard",
+                                   "Plus tard", "Plus tard", "Importer ma mémoire", "Je copie-colle (2 min)", "Retour", "Retour"])
+        self.assertIn("app-acces-hermes", self.t.vus)
+        self.assertIn("app-fini", self.t.vus)
+
     def test_codex_chosen_alone_is_clicked_through_to_the_brain(self):
         p = FauxPilote(self.h, codex=True)
         pa = ta.Parcours(self.t, p, self.shots, horloge=self.h, dormir=self.h.dormir, codex=True)
@@ -1074,6 +1091,17 @@ class ReadingTheWindow(unittest.TestCase):
             self.assertEqual(ta.cle_ecran(ta.Ecran(True, titre))[0], cle, titre)
         repair = ta.Ecran(True, "Je n’ai rien fait.", boutons=[("Copier le rapport", True), ("Réessayer", True)])
         self.assertEqual(ta.cle_ecran(repair)[0], "echec")
+
+    def test_every_screen_of_what_hermes_may_do_is_one_the_robot_knows(self):
+        # The other way round: each title of app.js's ACCESS is a screen of the robot, not « inconnu ».
+        with open(os.path.join(REPO, "app", "src", "app.js"), encoding="utf-8") as f:
+            app = f.read()
+        bloc = app[app.index("const ACCESS = {"):]
+        bloc = bloc[:bloc.index("\n};")]
+        titres = re.findall(r"^    title: '([^']+)',$", bloc, flags=re.M)
+        self.assertGreaterEqual(len(titres), 4, "les titres d'ACCESS ont changé de forme dans app.js")
+        for titre in titres:
+            self.assertEqual(ta.cle_ecran(ta.Ecran(True, ta.norm(titre)))[0], "acces-hermes", titre)
 
     def test_every_word_the_robot_looks_for_is_in_the_app(self):
         # The robot reads the app's own words: a reworded screen must change terrain_app.py too.
