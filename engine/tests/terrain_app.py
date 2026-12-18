@@ -113,6 +113,8 @@ ECRANS = (
     ("codex-entreprise", "Codex est connecté avec un compte ChatGPT d'entreprise"),
     ("codex-systeme", "Codex suit des réglages de ce "),
     ("installe", "C'est installé"),
+    # What Hermes may do on this computer (app.js, ACCESS), asked at the end of the run, one at a time.
+    ("acces-hermes", "Je laisse Hermes "),
     ("fini", "Ton second cerveau est prêt"),
     # The end, Claude's login put off (as the robot does: no account on these VMs): it asks for it first.
     ("fini", "Presque prêt"),
@@ -2824,6 +2826,9 @@ class Parcours:
         if cle == "import-collage":
             return "Retour"
         if cle in ("connexion", "connexion-chatgpt"):
+            return "Plus tard"
+        # No person on these VMs to grant Hermes the screen, the microphone or the files: put off.
+        if cle == "acces-hermes":
             return "Plus tard"
         if relance:
             if cle == "deja-installe":
