@@ -1,60 +1,105 @@
-#!/usr/bin/env bash
-# brain-verify — proves the Brain answers. One real semantic query, taken from a page of
-# the vault, must return that page. This is the acceptance of an install: a Brain that
-# does not answer is a folder, not a memory.
-#
-# Usage: brain-verify [vault]        (default: ~/Brain, else ~/Documents/Brain)
-# Exit 0: the query named the page it came from. Exit 1: no answer, or the wrong page.
-#
-# Bash 3.2 and up. Reads only: nothing is written, no key is printed.
-set -u
+#!/usr/bin/env python3
+"""brain-verify — proves the Brain answers. One real semantic query, taken from a page of
+the vault, must return that page. This is the acceptance of an install: a Brain that does
+not answer is a folder, not a memory.
 
-VAULT="${1:-${BRAIN_VAULT:-}}"
-if [ -z "$VAULT" ]; then
-  if [ -d "$HOME/Brain" ]; then VAULT="$HOME/Brain"; else VAULT="$HOME/Documents/Brain"; fi
-fi
-[ -d "$VAULT" ] || { echo "brain-verify: no vault at $VAULT" >&2; exit 1; }
+Usage: brain-verify [vault]        (default: ~/Brain, else ~/Documents/Brain)
+Exit 0: the query named the page it came from. Exit 1: no answer, or the wrong page.
 
-GBQ="${GBQ:-$HOME/.local/bin/gbq}"
-[ -x "$GBQ" ] || GBQ="$(command -v gbq 2>/dev/null || true)"
-[ -n "$GBQ" ] && [ -x "$GBQ" ] || { echo "brain-verify: gbq not found (looked in ~/.local/bin and PATH)" >&2; exit 1; }
+Standard library only, and the only command it runs is gbq (through python3, which the
+installer requires): it runs where coreutils are thin, as the install's own sandbox.
+"""
+import os
+import shutil
+import subprocess
+import sys
 
-# A page of the vault, at its top level first, whose path has no space so its slug is
-# predictable: the way gbrain names it is the lowercased path without ".md".
-FILE=""
-for depth in 1 2 3; do
-  while IFS= read -r f; do
-    [ -n "$f" ] && FILE="$f" && break
-  done <<EOF
-$(cd "$VAULT" && find . -mindepth 1 -maxdepth "$depth" -type f -name '*.md' \
-    -not -path './.*' -not -path '*/.*' -size +400c | grep -v ' ' | sed 's|^\./||' | sort | head -20)
-EOF
-  [ -n "$FILE" ] && break
-done
-[ -n "$FILE" ] || { echo "brain-verify: no page to ask about in $VAULT" >&2; exit 1; }
 
-# The first real sentence of that page: a line of prose, not frontmatter, a title or a link.
-PHRASE="$(awk '
-  /^---[[:space:]]*$/ { front = !front; next }
-  front { next }
-  /^[[:space:]]*$/ { next }
-  /^[[:space:]]*[#>|`!-]/ { next }
-  /^title:/ { next }
-  { gsub(/[*_`\[\]()]/,""); n = split($0, w, /[[:space:]]+/); if (n >= 6) { print substr($0, 1, 160); exit } }
-' "$VAULT/$FILE")"
-[ -n "$PHRASE" ] || { echo "brain-verify: no sentence to ask about in $FILE" >&2; exit 1; }
+def main(argv):
+    vault = argv[1] if len(argv) > 1 else os.environ.get("BRAIN_VAULT", "")
+    if not vault:
+        for cand in ("Brain", "Documents/Brain"):
+            p = os.path.expanduser("~/" + cand)
+            if os.path.isdir(p):
+                vault = p
+                break
+    if not vault or not os.path.isdir(vault):
+        print("brain-verify: no vault at %s" % (vault or "~/Brain"), file=sys.stderr)
+        return 1
 
-EXPECT="$(printf '%s' "$FILE" | sed 's/\.md$//' | tr '[:upper:]' '[:lower:]')"
+    gbq = os.environ.get("GBQ") or os.path.expanduser("~/.local/bin/gbq")
+    if not os.path.isfile(gbq):
+        gbq = shutil.which("gbq") or ""
+    if not gbq:
+        print("brain-verify: gbq not found (looked in ~/.local/bin and PATH)", file=sys.stderr)
+        return 1
 
-OUT="$("$GBQ" query "$PHRASE" 2>&1)" || {
-  echo "brain-verify: the memory did not answer (gbq exited with an error)" >&2
-  printf '%s\n' "$OUT" | tail -3 >&2
-  exit 1
-}
-if printf '%s\n' "$OUT" | tr '[:upper:]' '[:lower:]' | grep -qF "$EXPECT"; then
-  echo "brain-verify: ok — \"${PHRASE%%...}\" answered by $FILE"
-  exit 0
-fi
-echo "brain-verify: the memory answered, but not with $FILE (search is not working)" >&2
-printf '%s\n' "$OUT" | head -3 >&2
-exit 1
+    # A page of the vault, top level first, whose path has no space so its slug is
+    # predictable: gbrain names it by the lowercased path without ".md".
+    found = []
+    for root, dirs, files in os.walk(vault):
+        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        if os.path.relpath(root, vault).count(os.sep) > 2:
+            dirs[:] = []
+            continue
+        for name in sorted(files):
+            if name.endswith(".md") and " " not in name and not name.startswith("."):
+                p = os.path.join(root, name)
+                try:
+                    if os.path.getsize(p) > 400:
+                        found.append(os.path.relpath(p, vault))
+                except OSError:
+                    pass
+    found.sort(key=lambda r: (r.count(os.sep), r))
+    if not found:
+        print("brain-verify: no page to ask about in %s" % vault, file=sys.stderr)
+        return 1
+
+    phrase, page = "", ""
+    for rel in found:
+        with open(os.path.join(vault, rel), encoding="utf-8", errors="replace") as f:
+            text = f.read()
+        front = text.startswith("---")
+        for line in text.splitlines():
+            if line.strip() == "---":
+                front = not front
+                continue
+            if front or not line.strip() or line.lstrip()[0] in "#>|`!-":
+                continue
+            if line.startswith("title:"):
+                continue
+            clean = line.translate(str.maketrans("", "", "*_`[]()")).strip()
+            if len(clean.split()) >= 6:
+                phrase, page = clean[:160], rel
+                break
+        if phrase:
+            break
+    if not phrase:
+        print("brain-verify: no sentence to ask about in %s" % vault, file=sys.stderr)
+        return 1
+
+    expect = page[:-3].lower()
+    with open(gbq, "rb") as f:
+        first = f.readline().decode("utf-8", "replace")
+    cmd = ["bash", gbq] if "bash" in first else [gbq]
+    try:
+        out = subprocess.run(cmd + ["query", phrase],
+                             capture_output=True, text=True, timeout=180)
+    except subprocess.TimeoutExpired:
+        print("brain-verify: the memory did not answer in 180 s", file=sys.stderr)
+        return 1
+    answer = (out.stdout or "") + (out.stderr or "")
+    if out.returncode != 0:
+        print("brain-verify: the memory did not answer (gbq exited %d)" % out.returncode, file=sys.stderr)
+        print("\n".join(answer.splitlines()[-3:]), file=sys.stderr)
+        return 1
+    if expect in answer.lower():
+        print('brain-verify: ok — "%s" answered by %s' % (phrase[:60], page))
+        return 0
+    print("brain-verify: the memory answered, but not with %s (search is not working)" % page, file=sys.stderr)
+    print("\n".join(answer.splitlines()[:3]), file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

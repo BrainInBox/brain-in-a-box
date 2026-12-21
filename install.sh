@@ -949,7 +949,7 @@ fi
 
 # Proof, not a promise: a real question taken from the vault must come back with its page.
 say "Proof — the memory answers a question"
-if "$BIN/brain-verify" "$BRAIN"; then ok "the memory answers"; else
+if vout="$("$BIN/brain-verify" "$BRAIN" 2>&1)"; then ok "the memory answers:${vout#brain-verify: ok}"; else
   warn "the memory did not answer yet. Re-run: $BIN/brain-verify \"$BRAIN\" (right after an install, embeddings may still be building)"
 fi
 
