@@ -42,7 +42,7 @@ FLAGS = ("--restricted --safe-mode --tools --permission-prompts --json-schema --
          "--input-format")
 FAKE = os.path.join(os.environ.get("HOME") or os.environ.get("USERPROFILE", ""), ".claude", "fake")
 HERE = os.path.dirname(os.path.abspath(__file__))
-FIXTURES = os.path.join(HERE, "..", "..", "app", "src-tauri", "tests", "fixtures")
+FIXTURES = os.path.join(HERE, "fixtures", "streamjson")
 
 
 def setting(name, default=""):

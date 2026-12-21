@@ -23,29 +23,17 @@ It all runs inside Claude Code (terminal/IDE). No bot, no server, no shared clou
 
 ## Install (per person)
 
-### Download the app (preview)
+### The Brain, one command
 
-**[brain-in-a-box.vercel.app](https://brain-in-a-box.vercel.app)**: the download for your system and a step-by-step guide in French, with the real screens (`site/`).
+macOS and Linux: from this repository, `bash install.sh` (it installs the Brain: vault,
+Obsidian, hooks for the agents found on the machine, GBrain, the nightly; it ends by
+asking the memory a real question and failing loudly when it does not answer).
 
-No terminal: a window checks your Mac or PC (Windows or Linux), installs what is missing and sets up your brain (the interface is in French). Every change to the app publishes an **unsigned preview** on the [Releases page](https://github.com/BrainInBox/brain-in-a-box/releases?q=pr%C3%A9version&expanded=true) (tags `app-v<version>-preview.<n>`, the 5 newest are kept), with a `SHA256SUMS` file and a build attestation (how to check one: `app/README.md`).
+Windows: the line below.
 
-**Mac** (macOS 13+, Apple Silicon and Intel)
-
-1. Download `Brain-in-a-Box_<version>-preview.<n>_macos-universal.dmg`, open it and drag **Brain in a Box** to **Applications**.
-2. Open the app. macOS blocks it because Apple has not signed it yet: close the message (do not move it to the Bin).
-3. Go to **System Settings → Privacy & Security**, scroll to *Security*, click **Open Anyway** (« Ouvrir quand même » on a Mac in French) next to Brain in a Box, and confirm. From then on it opens normally.
-
-**Windows** (10 or 11, 64-bit)
-
-1. Download `Brain-in-a-Box_<version>-preview.<n>_windows-x64-setup.exe` and run it (no administrator rights asked).
-2. If Windows says « Windows a protégé votre ordinateur » (SmartScreen, the app is not signed yet), click **Informations complémentaires**, then **Exécuter quand même**.
-
-**Linux** (Ubuntu 22.04+, Debian 12, x86-64; tested on Ubuntu 24.04)
-
-- **AppImage**, nothing to install: download `Brain-in-a-Box_<version>-preview.<n>_linux-x86_64.AppImage`, make it executable (right click → Properties → « Exécutable comme un programme », or `chmod +x` it), then double-click it. Nothing else to install on Ubuntu 22.04 or 24.04: it mounts itself with the system's FUSE (`fusermount3`, package `fuse3`, on every Ubuntu desktop). Elsewhere, if it does not start: `sudo apt install fuse3`, or `./Brain-in-a-Box_…AppImage --appimage-extract-and-run`. With a screen reader on Ubuntu 24.04, prefer the `.deb`: the AppImage, built on 22.04, gives some accessibility roles shifted there (a paragraph announced as a footer).
-- **.deb**: `sudo apt install ./Brain-in-a-Box_<version>-preview.<n>_linux-amd64.deb`, then open Brain in a Box from the applications menu.
-
-The app installs git, python3 and curl when the system lacks them (a fresh Ubuntu desktop has neither git nor curl), and Obsidian's official package: for those two steps only, the system's own window asks for your password (pkexec): it shows « Brain in a Box installe » and the packages, or Obsidian. What runs as root is two fixed scripts that install only those packages, and only Obsidian's pinned package (`app/src-tauri/src/root.rs`). Everything else lands in your home folder, as on a Mac. Another distribution: the app says what to install with its package manager. arm64: no Obsidian package, the app says where to get it.
+The window that installs without a terminal (macOS/Windows/Linux app, in French) is a
+separate product: its code lives on the `feat/app-*` branches, not here. `master` is the
+Brain alone.
 
 ### Windows
 

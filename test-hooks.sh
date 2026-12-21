@@ -254,7 +254,7 @@ echo "════ 5) daily-reflection (claude faked: no tool, JSON answer, the 
 FK="$H/.claude/fake"; mkdir -p "$FK"
 { echo "#!$(command -v python3)"; cat "$REPO/engine/tests/fake_claude.py"; } > "$H/.local/bin/claude"
 chmod +x "$H/.local/bin/claude"
-echo "$REPO/app/src-tauri/tests/fixtures/repair" > "$FK/fixtures"
+echo "$REPO/engine/tests/fixtures/streamjson/repair" > "$FK/fixtures"
 RL="$H/.claude/logs"; M="$H/Documents/Brain/Profile/memory.md"; P="$FK/prompt.txt"; ST="$RL/daily-reflection.state.json"
 # Keys a scheduler's environment may hold: none may reach Claude. An English computer: the
 # journal's titles follow its language (French ones: engine/tests/test_reflection.py).
@@ -412,7 +412,7 @@ cp -R "$HB" "$IM/.claude/hooks/brain"
 sed "s#__HOME__#$IM#g" "$REPO/engine/bin/importer-memoire" > "$IM/.local/bin/importer-memoire"
 { echo "#!$(command -v python3)"; cat "$REPO/engine/tests/fake_claude.py"; } > "$IM/.local/bin/claude"
 chmod +x "$IM/.local/bin/importer-memoire" "$IM/.local/bin/claude"
-echo "$REPO/app/src-tauri/tests/fixtures/repair" > "$IF/fixtures"
+echo "$REPO/engine/tests/fixtures/streamjson/repair" > "$IF/fixtures"
 cp "$REPO/vault-skeleton/Profile/memory.md" "$IV/Profile/memory.md"; touch -t 202001010000 "$IV/Profile/memory.md"
 cp "$IV/Profile/memory.md" "$IM/memory-before"
 python3 -I "$REPO/engine/tests/import_fixtures.py" "$IM/fx"
@@ -642,7 +642,6 @@ for part in (before, path_a):
 for word in ("GitHub", "CLIs", "DB", "gstack", "Keychain"):
     assert word in path_b, word
 notes = sorted((repo / "vault-skeleton").rglob("*.md"))
-app = (repo / "app" / "src" / "app.js").read_text(encoding="utf-8")
 for f in [repo / "onboarding" / "ONBOARDING.md"] + notes:
     body = f.read_text(encoding="utf-8")
     assert "Documents/Brain" not in body, f
@@ -650,9 +649,6 @@ for f in [repo / "onboarding" / "ONBOARDING.md"] + notes:
 for f in notes:
     body = f.read_text(encoding="utf-8")
     assert not re.search(r"clique sur «", body), (f, "a button of Bibo quoted")
-    if "(15 min)" in body:
-        assert re.search(r"button\([`'][^`']*\(15 min\)[`']", app), (f, "no button of Bibo ends with (15 min)")
-assert "may be Bibo's (the app), always in English: it says nothing of their language" in before
 assert before.index("« for this session »") < before.index("## Files to fill")
 assert "allow all edits" not in text, "Claude Code 2.1.309 has no such answer"
 assert "« ## Langue »" in text, "soul.md's language under a heading _langue.py finds"
