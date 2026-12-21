@@ -22,7 +22,8 @@ LOG="$STATE/install.log"
 # Flags:
 #   --company <git-url>   join a team (clone company vault as 2nd GBrain source)
 #   --with-gstack         also install gstack (Garry Tan's 23 AI specialists for Claude Code)
-#   --agents <list>       the AI agents to wire: claude (the default), codex, or claude,codex
+#   --agents <list>       the AI agents to wire: claude (the default), codex, claude,codex,
+#                         or auto (each agent found on this machine: its folder or its command)
 #   --prefere <agent>     the one that writes the evening summary when both are chosen
 #                         (or BIAB_AGENTS / BIAB_PREFERE; Codex is not open on any system yet)
 COMPANY_URL=""
@@ -795,6 +796,7 @@ done
 say "gbq, controle + nightly"
 mkdir -p "$BIN"
 place "$REPO/engine/bin/gbq" "$BIN/gbq" "gbq → $BIN/gbq"
+place "$REPO/engine/bin/brain-verify" "$BIN/brain-verify" "brain-verify → $BIN/brain-verify"
 place "$REPO/engine/bin/controle" "$BIN/controle" "controle → $BIN/controle"
 place "$REPO/engine/bin/importer-memoire" "$BIN/importer-memoire" "importer-memoire → $BIN/importer-memoire"
 for s in gbrain-nightly gbrain-lint gbrain-selfupdate; do
@@ -939,6 +941,12 @@ if [ -n "$EMBED" ]; then
   say "Embedding (may take 1-2 min)…"
   logged "$GBQ_BIN" embed --stale --max-usd 1 && ok "embedded" \
     || warn_log "embedding did not finish (no card on Voyage yet? it allows 3 requests a minute without one). Re-run: gbrain embed --stale --max-usd 1"
+fi
+
+# Proof, not a promise: a real question taken from the vault must come back with its page.
+say "Proof — the memory answers a question"
+if "$BIN/brain-verify" "$BRAIN"; then ok "the memory answers"; else
+  warn "the memory did not answer yet. Re-run: $BIN/brain-verify \"$BRAIN\" (right after an install, embeddings may still be building)"
 fi
 
 # ── 12. TEAM mode: company vault as a 2nd source (federated, git-pull nightly)

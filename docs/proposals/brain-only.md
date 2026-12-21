@@ -4,6 +4,10 @@ Statut : proposition, 2026-12-21. Base : master 0760865. But : que `master` inst
 prouve **le Brain** (vault + Obsidian, hooks des agents présents, recherche sémantique),
 et rien d'autre. L'app (Tauri), le site et l'onboarding restent sur les branches `feat/app-*`.
 
+Premier pas fait sur cette branche : `--agents auto` (`_agents.py detecter` : dossier ou
+commande trouvée, porte Codex respectée) et `engine/bin/brain-verify` (requête réelle sur le
+vault, la page attendue doit revenir ; posé dans `~/.local/bin` et lancé en fin d'install).
+
 ## 0. En bref
 
 - Le tronc garde : `vault-skeleton/`, `engine/` (hooks, recherche, nightly, skills de base),

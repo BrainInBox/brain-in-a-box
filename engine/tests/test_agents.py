@@ -246,6 +246,42 @@ class Choose(Home):
         self.assertIsNone(self.choisir("claude", ouvert=TOUT, env={"CODEX_HOME": "rel"})[0].codex_home)
 
 
+class Detect(Home):
+
+    def test_nothing_on_the_machine_is_claude_alone(self):
+        self.assertEqual(ag.detecter(home=self.home, env={"PATH": ""}), ag.DEFAUT)
+
+    def test_a_claude_folder_is_claude(self):
+        (Path(self.home) / ".claude").mkdir()
+        self.assertEqual(ag.detecter(home=self.home, env={"PATH": ""}).agents, ("claude",))
+
+    def test_a_command_on_path_counts_too(self):
+        bin_dir = Path(self.home) / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "claude").write_text("#!/bin/sh\n")
+        os.chmod(bin_dir / "claude", 0o755)
+        self.assertEqual(ag.detecter(home=self.home, env={"PATH": str(bin_dir)}).agents, ("claude",))
+
+    def test_codex_is_found_but_stays_closed_until_its_phase(self):
+        (Path(self.home) / ".codex").mkdir()
+        self.assertEqual(ag.detecter(home=self.home, env={"PATH": ""}).agents, ("claude",))
+        trouve = ag.detecter(home=self.home, env={"PATH": ""}, codex_ouvert=TOUT)
+        self.assertEqual(trouve, ag.Choix(("codex",), "codex", os.path.join(self.home, ".codex")))
+
+    def test_both_found_prefers_claude_first(self):
+        (Path(self.home) / ".claude").mkdir()
+        (Path(self.home) / ".codex").mkdir()
+        trouve = ag.detecter(home=self.home, env={"PATH": ""}, codex_ouvert=TOUT)
+        self.assertEqual(trouve, ag.Choix(("claude", "codex"), "claude", os.path.join(self.home, ".codex")))
+
+    def test_auto_goes_through_choisir_and_checks_the_preferred_one(self):
+        (Path(self.home) / ".claude").mkdir()
+        self.assertEqual(self.choisir("auto"), (ag.DEFAUT, "choix"))
+        with self.assertRaises(ag.Refus) as r:
+            self.choisir("auto", "codex", ouvert=TOUT)
+        self.assertEqual(r.exception.code, "prefere")
+
+
 class Write(Home):
 
     def write(self, agents, prefere="", ouvert=TOUT, env=None):
