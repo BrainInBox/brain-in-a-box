@@ -82,3 +82,18 @@ Le nightly commit `~/Brain` chaque nuit ; les poussées passent par `gbrain sour
 - Garder `site/` sur le tronc pour la page d'installation, ou tout sortir ?
 - Hermes hors de ton poste : le plugin `brain` est local (`~/.hermes/plugins/brain`) ;
   l'installer doit-il le copier depuis `engine/` ou seulement le déclarer ?
+
+## 6. Câbler les autres harnais (à faire, un contrat par harnais)
+
+Le dépôt ne connaît que `claude` et `codex`. Chaque harnais à ajouter demande son contrat
+écrit et testé, comme `docs/proposals/codex.md` l'a fait pour Codex :
+
+| Harnais | Signal de présence | Câblage observé chez Chad (21/12) | Format |
+|---|---|---|---|
+| Hermes | `~/.hermes/` | plugin `~/.hermes/plugins/brain` : `plugin.yaml` (hooks `pre_llm_call`, `post_llm_call`) + `__init__.py` (456 lignes : injecte identité/rappel/leçons, capture les corrections dans `lessons.md`, liste la session dans le Journal) | plugin Python, à généraliser (chemins du vault et de gbrain) avant d'être livré |
+| Gemini | `~/.gemini/config/` | `~/.gemini/config/hooks.json` | hooks.json même famille que Codex |
+| OpenCode | `~/.config/opencode/` | dossier de config de l'agent | à documenter |
+| Orca | `~/.orca/agent-hooks/` | 12 scripts de hooks (claude-hook.sh, etc.) | à documenter |
+
+Règle : un harnais n'entre dans `_agents.py` qu'avec son contrat, ses tests, et sa porte
+s'il en a une (comme `CODEX_OUVERT`).
