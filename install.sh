@@ -195,6 +195,10 @@ choose_agents() {
     *" source=choix ecrit=oui") ok "AI agents: $label, recorded in $STATE/agents.json" ;;
     *" source=choix ecrit=non"|*" source=fichier "*) ok "AI agents: $label, as chosen before ($STATE/agents.json)" ;;
   esac
+  local vu
+  vu="$(python3 -I "$REPO/engine/hooks/_agents.py" harnais 2>/dev/null)" || true
+  vu="${vu#harnais=}"
+  if [ -n "$vu" ]; then say "Seen on this machine (not wired yet, see docs/proposals/brain-only.md): $vu"; fi
 }
 with_agent() { case ",$AGENTS," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
 # A new install at a terminal, with nothing chosen, asks: only where Codex can be chosen (one answer

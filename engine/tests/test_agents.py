@@ -274,6 +274,12 @@ class Detect(Home):
         trouve = ag.detecter(home=self.home, env={"PATH": ""}, codex_ouvert=TOUT)
         self.assertEqual(trouve, ag.Choix(("claude", "codex"), "claude", os.path.join(self.home, ".codex")))
 
+    def test_the_other_harnesses_are_seen_never_chosen(self):
+        (Path(self.home) / ".hermes" / "plugins").mkdir(parents=True)
+        (Path(self.home) / ".orca" / "agent-hooks").mkdir(parents=True)
+        self.assertEqual(ag.harnais(home=self.home, env={"PATH": ""}), ("hermes", "orca"))
+        self.assertEqual(ag.detecter(home=self.home, env={"PATH": ""}), ag.DEFAUT)
+
     def test_auto_goes_through_choisir_and_checks_the_preferred_one(self):
         (Path(self.home) / ".claude").mkdir()
         self.assertEqual(self.choisir("auto"), (ag.DEFAUT, "choix"))

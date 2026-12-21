@@ -45,6 +45,14 @@ except ImportError:  # Windows
     fcntl = None
 
 AGENTS = ("claude", "codex")
+# Harnesses the kit sees on a machine but does not wire yet (docs/proposals/brain-only.md
+# §6): each needs its own written and tested hook contract before it joins AGENTS.
+HARNAIS = (
+    ("hermes", os.path.join(".hermes", "plugins")),
+    ("gemini", os.path.join(".gemini", "config")),
+    ("opencode", os.path.join(".config", "opencode")),
+    ("orca", os.path.join(".orca", "agent-hooks")),
+)
 # The systems Codex can be chosen on: macOS and Linux open in phase 6, Windows in phase 7.
 CODEX_OUVERT = frozenset()
 FICHIER_MAX = 64 * 1024
@@ -185,6 +193,16 @@ def codex_home(env=None, home=None):
     if not os.path.isabs(h):
         raise Refus("codex_home")
     return os.path.normpath(h)
+
+
+def harnais(home=None, env=None):
+    """The other harnesses found on this machine, in HARNAIS order: a folder or a command is
+    enough, as for the agents. The installer names them: the user knows what the kit sees
+    today, and what has no hook contract yet is not wired."""
+    home = home or os.path.expanduser("~")
+    env = os.environ if env is None else env
+    return tuple(nom for nom, dossier in HARNAIS
+                 if os.path.isdir(os.path.join(home, dossier)) or shutil.which(nom, path=env.get("PATH", "")))
 
 
 def detecter(home=None, os_=None, codex_ouvert=None, env=None):
@@ -475,6 +493,8 @@ def main(argv):
 
     _agents.py ouvert: exit code 0 when Codex can be chosen on this system, 1 otherwise.
     _agents.py detecter: the agents this machine already has, "agents=claude prefere=claude"
+    _agents.py harnais: the other harnesses seen on this machine, "harnais=hermes,orca"; seen only,
+    not wired (docs/proposals/brain-only.md §6: one hook contract per harness first).
     (used by --agents auto): a folder or a command is enough, the gate still applies.
     _agents.py codex-home: the CODEX_HOME agents.json records, when it lists Codex and is trusted
     (exit code 1 and nothing printed otherwise).
@@ -489,12 +509,15 @@ def main(argv):
     c.add_argument("--agents", default="")
     c.add_argument("--prefere", default="")
     c.add_argument("--pose-par", required=True, choices=POSE_PAR)
-    for name in ("ouvert", "codex-home", "pose-hooks", "lire", "hooks-muets", "detecter"):
+    for name in ("ouvert", "codex-home", "pose-hooks", "lire", "hooks-muets", "detecter", "harnais"):
         sub.add_parser(name)
     a = ap.parse_args(argv)
     if a.cmd == "detecter":
         choix = detecter()
         print("agents=%s prefere=%s" % (",".join(choix.agents), choix.prefere))
+        return 0
+    if a.cmd == "harnais":
+        print("harnais=%s" % ",".join(harnais()))
         return 0
     if a.cmd == "ouvert":
         return 0 if ouvert("codex") else 1
