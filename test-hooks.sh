@@ -1886,8 +1886,7 @@ if git -C "$REPO" rev-parse -q --verify origin/master >/dev/null 2>&1 \
   done
   for n in $added_skills; do printf '^  (installed|up to date) +%s$\n' "$(smesc "$n")" >> "$IX/sm-added"; done
   printf '^▶ Proof — the memory answers a question$\n' >> "$IX/sm-added"
-  printf '^  ✓ the memory answers.*$\n' >> "$IX/sm-added"
-  printf '^  ⚠ the memory did not answer yet.*$\n' >> "$IX/sm-added"
+  printf '^  (✓ the memory answers.*|⚠ the memory did not answer yet.*)$\n' >> "$IX/sm-added"
   smmine(){ if [ -s "$IX/sm-added" ]; then grep -Ev -f "$IX/sm-added" "$1"; else cat "$1"; fi; }
   # The kits' folders, and mktemp's names (install.sh hands crontab a file of its own).
   smnorm(){ sed -E -e "s#$MK#<kit>#g" -e "s#$KIT#<kit>#g" -e 's#/tmp\.[A-Za-z0-9]{6,}/#/tmp.<x>/#g'; }
