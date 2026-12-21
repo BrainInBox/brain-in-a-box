@@ -47,6 +47,7 @@ jobs:
         run: |
           for f in *.sh engine/nightly/*.sh engine/bin/* skills/*/scripts/*.sh; do
             sh=$(head -1 "$f" | sed -E 's@^#! *@@; s@^/usr/bin/env +@@; s@^.*/@@; s@ .*@@')
+            if [ "$sh" = python3 ]; then echo "py_compile $f" && python3 -m py_compile "$f" || exit 1; continue; fi
             echo "$sh -n $f" && "$sh" -n "$f"
           done
           for f in engine/nightly/*.sh engine/bin/gbq; do echo "zsh -n $f" && zsh -n "$f"; done
@@ -77,9 +78,10 @@ jobs:
           for f in *.sh engine/nightly/*.sh engine/bin/* skills/*/scripts/*.sh; do
             sh=$(head -1 "$f" | sed -E 's@^#! *@@; s@^/usr/bin/env +@@; s@^.*/@@; s@ .*@@')
             if [ "$sh" = zsh ]; then echo "::error::$f needs zsh, which Linux often lacks"; exit 1; fi
+            if [ "$sh" = python3 ]; then echo "py_compile $f" && python3 -m py_compile "$f" || exit 1; continue; fi
             echo "$sh -n $f" && "$sh" -n "$f"
           done
-          shellcheck -S warning install.sh engine/nightly/*.sh engine/bin/* .github/ci/*.sh try-it-locally.sh setup-company.sh
+          shellcheck -S warning install.sh engine/nightly/*.sh engine/bin/gbq engine/bin/controle engine/bin/importer-memoire .github/ci/*.sh try-it-locally.sh setup-company.sh
           # test-hooks.sh sets variables that functions taken from install.sh read.
           shellcheck -S warning -e SC2034 test-hooks.sh
           systemd-analyze verify engine/nightly/systemd/*.service engine/nightly/systemd/*.timer
