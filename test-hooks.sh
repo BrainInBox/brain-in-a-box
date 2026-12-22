@@ -1903,9 +1903,12 @@ if git -C "$REPO" rev-parse -q --verify origin/master >/dev/null 2>&1 \
     printf '^  ✓ %s( → .*)?$\n' "$(smesc "$n")" >> "$IX/sm-added"
   done
   for n in $added_skills; do printf '^  (installed|up to date) +%s$\n' "$(smesc "$n")" >> "$IX/sm-added"; done
-  printf '^▶ Proof — the memory answers a question$\n' >> "$IX/sm-added"
-  printf '^  (✓ the memory answers:|⚠ (the search |no page |no vault |gbq )).*$\n' >> "$IX/sm-added"
-  printf '^⚠ But the memory does not answer yet: .*$\n^  [^ ]*/brain-verify ".*"$\n^  Why: .*$\n' >> "$IX/sm-added"
+  # The proof's lines, until master has them.
+  if ! grep -q 'bin/brain-verify' "$MK/install.sh"; then
+    printf '^▶ Proof — the memory answers a question$\n' >> "$IX/sm-added"
+    printf '^  (✓ the memory answers:|⚠ (the search |no page |no vault |gbq )).*$\n' >> "$IX/sm-added"
+    printf '^⚠ But the memory does not answer yet: .*$\n^  [^ ]*/brain-verify ".*"$\n^  Why: .*$\n' >> "$IX/sm-added"
+  fi
   smmine(){ if [ -s "$IX/sm-added" ]; then grep -Ev -f "$IX/sm-added" "$1"; else cat "$1"; fi; }
   # The kits' folders, and mktemp's names (install.sh hands crontab a file of its own).
   smnorm(){ sed -E -e "s#$MK#<kit>#g" -e "s#$KIT#<kit>#g" -e 's#/tmp\.[A-Za-z0-9]{6,}/#/tmp.<x>/#g'; }
