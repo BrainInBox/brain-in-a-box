@@ -132,3 +132,18 @@ Une entrée :
 - Correctif : #37 (`newline=""` partout où l'octet compte).
 - Test de non-régression : le job `windows` de `test.yml` lance `engine/tests`.
 - Catégorie à surveiller : fins de ligne.
+
+## 2026-12-22 · macOS (VM) · Une capture d'écran refusée une fois faisait échouer la nuit
+- Symptôme : terrain du 2026-12-16 (`app`) et du 2026-12-21 (`app-codex`), scénario `app`, étape
+  `app-etape-brain` : « screencapture n'a rien écrit (code 1 : could not create image from display) »,
+  à la capture des 2 minutes de l'étape « Ton cerveau ». L'étape tournait normalement.
+- Cause : l'écran de la VM macOS de GitHub ne donne parfois pas d'image pendant un instant. La capture
+  suivante (`19-echec.png`, quelques secondes après) a réussi. `PiloteMac.capturer` échouait dès le
+  premier refus, et une capture qui échoue arrête la nuit. Pourquoi l'écran refuse à ce moment-là
+  (charge de l'étape, WindowServer) n'est pas prouvé.
+- Pourquoi les tests ne l'avaient pas vu : `screencapture` n'était jamais joué dans les tests, ni en
+  échec ni en réussite après un échec.
+- Correctif : PR claude/terrain-capture-mac (3 essais, 5 s d'écart, puis le même échec qu'avant).
+- Test de non-régression : `test_terrain_app.MacInstall.test_a_capture_the_display_refuses_once_is_taken_again`
+  et `test_a_display_that_never_gives_an_image_still_fails_the_capture`.
+- Catégorie à surveiller : robot du terrain (VM macOS, écran).

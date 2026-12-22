@@ -515,6 +515,39 @@ class MacInstall(unittest.TestCase):
             self.assertIsNone(p.monte(dmg))
 
 
+    def test_a_capture_the_display_refuses_once_is_taken_again(self):
+        # Terrain 2026-12-16 and 2026-12-21, macOS: screencapture answered code 1 « could not create image
+        # from display » for the 2 minutes' capture of the brain step; the next capture, seconds later, worked.
+        p = ta.PiloteMac(self.tmp)
+        chemin = Path(self.tmp) / "18-etape-brain-2min.png"
+        rcs = [1, 0]
+
+        def run(argv, timeout=120):
+            rc = rcs.pop(0)
+            if rc == 0:
+                Path(str(argv[-1])).write_bytes(b"png")
+            return rc, "" if rc == 0 else "could not create image from display\n"
+        with mock.patch.object(p, "_run", run), mock.patch.object(ta.time, "sleep") as dort:
+            p.capturer(chemin)
+        self.assertEqual(chemin.read_bytes(), b"png")
+        self.assertEqual(rcs, [])
+        dort.assert_called()
+
+    def test_a_display_that_never_gives_an_image_still_fails_the_capture(self):
+        p = ta.PiloteMac(self.tmp)
+        appels = []
+
+        def run(argv, timeout=120):
+            appels.append(argv)
+            return 1, "could not create image from display\n"
+        with mock.patch.object(p, "_run", run), mock.patch.object(ta.time, "sleep"):
+            with self.assertRaises(ta.ErreurPilote) as cm:
+                p.capturer(Path(self.tmp) / "x.png")
+        self.assertIn("could not create image from display", str(cm.exception))
+        self.assertIn("3 essais", str(cm.exception))
+        self.assertEqual(len(appels), 3)
+
+
 class Noms(terrain.Etapes):
     """Etapes that remember every step name."""
 

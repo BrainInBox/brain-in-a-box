@@ -1104,10 +1104,19 @@ class PiloteMac(Pilote):
         rc, said = self._run(["/usr/bin/getconf", "DARWIN_USER_CACHE_DIR"], timeout=30)
         return out + ([Path(said.strip())] if rc == 0 and said.strip() else [])
 
+    # A GitHub macOS VM's display sometimes gives no image for a moment (« could not create image
+    # from display », code 1) and gives one again seconds later: taken again before failing the night.
+    ESSAIS_CAPTURE = 3
+
     def capturer(self, chemin):
-        rc, out = self._run(["/usr/sbin/screencapture", "-x", "-t", "png", chemin], timeout=60)
-        if rc != 0 or not Path(chemin).is_file() or Path(chemin).stat().st_size == 0:
-            raise ErreurPilote("screencapture n'a rien écrit (code %d : %s)" % (rc, out.strip()[-200:]))
+        for essai in range(self.ESSAIS_CAPTURE):
+            if essai:
+                time.sleep(5)
+            rc, out = self._run(["/usr/sbin/screencapture", "-x", "-t", "png", chemin], timeout=60)
+            if rc == 0 and Path(chemin).is_file() and Path(chemin).stat().st_size > 0:
+                return
+        raise ErreurPilote("screencapture n'a rien écrit (code %d : %s ; %d essais)"
+                           % (rc, out.strip()[-200:], self.ESSAIS_CAPTURE))
 
     def arbre(self):
         return self.dernier_arbre
