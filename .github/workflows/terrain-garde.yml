@@ -3,21 +3,24 @@ name: terrain-garde
 # The repair agent (docs/terrain-agent.md) merges its pull requests only when every check is
 # green. This check is red when one of them touches what the agent never merges alone
 # (.github/CODEOWNERS) or deletes or changes a line of a test: the maintainer reviews those.
-# pull_request_target: master's copy of this file, of the script and of CODEOWNERS judges the
-# pull request, which cannot rewrite them; its code is never checked out or run here.
+# workflow_run, as "tests" starts on a pull request: master's copy of this file, of the script and
+# of CODEOWNERS judges it, so it cannot rewrite them; its code is never checked out or run here.
+# (pull_request_target did that too: GitHub blocks it in public repositories since December 2, 2026.)
+# This run belongs to master's last commit, so the verdict is posted on the pull request's own, as
+# the check "terrain-garde". No such check there: nothing judged the pull request.
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened]
-    branches: [master]
+  workflow_run:
+    workflows: [tests]
+    types: [requested]
 
 permissions:
   contents: read
-  pull-requests: read
+  checks: write
 
 jobs:
   garde:
-    name: terrain-garde
+    if: github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -28,7 +31,16 @@ jobs:
       - name: The agent's pull request stays out of what the maintainer reviews
         env:
           GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-        run: bash .github/ci/terrain-garde.sh
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_REF: ${{ github.event.workflow_run.head_branch }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+        run: |
+          # Red too when the script stops short (GitHub does not answer): never without a verdict.
+          if said=$(bash .github/ci/terrain-garde.sh 2>&1); then
+            verdict=success title="Nothing here is the maintainer's alone"
+          else
+            verdict=failure title="The maintainer reviews this one"
+          fi
+          echo "$said"
+          gh api "repos/$GITHUB_REPOSITORY/check-runs" --silent -f name=terrain-garde -f head_sha="$HEAD_SHA" \
+            -f conclusion="$verdict" -f "output[title]=$title" -f "output[summary]=${said:-The script stopped without a word.}"
