@@ -26,6 +26,8 @@
   BIAB_PREFERE (irm | iex ne passe aucun parametre), sinon le choix d'avant
   (~\.brain-in-a-box\agents.json), sinon Claude seul. Codex n'est encore ouvert sur aucun systeme ;
   quand il est choisi, engine\codex\wire.py fusionne ses fichiers (hooks.json, config.toml, AGENTS.md).
+  Les autres agents trouves ici (Hermes, OpenCode, Gemini CLI, Antigravity) recoivent aussi le cerveau :
+  -Harness ou BIAB_HARNESS : auto (par defaut), none, ou hermes,opencode,gemini,antigravity.
 
 .EXAMPLE
   # Rien a installer avant : Win+R (ou PowerShell, ou l'invite de commandes), colle, Entree
@@ -37,7 +39,7 @@
 #>
 
 [CmdletBinding()]
-param([string]$BrainDir = "", [string]$Agents = "", [string]$Prefere = "")
+param([string]$BrainDir = "", [string]$Agents = "", [string]$Prefere = "", [string]$Harness = "")
 
 $ErrorActionPreference = "Stop"
 if ($ExecutionContext.SessionState.LanguageMode -ne "FullLanguage") {
@@ -1086,6 +1088,26 @@ if ($WithCodex) {
     if ($LASTEXITCODE -eq 0) { Ok "skills de Codex a jour ($H\.agents\skills)" } else { Warn "skills de Codex : echec (code $LASTEXITCODE)" }
 }
 
+# 6quater. Les autres agents trouves ici : Hermes, OpenCode, Gemini CLI, Antigravity (engine\harness\wire.py).
+function Wire-Harness {
+    $which = if ($Harness) { $Harness } else { "$env:BIAB_HARNESS" }
+    if (-not $which) { $which = "auto" }
+    $rc = 2
+    if ($which -cmatch '^[A-Za-z, ]+$') {
+        $prev = $null
+        try { $prev = [Console]::OutputEncoding; [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
+        try { $o = @(Invoke-Native { & $Py -I "$REPO\engine\harness\wire.py" --ps1 $Py $HOOKS $which }); $rc = $LASTEXITCODE }
+        finally { if ($prev) { try { [Console]::OutputEncoding = $prev } catch {} } }
+    }
+    if ($rc -eq 2) { Warn "-Harness (ou BIAB_HARNESS) prend auto, none, ou des noms parmi hermes, opencode, gemini, antigravity : aucun autre agent branche"; return }
+    if ($rc -ne 0) { Warn "les autres agents n'ont pas pu etre branches (code $rc)"; return }
+    $o = @($o | Where-Object { "$_" -cmatch '^(ok|warn) ' })
+    if (-not $o.Count) { return }
+    Say "Ton cerveau dans les autres agents trouves ici"
+    foreach ($l in $o) { if ("$l".StartsWith("ok ")) { Ok "$l".Substring(3) } else { Warn "$l".Substring(5) } }
+}
+Wire-Harness
+
 # 7. git init vault (gbrain lit le vault a travers git)
 Say "Historique du vault (git)"
 if (-not $Git) {
@@ -1280,6 +1302,14 @@ if ($GbrainOk) {
 }
 [IO.File]::WriteAllText("$BSDIR\engine", "$Engine`n")
 
+# 8bis. La preuve : une phrase d'une page du cerveau, demandee par gbq, doit ramener cette page.
+Say "Preuve : la memoire repond"
+$env:PYTHONIOENCODING = "utf-8"
+$proof = "$(Invoke-Native { & $Py -I "$REPO\engine\bin\brain-verify" $BrainDir 2>&1 })"
+$MemoryOk = $LASTEXITCODE -eq 0
+Remove-Item Env:PYTHONIOENCODING -ErrorAction SilentlyContinue
+if ($MemoryOk) { Ok "la memoire repond : une de tes pages est revenue" } else { Warn "la memoire ne repond pas : $proof" }
+
 # 9. Task Scheduler (nuit 04:00 + reflection 12h/23h)
 Say "Task Scheduler (nuit 04:00 + reflection 12:00/23:00)"
 function Register-BrainTask($name, $exe, $argument, $triggers) {
@@ -1354,6 +1384,7 @@ Ok "memoire : recherche $mem"
 
 Write-Host ""
 Write-Host "brain-in-a-box est installe (Windows natif)." -ForegroundColor Green
+if (-not $MemoryOk) { Write-Host "Mais la memoire ne repond pas encore : une question sur tes propres notes ne les a pas ramenees. Relance la meme commande d'installation (journal : $LOG)." -ForegroundColor Yellow }
 Write-Host ""
 Write-Host "Prochaines etapes :" -ForegroundColor Cyan
 # La personnalisation s'ouvre avec l'agent prefere.

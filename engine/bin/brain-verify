@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""brain-verify — proves the Brain answers: a sentence taken from a page of the vault, asked through
+gbq, must bring that page back among the results. Up to PAGES pages are asked about (the kit's READMEs
+last); one that comes back is enough. A Brain that does not answer is a folder, not a memory.
+
+Usage: brain-verify [vault]     (default: $BRAIN_VAULT, $BRAIN_DIR, ~/Documents/Brain, ~/Brain)
+Exit 0: a page came back. 1: the search answered, never with the page. 2: it could not be asked
+(no vault, no gbq, gbq failed or gave no result at all). With 0, a second line says how much of the
+vault can be found by meaning, when gbrain says it.
+
+Only a result line counts ("[0.86] [vault] profile/lessons#line=1-9 …", "[0.86] Profile/lessons.md#chunk0"):
+a page's name in a warning, or in the question repeated back, proves nothing.
+Standard library only.
+"""
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+PAGES = 3
+TIMEOUT = 90
+RESULT = re.compile(r"^\s*(?:\d+[.)]\s*)?\[\d+(?:\.\d+)?\]\s+(?:\[[^\]]*\]\s+)?(\S+)")
+# Asked about last: the kit's own pages are the same on every machine.
+KIT = ("claude.md", "agents.md", "readme.md", "_template.md")
+
+
+def say(text):
+    print("brain-verify: " + text, file=sys.stderr)
+
+
+def find_vault(argv):
+    if len(argv) > 1:
+        return argv[1]
+    h = os.path.expanduser("~")
+    for p in (os.environ.get("BRAIN_VAULT"), os.environ.get("BRAIN_DIR"),
+              os.path.join(h, "Documents", "Brain"), os.path.join(h, "Brain")):
+        if p and os.path.isdir(p):
+            return p
+    return os.path.join(h, "Documents", "Brain")
+
+
+def find_gbq():
+    given = os.environ.get("GBQ")
+    if given:
+        return given if os.path.isfile(given) else None
+    name = "gbq.cmd" if os.name == "nt" else "gbq"
+    p = os.path.join(os.path.expanduser("~"), ".local", "bin", name)
+    return p if os.path.isfile(p) else shutil.which(name)
+
+
+def sentence(path):
+    """The first line of plain text of a page with enough words to be told from the others."""
+    with open(path, encoding="utf-8-sig", errors="replace") as f:
+        lines = f.read(200000).splitlines()
+    if lines and lines[0].strip() == "---":
+        end = next((i for i, l in enumerate(lines[1:], 1) if l.strip() == "---"), 0)
+        lines = lines[end + 1:]
+    fenced = False
+    for line in lines:
+        s = line.strip()
+        if s.startswith("```"):
+            fenced = not fenced
+            continue
+        if fenced or not s or s[0] in "#>|`!<" or "{{" in s:
+            continue
+        # Words and plain punctuation only: gbq.cmd goes through cmd.exe, which reads " % & again.
+        s = " ".join(re.sub(r"[^\w\s,.;:'’-]", " ", s).split()).lstrip("-. ")
+        if len(s.split()) >= 6:
+            return " ".join(s.split()[:20])
+    return None
+
+
+def pages(vault):
+    """(page, sentence) for the pages to ask about. No space in the path: its slug is then the
+    lowercased path without ".md"."""
+    found = []
+    for root, dirs, files in os.walk(vault):
+        rel = os.path.relpath(root, vault)
+        deep = 0 if rel == "." else rel.count(os.sep) + 1
+        dirs[:] = sorted(d for d in dirs if not d.startswith((".", "_")) and " " not in d) if deep < 3 else []
+        for name in files:
+            if name.lower().endswith(".md") and " " not in name and not name.startswith("."):
+                page = os.path.normpath(os.path.join(rel, name)).replace(os.sep, "/")
+                found.append((name.lower() in KIT, page))
+    out = []
+    for _, page in sorted(found):
+        try:
+            s = sentence(os.path.join(vault, page))
+        except OSError:
+            continue
+        if s:
+            out.append((page, s))
+        if len(out) == PAGES:
+            break
+    return out
+
+
+def slug(text):
+    text = text.replace("\\", "/").split("#", 1)[0].lower()
+    return text[:-3] if text.endswith(".md") else text
+
+
+def results(text):
+    return [slug(m.group(1)) for m in map(RESULT.match, text.splitlines()) if m]
+
+
+def by_meaning(cmd):
+    """What `gbq stats` says of the embeddings, as a sentence; "" when it says nothing (brain_search)."""
+    try:
+        r = subprocess.run(cmd + ["stats"], stdin=subprocess.DEVNULL, capture_output=True, timeout=TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    n = dict(re.findall(r"^(Chunks|Embedded):\s+(\d+)\s*$", r.stdout.decode("utf-8", "replace"), re.M))
+    if len(n) < 2 or n["Chunks"] == "0":
+        return ""
+    if n["Embedded"] == "0":
+        return "search by keywords only (no Voyage key, or it was refused)"
+    return "search by meaning: %s of %s passages ready" % (n["Embedded"], n["Chunks"])
+
+
+def main(argv):
+    vault = find_vault(argv)
+    if not os.path.isdir(vault):
+        say("no vault at %s" % vault)
+        return 2
+    gbq = find_gbq()
+    if not gbq:
+        say("gbq not found (looked in ~/.local/bin and PATH)")
+        return 2
+    asked = pages(vault)
+    if not asked:
+        say("no page to ask about in %s" % vault)
+        return 2
+    # The kit's gbq is a bash script: run as one, so that it needs no executable bit.
+    with open(gbq, "rb") as f:
+        cmd = ["bash", gbq] if b"bash" in f.readline() else [gbq]
+    answered, why = False, "no result"
+    for page, words in asked:
+        try:
+            r = subprocess.run(cmd + ["query", words], stdin=subprocess.DEVNULL, capture_output=True, timeout=TIMEOUT)
+        except subprocess.TimeoutExpired:
+            say("the search did not answer in %d s" % TIMEOUT)
+            return 2
+        except OSError as e:
+            say("gbq does not start (%s)" % type(e).__name__)
+            return 2
+        got = results(r.stdout.decode("utf-8", "replace"))
+        if r.returncode:
+            last = r.stderr.decode("utf-8", "replace").strip().splitlines()[-1:]
+            why = "gbq exited %d%s" % (r.returncode, ": " + last[0][:200] if last else "")
+        elif slug(page) in got:
+            print("brain-verify: ok, %s came back, result %d of %d" % (page, got.index(slug(page)) + 1, len(got)))
+            meaning = by_meaning(cmd)
+            if meaning:
+                print("brain-verify: " + meaning)
+            return 0
+        answered = answered or bool(got)
+    if answered:
+        say("the search answers, but not with the page asked about (%s)" % ", ".join(p for p, _ in asked))
+        return 1
+    say("the search does not answer (%s)" % why)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

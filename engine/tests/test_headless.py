@@ -23,7 +23,7 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 HOOKS = HERE.parent / "hooks"
-FIXTURES = HERE.parent.parent / "app" / "src-tauri" / "tests" / "fixtures" / "repair"
+FIXTURES = HERE / "fixtures" / "streamjson" / "repair"
 FAKE_CLAUDE = HERE / "fake_claude.py"
 FAKE_CODEX = HERE / "fake_codex.py"
 sys.path.insert(0, str(HOOKS))

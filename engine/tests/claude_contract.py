@@ -16,7 +16,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOOKS = os.path.join(os.path.dirname(HERE), "hooks")
-FIXTURES = os.path.join(os.path.dirname(os.path.dirname(HERE)), "app", "src-tauri", "tests", "fixtures", "repair")
+FIXTURES = os.path.join(HERE, "fixtures", "streamjson", "repair")
 FAKE = os.path.join(HERE, "fake_claude.py")
 sys.path.insert(0, HOOKS)
 

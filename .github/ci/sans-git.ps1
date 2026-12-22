@@ -10,9 +10,8 @@
 # and 11 have): windows-latest has it, its absence stops here too.
 #
 #   & .github/ci/sans-git.ps1 -Preuve <proof.json>              terrain-install.ps1 (terrain.yml, windows neuf)
-#   powershell -File .github/ci/sans-git.ps1 -Preuve <proof.json>   terrain_app.py (app-windows), before the app
 #
-# terrain.py reads the proof again (scenarios installation and app, step git-absent-au-depart), probe
+# terrain.py reads the proof again (scenario installation, step git-absent-au-depart), probe
 # by probe. The job's later steps keep the PATH the runner gave them: its Git folders are gone.
 param([Parameter(Mandatory = $true)][string]$Preuve)
 

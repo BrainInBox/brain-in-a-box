@@ -45,6 +45,16 @@ except ImportError:  # Windows
     fcntl = None
 
 AGENTS = ("claude", "codex")
+# The other agents the kit gives the brain to (engine/harness/wire.py), apart from AGENTS: they have no
+# part in agents.json, whose two names decide who writes the reflection. (name, command, what each
+# leaves in the home folder: one is enough). Gemini CLI and Antigravity share ~/.gemini.
+HARNAIS = (
+    ("hermes", "hermes", (".hermes",)),
+    ("opencode", "opencode", (".config/opencode",)),
+    ("gemini", "gemini", (".gemini/settings.json",)),
+    ("antigravity", "agy", (".gemini/config", ".gemini/antigravity", ".gemini/antigravity-cli", ".gemini/antigravity-ide")),
+    ("orca", "orca", (".orca",)),
+)
 # The systems Codex can be chosen on: macOS and Linux open in phase 6, Windows in phase 7.
 CODEX_OUVERT = frozenset()
 FICHIER_MAX = 64 * 1024
@@ -187,6 +197,36 @@ def codex_home(env=None, home=None):
     return os.path.normpath(h)
 
 
+def harnais(home=None, env=None):
+    """The other agents found on this machine, in HARNAIS order: what they leave in the home folder
+    or their command is enough, as for the agents."""
+    home = home or os.path.expanduser("~")
+    env = os.environ if env is None else env
+    return tuple(nom for nom, commande, traces in HARNAIS
+                 if any(os.path.exists(os.path.join(home, *t.split("/"))) for t in traces)
+                 or shutil.which(commande, path=env.get("PATH", "")))
+
+
+def detecter(home=None, os_=None, codex_ouvert=None, env=None):
+    """Which agents this machine already has: one counts when its own folder is there or its
+    command is on PATH. Only agents the kit knows and that are open on this system are
+    returned, Claude first. None found: Claude alone, the default since before the choice,
+    so an install on a bare machine still writes one."""
+    home = home or os.path.expanduser("~")
+    env = os.environ if env is None else env
+    trouves = []
+    for agent in AGENTS:
+        if not ouvert(agent, os_, codex_ouvert):
+            continue
+        dossier = os.path.join(home, ".codex" if agent == "codex" else ".claude")
+        if os.path.isdir(dossier) or shutil.which(agent, path=env.get("PATH", "")):
+            trouves.append(agent)
+    if not trouves:
+        return DEFAUT
+    return Choix(tuple(a for a in AGENTS if a in trouves), trouves[0],
+                 codex_home(env, home) if "codex" in trouves else None)
+
+
 def choisir(agents, prefere, existant, os_=None, codex_ouvert=None, env=None, home=None):
     """Resolves the installer's choice. `agents` and `prefere` as typed ("" when not given),
     `existant` what lire() returned. (Choix, source), source "defaut" (nothing chosen, no
@@ -199,6 +239,13 @@ def choisir(agents, prefere, existant, os_=None, codex_ouvert=None, env=None, ho
         if etat != "ok":
             raise Refus("fichier:" + etat)
         return deja, "fichier"
+    if agents == "auto":
+        choix = detecter(home=home, os_=os_, codex_ouvert=codex_ouvert, env=env)
+        if prefere:
+            if prefere not in choix.agents:
+                raise Refus("prefere")
+            choix = Choix(choix.agents, prefere, choix.codex_home)
+        return choix, "choix"
     if agents:
         choisis = noms(agents)
     elif etat in ("ok", "absent"):
@@ -447,6 +494,10 @@ def main(argv):
     in its own language.
 
     _agents.py ouvert: exit code 0 when Codex can be chosen on this system, 1 otherwise.
+    _agents.py detecter: the agents this machine already has, "agents=claude prefere=claude"
+    (used by --agents auto): a folder or a command is enough, the gate still applies.
+    _agents.py harnais: the other agents seen on this machine, "harnais=hermes,orca"
+    (engine/harness/wire.py gives them the brain).
     _agents.py codex-home: the CODEX_HOME agents.json records, when it lists Codex and is trusted
     (exit code 1 and nothing printed otherwise).
     _agents.py pose-hooks: notes that the installer has just wired Codex's hooks (pose_hooks()).
@@ -460,9 +511,16 @@ def main(argv):
     c.add_argument("--agents", default="")
     c.add_argument("--prefere", default="")
     c.add_argument("--pose-par", required=True, choices=POSE_PAR)
-    for name in ("ouvert", "codex-home", "pose-hooks", "lire", "hooks-muets"):
+    for name in ("ouvert", "codex-home", "pose-hooks", "lire", "hooks-muets", "detecter", "harnais"):
         sub.add_parser(name)
     a = ap.parse_args(argv)
+    if a.cmd == "detecter":
+        choix = detecter()
+        print("agents=%s prefere=%s" % (",".join(choix.agents), choix.prefere))
+        return 0
+    if a.cmd == "harnais":
+        print("harnais=%s" % ",".join(harnais()))
+        return 0
     if a.cmd == "ouvert":
         return 0 if ouvert("codex") else 1
     if a.cmd == "lire":

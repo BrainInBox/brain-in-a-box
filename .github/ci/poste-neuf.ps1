@@ -4,14 +4,14 @@
 # The runner's own Python sits on the Machine PATH, which the installer re-reads: it is dropped
 # from it and from this process's PATH. The next steps keep the runner's Python (their PATH
 # comes from the runner, not from the Machine PATH), which is what runs the test harnesses.
-# Used by test.yml (windows, app-windows-install) and terrain.yml (windows, neuf; app-windows).
+# Used by test.yml (windows, windows-winget-casse) and terrain.yml (windows, neuf).
 $tc = '*\hostedtoolcache\windows\Python\*'
 $m = ([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';') | Where-Object { $_ -notlike $tc }
 [Environment]::SetEnvironmentVariable('Path', ($m -join ';'), 'Machine')
 $stub = Join-Path $env:RUNNER_TEMP 'stub'
 New-Item -ItemType Directory $stub -Force | Out-Null
 # The Store's python.exe and python3.exe: real programs on the PATH that run nothing, say so and
-# exit 9009. A .cmd would not do: the app looks for python.exe, as Windows ships it.
+# exit 9009. A .cmd would not do: install.ps1 looks for python.exe, as Windows ships it.
 if (-not (Test-Path "$stub\python.exe")) {
     Set-Content "$stub\stub.cs" 'class P { static int Main() { System.Console.Error.WriteLine("Python was not found; run without arguments to install from the Microsoft Store, or disable this shortcut from Settings > Manage App Execution Aliases."); return 9009; } }' -Encoding ascii
     & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo "/out:$stub\python.exe" "$stub\stub.cs"

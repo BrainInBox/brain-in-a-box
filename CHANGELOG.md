@@ -6,7 +6,17 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- **`master` is the Brain alone**: the app (`app/`), the site and what only tested or published them live on the branch `app`. The app previews already out keep working: they fetch `install.sh` and `install.ps1` from `master`, whose names and earlier options do not change.
+
 ### Added
+- **The other agents get the same brain** (`engine/harness/`, `engine/hooks/agent-bridge.py`): the installer finds Hermes, OpenCode, Gemini CLI and Antigravity, and wires each one with its own plugin or hooks: where the brain is and the latest lessons at the start of a session, corrections to `lessons.md`, the session to `Journal/`. What the user has is kept (a copy before a file is changed) and what they removed is not put back. `--harness auto|none|<list>`, `BIAB_HARNESS`, `-Harness` on Windows. Orca runs these agents and has nothing to wire. Known: Antigravity was tested from its documentation only; a Gemini CLI session taken up with `--resume` does not get the start of session again.
+- **`brain-verify`**: a real question to the memory, whose page must come back; run at the end of every install, whose last lines say so when it does not answer, and every night by the terrain. It also says how much of the vault can be found by meaning.
+
+### Fixed
+- `gbq query` said nothing, as if it had succeeded, when gbrain warned on stderr before its results: the warning started the 3 seconds after which a silent gbrain is stopped. Only its results count now, and a search cut short exits 124.
+
+### Added, with the app
 - **Bbrain, the guide, takes over after the install** (`app/src-tauri/src/bbrain.rs`, `app/src/bbrain.js`, `app/src/vitre.js`): when Hermes answers at the end of the install, the last screen says Bbrain stays with the user, offers « Parler à Bbrain » and opens it once by itself. Bbrain speaks in the first person, in French, and never shows the word Hermes.
   - **The conversation** (`bbrain.html`, 440 by 660): the user writes, Bbrain answers as it writes. It is the only window that answers Hermes: before an action, a card « Avant d’agir, j’ai besoin de ton accord » says what will happen in plain words, with « Oui, vas-y » and « Non »; Hermes's questions (clarify) come as cards of one to five questions, the recommended choice marked, « Répondre » or « Passer ». The window comes to the front for each of them; closing it only hides it.
   - **The pane of glass** (`vitre.html`): over the whole screen, transparent, on every desktop, clicks going through. Holding control and option alone, the user talks (Hermes's own recording and transcription), and Bbrain sees the main display (a capture scaled to points, sent with the message). Its pointer goes where the model writes `[POINT:x,y:label]`, its bubble says the rest, beside the pointer and never over it. It never answers an approval: it sends the user to the conversation.

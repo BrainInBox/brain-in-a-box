@@ -47,12 +47,13 @@ jobs:
         run: |
           for f in *.sh engine/nightly/*.sh engine/bin/* skills/*/scripts/*.sh; do
             sh=$(head -1 "$f" | sed -E 's@^#! *@@; s@^/usr/bin/env +@@; s@^.*/@@; s@ .*@@')
+            if [ "$sh" = python3 ]; then echo "py_compile $f" && python3 -m py_compile "$f" || exit 1; continue; fi
             echo "$sh -n $f" && "$sh" -n "$f"
           done
           for f in engine/nightly/*.sh engine/bin/gbq; do echo "zsh -n $f" && zsh -n "$f"; done
 
       - name: Compile the Python hooks, search, Windows nightly, unit tests and CI helpers
-        run: python3 -m py_compile engine/*.py engine/hooks/*.py engine/search/*.py engine/nightly/*.py engine/tests/*.py .github/ci/*.py
+        run: python3 -m py_compile engine/*.py engine/hooks/*.py engine/search/*.py engine/nightly/*.py engine/tests/*.py engine/harness/*.py engine/harness/hermes/*.py .github/ci/*.py
 
       - name: launchd templates are well-formed plists
         run: for f in engine/nightly/*.plist.template; do plutil -lint "$f"; done
@@ -77,9 +78,10 @@ jobs:
           for f in *.sh engine/nightly/*.sh engine/bin/* skills/*/scripts/*.sh; do
             sh=$(head -1 "$f" | sed -E 's@^#! *@@; s@^/usr/bin/env +@@; s@^.*/@@; s@ .*@@')
             if [ "$sh" = zsh ]; then echo "::error::$f needs zsh, which Linux often lacks"; exit 1; fi
+            if [ "$sh" = python3 ]; then echo "py_compile $f" && python3 -m py_compile "$f" || exit 1; continue; fi
             echo "$sh -n $f" && "$sh" -n "$f"
           done
-          shellcheck -S warning install.sh engine/nightly/*.sh engine/bin/* .github/ci/*.sh try-it-locally.sh setup-company.sh
+          shellcheck -S warning install.sh engine/nightly/*.sh engine/bin/gbq engine/bin/controle engine/bin/importer-memoire .github/ci/*.sh try-it-locally.sh setup-company.sh
           # test-hooks.sh sets variables that functions taken from install.sh read.
           shellcheck -S warning -e SC2034 test-hooks.sh
           systemd-analyze verify engine/nightly/systemd/*.service engine/nightly/systemd/*.timer
@@ -119,6 +121,8 @@ jobs:
         env:
           VOYAGE_API_KEY: pa-ci-refused-not-a-secret
         run: |
+          mkdir -p ~/.config/opencode ~/.gemini   # two other agents of the user's, found and wired
+          echo '{"theme": "mine"}' > ~/.gemini/settings.json
           ./install.sh </dev/null 2>&1 | tee "$RUNNER_TEMP/install-1.txt"
           [ "${PIPESTATUS[0]}" = 0 ] || exit 1
           grep -q "Voyage did not accept this key" "$RUNNER_TEMP/install-1.txt" || { echo "::error::a refused key was not reported"; exit 1; }
@@ -167,6 +171,13 @@ jobs:
           out=$("$H/.local/bin/gbq" query "captured corrections"); echo "$out"; echo "$out" | grep -qi 'profile/lessons'
           "$H/.local/bin/controle" --help | grep -q annuler
           "$H/.local/bin/controle" statut
+          # The installer's own proof, said on screen, and the same command run by hand.
+          grep -q 'the memory answers:' "$RUNNER_TEMP/install-1.txt"
+          "$H/.local/bin/brain-verify"
+          # The other agents found: OpenCode's plugin, Gemini CLI's hooks beside its user's settings.
+          test -f "$H/.config/opencode/plugins/brain-in-a-box.js"
+          python3 -c 'import json, os; d = json.load(open(os.path.expanduser("~/.gemini/settings.json"))); assert d["theme"] == "mine" and "agent-bridge.py" in json.dumps(d["hooks"]), d'
+          test ! -e "$H/.hermes"
           # shellcheck disable=SC2016  # the Obsidian line is matched as printed, $(...) included
           grep -q 'd=$(mktemp -d) && curl -fL -o "$d/obsidian.deb" https://github.com/obsidianmd/obsidian-releases/' "$RUNNER_TEMP/install-1.txt"
           # Nothing chosen: Claude alone, as before there was a choice, and no file says so.
@@ -309,13 +320,12 @@ jobs:
           [ "$(git -C ~/DEV/gbrain rev-parse HEAD)" = "$head" ]
           [ "$(snap)" = "$before" ]
 
-  # The app's own Windows jobs (25 minutes) run when the app, install.ps1, this workflow or its
-  # helpers change, and on every push to master. A skipped job counts as passed.
+  # What the slower jobs test (codex-mock, windows-winget-casse): they run when it changes, and on every
+  # push to master. A skipped job counts as passed.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      app: ${{ steps.diff.outputs.app }}
       codex: ${{ steps.diff.outputs.codex }}
       winget: ${{ steps.diff.outputs.winget }}
     steps:
@@ -327,12 +337,10 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          if [ "$EVENT" != pull_request ]; then printf 'app=true\ncodex=true\nwinget=true\n' >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$EVENT" != pull_request ]; then printf 'codex=true\nwinget=true\n' >> "$GITHUB_OUTPUT"; exit 0; fi
           # The pull request's merge commit: its first parent is master.
           files=$(git diff --name-only HEAD^1 HEAD)
           echo "$files"
-          if grep -qE '^(app/|install\.ps1$|engine/hooks/_agents\.py$|\.github/workflows/test\.yml$|\.github/ci/)' <<< "$files"; then app=true; else app=false; fi
-          echo "app=$app" | tee -a "$GITHUB_OUTPUT"
           if grep -qE '^(engine/hooks/(_headless(_codex|_claude)?|_agents|_codex_rollout|_controle_judge|daily-reflection|session-recap|session-logger|correction-detector|controle-sessionstart)\.py|engine/codex-features\.json|engine/tests/(codex_mock|mock_openai|codex_captures)\.py|\.github/workflows/test\.yml|install\.sh|install\.ps1|engine/codex/[^/]+|engine/CLAUDE\.global\.template\.md|engine/install_skills\.py|skills/[^/]+/SKILL\.md)$' <<< "$files"; then codex=true; else codex=false; fi
           echo "codex=$codex" | tee -a "$GITHUB_OUTPUT"
           if grep -qE '^(install\.ps1|\.github/workflows/test\.yml|\.github/ci/(poste-neuf|sans-git|winget-casse|install-ps1-secours|install-ps1-arrets)\.ps1)$' <<< "$files"; then winget=true; else winget=false; fi
@@ -396,318 +404,6 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Windows ]; then PY=python; else PY=python3; fi
           "$PY" -I engine/tests/codex_mock.py
-
-  # The installer app, on a Mac, on Windows and on Linux (Ubuntu 24.04): diagnosis, install
-  # steps, Voyage key check, command runner. (Real downloads are #[ignore] tests, run by hand.)
-  app:
-    name: app (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: app/src-tauri
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      # WebKitGTK and GTK, from Ubuntu's archive, to build the window against.
-      - name: Linux build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev \
-            libssl-dev libxdo-dev
-      - name: Rust tests
-        run: cargo test --locked
-      # The app's Codex step for real (steps.rs): OpenAI's official installer of the pinned Codex, checked
-      # against the SHA-256 install.sh and install.ps1 pin, run as the step runs it, into a throwaway home.
-      - name: The Codex step installs the pinned Codex
-        run: cargo test --locked -- --ignored codex_real
-      # The guide's capture on the runner's own desktop (capture/win.rs): windows of known colours drawn by
-      # a program compiled there (tests/fixtures/guide/atelier.cs), a click in one, Start opened while Bibo
-      # waits, a dialog, a protected window, a terminal, a page in the browser. Their pixels are counted in
-      # memory; nothing of a user's.
-      - name: The guide sees a real desktop's windows (Windows)
-        if: runner.os == 'Windows'
-        run: cargo test --locked -- --ignored bureau --test-threads=1
-      - name: Clippy, warnings are errors
-        run: cargo clippy --locked --all-targets -- -D warnings
-      - name: The windows' scripts parse
-        run: |
-          node --check ../src/ui.js
-          node --check ../src/app.js
-          node --check ../src/guide.js
-          node --check ../src/bbrain-commun.js
-          node --check ../src/bbrain.js
-          node --check ../src/vitre.js
-          node --check ../src/bibo.js
-      # Every screen of the mock's scenarios with Claude alone, word for word as screens-claude.txt
-      # holds them (master's, before Codex), the checks of Codex's screens where the mock opens it, and
-      # the guide's screens in paste mode as screens-guide.txt holds them.
-      - name: The window's screens with Claude alone, and the guide's, have not changed
-        run: node ../dev/screens.mjs
-
-      - name: Without its window, the app examines the PC and says so in JSON
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          cargo build --locked
-          [Console]::OutputEncoding = [Text.UTF8Encoding]::new()
-          $out = (& .\target\debug\brain-in-a-box.exe --diagnose) -join "`n"
-          if ($LASTEXITCODE) { throw "--diagnose exited $LASTEXITCODE" }
-          $out
-          $d = $out | ConvertFrom-Json
-          if ($d.os -notlike 'Windows 1*') { throw "os: $($d.os)" }
-          $ids = @($d.checks | ForEach-Object { $_.id })
-          foreach ($id in 'windows', 'disk', 'network', 'python', 'git', 'bun', 'claude', 'obsidian', 'brain_vault', 'voyage') {
-            if ($ids -notcontains $id) { throw "no check $id in $($ids -join ', ')" }
-          }
-          if ($ids -contains 'clt') { throw 'Apple tools checked on Windows' }
-          if (-not $d.can_install) { throw 'a fresh runner cannot install' }
-          foreach ($step in @($d.todo)) { if ($step -notin 'claude', 'brain') { throw "unknown step $step" } }
-          if ($d.ram_gb -le 0 -or $d.disk_free_gb -le 0) { throw "memory $($d.ram_gb), free $($d.disk_free_gb)" }
-          # Bibo's advice, from _conseil.py's rules: Codex is closed, so Claude.
-          if ($d.advice.conseil -ne 'claude' -or -not $d.advice.text) { throw "advice: $($d.advice | ConvertTo-Json -Compress)" }
-
-      - name: Without its window, the app examines the Linux machine and says so in JSON
-        if: runner.os == 'Linux'
-        run: |
-          cargo build --locked
-          ./target/debug/brain-in-a-box --diagnose | tee "$RUNNER_TEMP/diag.json"
-          python3 -I - "$RUNNER_TEMP/diag.json" <<'PY'
-          import json, sys
-          d = json.load(open(sys.argv[1], encoding="utf-8"))
-          ids = [c["id"] for c in d["checks"]]
-          assert d["os"].startswith("Ubuntu"), d["os"]
-          for want in ("linux", "disk", "network", "paquets", "bun", "claude", "obsidian", "brain_vault", "voyage"):
-              assert want in ids, (want, ids)
-          assert "clt" not in ids and "macos" not in ids, ids
-          assert d["can_install"], d["checks"]
-          assert set(d["todo"]) <= {"paquets", "claude", "bun", "obsidian", "brain"}, d["todo"]
-          assert "paquets" not in d["todo"], "a runner has git, python3, curl and unzip"
-          assert d["ram_gb"] > 0 and d["disk_free_gb"] > 0, (d["ram_gb"], d["disk_free_gb"])
-          # Bibo's advice, from _conseil.py's rules: Codex is closed, so Claude.
-          assert d["advice"]["conseil"] == "claude" and d["advice"]["text"], d.get("advice")
-          print("linux:", d["os"], len(ids), "checks, to do:", d["todo"])
-          PY
-
-  # The app's own install path on a real Windows, without its window: Claude Code, then the
-  # brain (install.ps1 from this commit, no console, no question) on a PC with only the Store's
-  # python stub, Documents protected against ransomware and a TEMP every account can write to.
-  # Afterwards the app's diagnosis must find nothing left to install. Then the app updates that
-  # brain the way it updates one installed before it, and a folder with an accent arrives whole.
-  app-windows-install:
-    needs: changes
-    if: needs.changes.outputs.app == 'true'
-    runs-on: windows-latest
-    timeout-minutes: 75
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: Build the app
-        working-directory: app/src-tauri
-        run: cargo build --locked
-
-      - name: Claude Code, then the brain, through the app's steps (Documents protected, TEMP shared)
-        run: |
-          git archive --format=zip --prefix=brain-in-a-box-master/ -o "$env:RUNNER_TEMP\biab.zip" HEAD
-          . .github/ci/poste-neuf.ps1
-          # Controlled folder access, as on PCs hardened against ransomware: Documents is closed
-          # to the programs Windows does not know. The brain goes to the profile's own folder.
-          Set-MpPreference -EnableControlledFolderAccess Enabled
-          if ((Get-MpPreference).EnableControlledFolderAccess -ne 1) { throw 'controlled folder access did not turn on' }
-          # TEMP as on many company PCs: one folder every account can write to. Nothing of the app's goes there.
-          $shared = 'C:\biab-shared-temp'
-          New-Item -ItemType Directory $shared -Force | Out-Null
-          $env:TMP = $shared; $env:TEMP = $shared
-          $env:BIAB_ARCHIVE = "$env:RUNNER_TEMP\biab.zip"
-          [Console]::OutputEncoding = [Text.UTF8Encoding]::new()
-          foreach ($step in 'claude', 'brain') {
-            & app\src-tauri\target\debug\brain-in-a-box.exe --run-step $step *>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\step-$step.txt"
-            if ($LASTEXITCODE) { throw "the $step step failed" }
-          }
-          # install.ps1's sections reached the window as progress lines, in order.
-          $seen = @(Select-String -Path "$env:RUNNER_TEMP\step-brain.txt" -Pattern '\((\d+) sur 13\)' | ForEach-Object { [int]$_.Matches[0].Groups[1].Value })
-          if ($seen.Count -lt 10) { throw "only $($seen.Count) sections announced: $seen" }
-          if (($seen -join ',') -ne (($seen | Sort-Object) -join ',')) { throw "sections out of order: $seen" }
-          if (-not (Test-Path "$env:USERPROFILE\.brain-in-a-box\tmp")) { throw "the app's work folders were not in the profile" }
-          if (-not (Test-Path "$env:USERPROFILE\Brain\Profile")) { throw 'the brain is not in the profile folder' }
-          if (Test-Path "$env:USERPROFILE\Documents\Brain") { throw 'the brain went into the protected Documents' }
-
-      - name: The app now finds everything installed, Python from winget past the Store's stub
-        run: |
-          # The runner's own Python is back on this step's PATH: out again, the stub in front.
-          . .github/ci/poste-neuf.ps1
-          [Console]::OutputEncoding = [Text.UTF8Encoding]::new()
-          # No BRAIN_DIR in this step's environment: the app reads the one install.ps1 saved.
-          if ($env:BRAIN_DIR) { throw 'BRAIN_DIR leaked into the step' }
-          $d = ((& app\src-tauri\target\debug\brain-in-a-box.exe --diagnose) -join "`n") | ConvertFrom-Json
-          $d.checks | Format-Table id, status, detail, path -AutoSize | Out-String -Width 250
-          if (@($d.todo).Count) { throw "still to install: $($d.todo -join ', ')" }
-          foreach ($id in 'python', 'git', 'bun', 'claude', 'obsidian', 'brain_vault', 'brain_hooks', 'brain_skills', 'brain_memory') {
-            $c = $d.checks | Where-Object id -eq $id
-            if ($c.status -ne 'ok') { throw "$id is $($c.status): $($c.detail)" }
-          }
-          $py = ($d.checks | Where-Object id -eq python).path
-          if ($py -notlike "$env:LOCALAPPDATA\Programs\Python\*") { throw "the app's Python is $py, not winget's" }
-          if (($d.checks | Where-Object id -eq brain_vault).detail -notlike "*$env:USERPROFILE\Brain*") { throw 'the window does not say where the brain is' }
-          # Run again, the step has nothing to do.
-          $again = (& app\src-tauri\target\debug\brain-in-a-box.exe --run-step brain) -join "`n"; $again
-          if ($LASTEXITCODE -or $again -notmatch 'Ton cerveau est d\S+ install') { throw 'a second run did something' }
-
-      - name: A brain installed before the app is updated through it, nothing put back, and an accented folder arrives whole
-        run: |
-          . .github/ci/poste-neuf.ps1
-          $H = $env:USERPROFILE
-          # What an install from before installed.json leaves: no manifest (neither the kit's nor
-          # the app's guard's), its sources, a hook as those sources had it, and settings.json
-          # wired to the Python of that day, the shell form for one hook.
-          Remove-Item "$H\.brain-in-a-box\installed.json", "$H\.brain-in-a-box\garde\ecrits.json" -ErrorAction SilentlyContinue
-          $hook = "$H\.claude\hooks\brain\correction-detector.py"
-          $old = [IO.File]::ReadAllText("$PWD\engine\hooks\correction-detector.py") + "# an older kit version`n"
-          foreach ($f in $hook, "$H\.brain-in-a-box\src\engine\hooks\correction-detector.py") { [IO.File]::WriteAllText($f, $old) }
-          $sp = "$H\.claude\settings.json"
-          $j = Get-Content $sp -Raw | ConvertFrom-Json
-          foreach ($entry in @($j.hooks.UserPromptSubmit.hooks)) { $entry.command = 'C:\Python311\python.exe' }
-          $logger = @($j.hooks.Stop.hooks) | Where-Object { "$($_.args)" -like '*session-logger.py*' } | Select-Object -First 1
-          $logger.command = "`"C:\Python311\python.exe`" `"$($logger.args[0])`""
-          $logger.PSObject.Properties.Remove('args')
-          [IO.File]::WriteAllText($sp, ($j | ConvertTo-Json -Depth 20))
-          # The user turns on search by meaning (a key Voyage refuses, no secret here) and keeps the
-          # brain in a folder named with an accent and a space.
-          $dir = "$H\H$([char]0xE9)l$([char]0xE8)ne Dupont\Brain"
-          $env:BRAIN_DIR = $dir
-          $env:VOYAGE_API_KEY = 'pa-ci-refused-not-a-secret'
-          $env:BIAB_ARCHIVE = "$env:RUNNER_TEMP\biab.zip"
-          [Console]::OutputEncoding = [Text.UTF8Encoding]::new()
-          & app\src-tauri\target\debug\brain-in-a-box.exe --run-step brain *>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\step-again.txt"
-          $code = $LASTEXITCODE
-          $out = [IO.File]::ReadAllText("$env:RUNNER_TEMP\step-again.txt")
-          if ($out -match 'remis exactement comme avant|pas pu le remettre') { throw 'the configuration guard put files back' }
-          if ($code) { throw "the brain step failed on an existing install (exit $code)" }
-          # install.ps1's own line, decoded by the app: not the app's sentence, which it writes itself.
-          if (-not $out.Contains("=== Brain vault ($dir) ===")) { throw "install.ps1's output lost the accented folder: $(($out -split "`n" | Select-String 'Brain vault') -join ' | ')" }
-          if ((Get-FileHash $hook).Hash -ne (Get-FileHash engine\hooks\correction-detector.py).Hash) { throw 'the hook was not updated' }
-          $j = Get-Content $sp -Raw | ConvertFrom-Json
-          foreach ($pair in @(@('UserPromptSubmit', 'correction-detector'), @('Stop', 'session-logger'))) {
-            $w = @(@($j.hooks.($pair[0]).hooks) | Where-Object { "$($_.command) $($_.args)" -like "*$($pair[1]).py*" })
-            if ($w.Count -ne 1 -or $w[0].command -notlike "$env:LOCALAPPDATA\Programs\Python\*") { throw "$($pair[1]) wired $($w.Count) times, to $($w.command)" }
-          }
-          $m = Get-Content "$H\.brain-in-a-box\installed.json" -Raw | ConvertFrom-Json
-          if ($m.$hook -ne (Get-FileHash $hook).Hash.ToLower()) { throw "installed.json does not list the hook it wrote: $($m.$hook)" }
-          if (-not (Test-Path -LiteralPath "$dir\Profile")) { throw 'no vault in the accented folder' }
-
-  # The Windows installer (NSIS, for the user alone, no administrator), built as release.yml
-  # builds it for the GitHub release, installed silently and started. The file people download
-  # comes from release.yml only: nothing is uploaded here.
-  app-windows-bundle:
-    needs: changes
-    if: needs.changes.outputs.app == 'true'
-    runs-on: windows-latest
-    timeout-minutes: 40
-    defaults:
-      run:
-        shell: pwsh
-        working-directory: app/src-tauri
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Tauri CLI
-        run: cargo install tauri-cli --version "=2.11.5" --locked
-      - name: Build the installer (release.yml's command)
-        run: cargo tauri build --ci --target x86_64-pc-windows-msvc --bundles nsis -- --locked
-      - name: It installs for the user alone, without administrator, and the installed app runs
-        run: |
-          $exe = @(Get-ChildItem target\x86_64-pc-windows-msvc\release\bundle\nsis\*-setup.exe)
-          if ($exe.Count -ne 1) { throw "installers: $($exe.Name -join ', ')" }
-          $exe | Format-Table Name, Length
-          $p = Start-Process $exe[0].FullName -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode) { throw "the installer exited $($p.ExitCode)" }
-          $uninstall = 'Software\Microsoft\Windows\CurrentVersion\Uninstall'
-          $mine = @(Get-ChildItem "HKCU:\$uninstall" | Get-ItemProperty | Where-Object DisplayName -eq 'Brain in a Box')
-          if ($mine.Count -ne 1) { throw "uninstall entries for the user: $($mine.Count)" }
-          $mine | Format-List DisplayName, DisplayVersion, UninstallString
-          $all = @(Get-ChildItem "HKLM:\$uninstall", "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall" -ErrorAction SilentlyContinue |
-            Get-ItemProperty | Where-Object DisplayName -eq 'Brain in a Box')
-          if ($all.Count) { throw 'installed for every user of the PC' }
-          $uninstaller = $mine[0].UninstallString.Trim('"')
-          if ($uninstaller -notlike "$env:LOCALAPPDATA\*") { throw "installed in $uninstaller, outside the user's own programs" }
-          $app = @(Get-ChildItem (Split-Path -Parent $uninstaller) -Filter *.exe | Where-Object Name -notlike 'uninstall*')
-          if ($app.Count -ne 1) { throw "programs installed: $($app.Name -join ', ')" }
-          # The release build has no console: its JSON goes to a file.
-          $diag = "$env:RUNNER_TEMP\diag.json"
-          $r = Start-Process $app[0].FullName -ArgumentList '--diagnose' -Wait -PassThru -NoNewWindow -RedirectStandardOutput $diag
-          if ($r.ExitCode) { throw "--diagnose exited $($r.ExitCode)" }
-          $d = [IO.File]::ReadAllText($diag) | ConvertFrom-Json
-          if ($d.os -notlike 'Windows 1*' -or @($d.checks).Count -lt 10) { throw "the installed app answered: $(Get-Content $diag -Raw)" }
-          "installed app: $($d.os), $(@($d.checks).Count) checks"
-
-  # The Linux packages, built as release.yml builds them (on 22.04, its AppImage tools and runtime
-  # pinned): the .deb installs with apt, its dependencies from Ubuntu's archive, and the installed
-  # app answers; the AppImage starts with the pinned runtime and answers too, unpacked (a runner may
-  # lack FUSE). Both again on Ubuntu 24.04, where most users are. The night's terrain (app-linux)
-  # runs the AppImage built the same way in a real window on 24.04.
-  app-linux-bundle:
-    needs: changes
-    if: needs.changes.outputs.app == 'true'
-    runs-on: ubuntu-22.04
-    timeout-minutes: 40
-    defaults:
-      run:
-        working-directory: app/src-tauri
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Build dependencies, Tauri CLI, the AppImage tools and runtime pinned
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev \
-            libssl-dev libxdo-dev patchelf file
-          bash "$GITHUB_WORKSPACE/.github/ci/appimage-tools.sh"
-          cargo install tauri-cli --version "=2.11.5" --locked
-      - name: Build the .deb and the AppImage (release.yml's command)
-        run: cargo tauri build --ci --target x86_64-unknown-linux-gnu --bundles deb,appimage -- --locked
-      - name: The .deb installs and the installed app answers, the AppImage too
-        run: |
-          shopt -s nullglob
-          debs=(target/x86_64-unknown-linux-gnu/release/bundle/deb/*.deb)
-          images=(target/x86_64-unknown-linux-gnu/release/bundle/appimage/*.AppImage)
-          [ "${#debs[@]}" -eq 1 ] && [ "${#images[@]}" -eq 1 ] || { echo "::error::packages: ${debs[*]} ${images[*]}"; exit 1; }
-          ls -la "${debs[0]}" "${images[0]}"
-          bash "$GITHUB_WORKSPACE/.github/ci/appimage-tools.sh" check "${images[0]}"
-          dpkg-deb -I "${debs[0]}"
-          deps=$(dpkg-deb -f "${debs[0]}" Depends)
-          case "$deps" in *libwebkit2gtk-4.1-0*) ;; *) echo "::error::the .deb does not depend on WebKitGTK 4.1: $deps"; exit 1 ;; esac
-          sudo apt-get install -y -q "./${debs[0]}"
-          test -f "/usr/share/applications/Brain in a Box.desktop"
-          grep -qx 'Exec=brain-in-a-box' "/usr/share/applications/Brain in a Box.desktop"
-          check='import json, sys; d = json.load(sys.stdin); ids = [c["id"] for c in d["checks"]]; assert "paquets" in ids, ids; print(sys.argv[1], d["os"], len(ids), "checks")'
-          brain-in-a-box --diagnose | python3 -I -c "$check" deb
-          chmod +x "${images[0]}"
-          APPIMAGE_EXTRACT_AND_RUN=1 "${images[0]}" --diagnose | python3 -I -c "$check" AppImage
-      # The same files on Ubuntu 24.04 (its image pinned): the .deb installs there with apt, both answer.
-      - name: The 22.04 build installs and answers on Ubuntu 24.04
-        env:
-          NOBLE: ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
-        run: |
-          check='import json, sys; d = json.load(sys.stdin); ids = [c["id"] for c in d["checks"]]; assert "paquets" in ids, ids; assert "24.04" in d["os"], d["os"]; print(sys.argv[1], d["os"], len(ids), "checks")'
-          docker run --rm -e "CHECK=$check" -v "$PWD/target/x86_64-unknown-linux-gnu/release/bundle:/bundle:ro" "$NOBLE" bash -euc '
-            export DEBIAN_FRONTEND=noninteractive
-            apt-get update -q >/dev/null
-            apt-get install -y -q python3 /bundle/deb/*.deb >/dev/null
-            brain-in-a-box --diagnose | python3 -I -c "$CHECK" deb
-            APPIMAGE_EXTRACT_AND_RUN=1 /bundle/appimage/*.AppImage --diagnose | python3 -I -c "$CHECK" AppImage'
 
   # A Windows whose winget cannot open its source (a GitHub VM's on 2026-10-22: 0x8A15000F), with no Git
   # and no Python but the Store stub: install.ps1, run as the app runs it (no console, nothing to read),

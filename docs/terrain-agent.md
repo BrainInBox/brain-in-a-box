@@ -25,7 +25,7 @@ gh run download <run-id> --pattern 'terrain-*' --dir "$(mktemp -d)"
 gh issue list --label terrain --state open --author app/github-actions
 ```
 
-One JSON per OS and path (`terrain-macos-neuf.json`, `terrain-windows-montee.json`, `terrain-linux-reinstallation.json`, `terrain-macos-app.json`...):
+One JSON per OS and path (`terrain-macos-neuf.json`, `terrain-windows-montee.json`, `terrain-linux-reinstallation.json`...):
 `{os, parcours, ref, run_url, scenarios: [{scenario, statut, etape, raison, details, reproduire}]}`,
 `statut` being `ok`, `echec` or `saute`. `etape` names the step that failed, `details` holds the
 measures and log tails. The issue only lists OS, path, scenario and step: the reasons are in the JSON.
@@ -76,16 +76,13 @@ cron lines both present (`deux fois`) is a failure: every job would run twice.
 
 ## Read a failure of Git on Windows
 
-The fresh install (`windows`, path `neuf`) and the app (`app-windows`) start on a PC without Git, as
-users' come: `.github/ci/sans-git.ps1` uninstalls the runner's Git for Windows (its own uninstaller,
+The fresh install (`windows`, path `neuf`) starts on a PC without Git, as users' come: `.github/ci/sans-git.ps1` uninstalls the runner's Git for Windows (its own uninstaller,
 then what is left of its folder, its uninstall entry, and its folders on the Machine PATH, the user's
 and the installer's process's), proves nothing finds Git any more (Get-Command, where.exe and cmd.exe
 here and in a new process whose PATH is read again from the registry, Git's bash where Claude Code
 looks, its folders, App Paths, the uninstall entry) and checks winget is there. Git still found
-stops it; its proof goes to the file `TERRAIN_SANS_GIT` names. In `windows`, `terrain-install.ps1`
-runs it once the tested sources are zipped (step `installeur`); in the app, the robot runs it once
-the app is installed, before its first start (step `app-poste-neuf`), then `app-git-diagnostic`
-checks the app's own diagnosis said Git « À installer ». The checks of the install then start with:
+stops it; its proof goes to the file `TERRAIN_SANS_GIT` names. `terrain-install.ps1` runs it once the
+tested sources are zipped (step `installeur`). The checks of the install then start with:
 `git-absent-au-depart` (the proof, probe by probe, and the uninstaller's code: `details.git.avant`;
 « sa sortie est illisible » is the new process sans-git.ps1 starts answering nothing it could read:
 nothing was proved there),
@@ -113,98 +110,12 @@ Windows may ask a user, a Git for one user (`%LOCALAPPDATA%\Programs\Git`) and C
 its bash through `git` on the PATH are not seen there. The nights start with the step `git`: without git on
 the harness's PATH, « git introuvable », followed by what install.log says of Git, as `git-installe` says it.
 
-## Read a failure of the app scenario
+## Read a failure of the memory
 
-The jobs `app-macos`, `app-windows` and `app-linux` get the desktop app as a user does (master: the newest
-`app-v*-preview.*`, SHA256SUMS and attestation checked; a branch: built from the branch), install
-it, open it and click through its real window to the final screen, then check the kit like
-`installation` does and open the app a second time, which must say « Tout est déjà installé ».
-(`engine/tests/terrain_app.py`; the robot skips the Voyage key and clicks « Plus tard » at the
-Claude login.) Every click is the mouse's, as a user clicks. On a Mac, Xcode and Apple's command
-line tools are set aside first: the app's step « Outils Apple » opens Apple's window, which the
-robot clicks through. On Windows the PC has no Python but the Store's stub (`poste-neuf.ps1`) and no Git (above),
-`setup.exe` carries the Mark of the Web and is opened by the shell (SmartScreen answered if it
-asks), the installer's pages are clicked too, and the window is read through UI Automation by
-`engine/tests/pilote_windows.cs`, compiled on the VM. On Linux (Ubuntu 24.04) the job builds a
-desktop first (Xvfb, openbox, the user's session bus and systemd); the AppImage goes to
-`~/Applications`, made executable (it mounts itself with the system's setuid `fusermount3`; a VM without one gets `fuse3`, said in `a_noter`),
-then git and curl are removed (`details.poste_neuf`: an Ubuntu desktop as it comes; git's manual too,
-the runner's being a PPA's whose source is gone; the app's apt command is first simulated as root, and
-one apt would refuse is kept, said in `a_noter` with apt's reasons) and the app is started: its step « Outils de base » (`app-etape-paquets`) puts them back with apt, as root through
-pkexec, like Obsidian's package. The system's password window needs a person: a polkit rule for the
-runner's user stands in for the password (the only stand-in) and logs the window's text
-(`details.fenetre_mot_de_passe`); `app-root` then checks in pkexec's journal that only
-`app/src-tauri/src/root.rs`'s two scripts ran as root, to the letter, with arguments they accept
-(`details.root`), that git and curl were among the packages and Obsidian's package installed once,
-each named in the window. On a branch the AppImage comes from `app-linux-build`, built on Ubuntu
-22.04 as `release.yml` builds it. The runner's image is a server's: the libraries every Ubuntu
-desktop has and the AppImage leaves to the system (`BUREAU`: EGL, Mesa, X11, fonts) are installed
-first when missing (`details.bureau`, in `a_noter`); one the app needs beyond that list is a real
-gap of the AppImage, not a VM to fix. That AppImage reaches 24.04's AT-SPI with some roles one below
-theirs (`details.roles_atspi_decales`, in `a_noter`: « document text » for the page): the robot reads
-either, a screen reader announces them that way. The window
-is read through AT-SPI (the system's Python and its bindings, `ATSPI` in `terrain_app.py`), clicked
-with the mouse through xdotool, captured with ImageMagick's `import`. Once all is checked, the
-nightly the app registered is started by the scheduler (`nuit-reelle`).
-
-Each app job runs two paths (matrix `parcours`). `app` is the one above: Claude alone, the app as
-users get it, whose `_agents.py` keeps Codex closed, so a choice screen (`choix`) there is a failure.
-`app-codex` chooses Codex alone where the robot opened Codex in its own copy of the kit: the tested
-commit's sources with `_agents.py`'s gate open on every system (`terrain_app.ouvrir_porte`, as
-`test-hooks.sh` and `codex_captures.open_gate` open it), handed to the app (`BIAB_ARCHIVE`, on master
-too) and put in `~/.brain-in-a-box/src`, where the app reads the kit's gate before any install. The
-robot clicks « Choisir mon IA », « Codex », then « Plus tard » at the ChatGPT login (no account: never
-a real one in CI); the app installs Codex with OpenAI's pinned installer instead of Claude Code, and
-`check_codex` (`terrain.py`) checks `agents.json`, Codex's hooks and their approval, its instructions
-and skills, the kit's correction-detector run as Codex runs it, and that nothing of Claude Code's is
-there. Its results are `terrain-<os>-app-codex` and `captures-<os>-app-codex`. Opening Codex for real
-(the PR that changes `CODEX_OUVERT`) is the maintainer's, never a fix of this path.
-
-```bash
-gh run download <run-id> --name terrain-macos-app --dir "$(mktemp -d)"     # the JSON (terrain-windows-app, terrain-linux-app; -app-codex)
-gh run download <run-id> --name captures-macos-app --dir "$(mktemp -d)"    # the captures (captures-windows-app, captures-linux-app; -app-codex)
-```
-
-- `etape` says where: `app-preparation`, `app-telechargement`, `app-verification` or
-  `app-construction` (getting the app; on master the preview must hold master's last change to
-  the app, a day late is a failure), `app-installation` (the DMG's window and Gatekeeper's refusal;
-  on Windows SmartScreen, the setup's pages, then: installed for the user alone, Start menu
-  shortcut), `app-poste-neuf` (what the app must bring taken away: git and curl on Linux, Git on
-  Windows), `app-lancement`, then one per screen of the window (`app-bienvenue`, `app-diagnostic`,
-  `app-voyage`, `app-connexion-installation`, `app-connexion`, `app-fini`), `app-etape-<id>` for an
-  install step running in the app (`paquets`, `claude`, `clt`, `bun`, `obsidian`, `brain`; every step
-  of the plan must get its screen), `app-nuit` (Windows: the `Brain*` tasks disabled, a nightly
-  already started waited for), `app-outils`, `app-root` (Linux), `app-git-diagnostic` (Windows),
-  `app-sources`, the checks of `installation` (on Windows `git-*` first, then `hooks` to
-  `planificateur`), `app-relance-*` for the second launch, `app-clics` (a click that was not the
-  mouse's: AXPress, Invoke, Toggle, an AT-SPI action), `app-nuit-rendue` and `nuit-reelle`.
-- `raison` « interrompu pendant l'étape … »: the job step's timeout killed the scenario there; the
-  walk itself stops 5 minutes before (« fin du temps du scénario »).
-- `raison` ends with `Bibo : « … »`: the last thing the window said (title, then text). « Oups, ça
-  a coincé. » with the step's own sentence is a failure of the app or the kit, not of the robot;
-  `dialogue système ouvert (...)` names a macOS dialog that stayed over the window.
-- The captures, in order: `NN-installeur-<page>.png` for the Windows setup's pages,
-  `NN-<screen>.png` at every new screen or install step,
-  `NN-<screen>-<m>min.png` every 2 minutes of waiting, `NN-dmg.png` and `NN-gatekeeper.png` (Mac),
-  `NN-smartscreen.png` (Windows, when it asks), `NN-dialogue-<process>.png` for a system dialog
-  (Apple's window for its tools; the robot accepts only the request the app announces, its folder
-  Documents: any other dialog naming the app fails the night, « demande système inattendue »),
-  `NN-echec.png` and `NN-echec-arbre.json` (what the robot read in the window) at the failure.
-  Look at the capture before the failure: it shows what a user would have seen.
-- `details`: `ecrans` (each screen and how long it stayed), `clics` and `clics_installation` (how
-  each was done), `dialogues_systeme`, `dernier_ecran` (title, text, buttons, texts), `install_log`
-  (on a failure: the end of `~/.brain-in-a-box/install.log`, why the brain step stopped),
-  `release` or `sources_du_cerveau`, `duree_parcours_s`, `nightly_log`; on Windows `installeur`
-  (each page of the setup, its buttons, what was clicked), `avant_installeur` (SmartScreen) and
-  `nuit_reelle`. `a_noter` says what the VM had before the app (its install then went untested).
-- The robot finds screens and buttons by the app's words (`ECRANS`, `ETAPES` in
-  `terrain_app.py`). Reworded in `app/src/app.js` without them: « écran inconnu », « n'offre pas
-  le bouton ». Fix both together; `test_terrain_app.py` checks every word the robot looks for is
-  in the app. Never make the robot click past a screen it does not understand.
-
-A capture is public (an artifact): it shows the VM's screen only. Reproduce on a VM only:
-`gh workflow run terrain.yml --ref <branch>` (the app is built from the branch, and installs the
-branch's kit).
+`memoire` is the last check of an install: `engine/bin/brain-verify` asks the fresh vault a real question
+through the installed `gbq` and expects the page that answers it. Its reason is `brain-verify`'s own
+sentence (no `gbq`, no answer in time, another page). The VMs hold no Voyage key: the search answers by
+keywords there, and the search by meaning is not seen by the terrain.
 
 ## Rules
 
@@ -239,13 +150,13 @@ Open the PR and leave a comment asking the maintainer to review it when the diff
   sha256, the URLs the installers and the workflows download from;
 - secret detection: `engine/hooks/_redact.py`, and any change to how the S1 fix masks, quarantines
   or puts back a secret, wherever that code lives (the rest of the night check is yours to fix);
-- what the app runs as root on Linux: `app/src-tauri/src/root.rs` (the two `apt-get install` scripts
-  pkexec runs after the user's password);
 - the agents' gate: `engine/hooks/_agents.py` (the systems Codex is open on, and what the installers
   and the hooks trust in `~/.brain-in-a-box/agents.json`);
 - what both installers write into the user's Codex: `engine/codex/` (`wire.py` merges the kit's hooks
   into `hooks.json` and approves them in `config.toml`; `brain-in-a-box.rules`, which install.sh puts,
   lets Codex run `gbq query` and `gbq search` without asking, outside its sandbox);
+- what the installers write into the user's other agents (Hermes, OpenCode, Gemini CLI, Antigravity):
+  `engine/harness/` (`wire.py` adds the kit's plugin or hooks to theirs, keeping what is there);
 - the Codex launcher: `engine/hooks/_headless_codex.py` (its checks, settings and environment). Its
   feature list, engine/codex-features.json, is not on this list: adding a name there (a feature a
   new Codex brings, turned off) only makes the launcher stricter; never take a name out;
@@ -253,11 +164,9 @@ Open the PR and leave a comment asking the maintainer to review it when the diff
   when the other one takes over: a mistake there sends the vault to an engine the user did not choose);
 - the Claude token: `engine/hooks/_headless_claude.py` (environment, login and start-up checks),
   anything that reads `CLAUDE_CODE_OAUTH_TOKEN`, and `engine/tests/terrain.py`,
-  `engine/tests/terrain_app.py`, `engine/tests/pilote_windows.cs`, `engine/tests/vault_piege.py`,
-  `engine/tests/import_fixtures.py` (the synthetic ChatGPT and Claude exports of the memory import) and
-  `engine/tests/ecrans_guide.py` (the guide's made-up screens, drawn in the job that holds the token),
-  which run with a token the next night and write the run's artifacts and captures (public, and
-  not masked by GitHub);
+  `engine/tests/vault_piege.py` and `engine/tests/import_fixtures.py` (the synthetic ChatGPT and Claude
+  exports of the memory import), which run with a token the next night and write the run's artifacts
+  (public, and not masked by GitHub);
 - this file, `docs/terrain-agent.md`;
 - an existing test or check, removed or weakened.
 

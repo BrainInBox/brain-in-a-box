@@ -1,1 +1,0 @@
-✓ Set model.default = sonnet in /Users/someone/.hermes/config.yaml

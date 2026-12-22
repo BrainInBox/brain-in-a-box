@@ -23,29 +23,23 @@ It all runs inside Claude Code (terminal/IDE). No bot, no server, no shared clou
 
 ## Install (per person)
 
-### Download the app (preview)
+### The Brain, one command
 
-**[brain-in-a-box.vercel.app](https://brain-in-a-box.vercel.app)**: the download for your system and a step-by-step guide in French, with the real screens (`site/`).
+macOS and Linux: from this repository, `./install.sh`. Windows: the line below. It installs the vault,
+Obsidian, GBrain, the nightly, and the hooks of Claude Code, then:
 
-No terminal: a window checks your Mac or PC (Windows or Linux), installs what is missing and sets up your brain (the interface is in French). Every change to the app publishes an **unsigned preview** on the [Releases page](https://github.com/BrainInBox/brain-in-a-box/releases?q=pr%C3%A9version&expanded=true) (tags `app-v<version>-preview.<n>`, the 5 newest are kept), with a `SHA256SUMS` file and a build attestation (how to check one: `app/README.md`).
+- **the other agents found on the machine get the same brain**: Hermes, OpenCode, Gemini CLI and
+  Antigravity. Each one receives, at the start of a session, where the brain is and your latest lessons;
+  what you correct goes to `lessons.md` and the session to `Journal/`. Their own settings are kept (a copy
+  is made before a file is changed), and nothing is added to an agent that is not there. Orca runs these
+  agents: it has nothing of its own to wire. `--harness none` wires none of them, `--harness hermes,gemini`
+  only those (Windows: `-Harness`; both: `BIAB_HARNESS`). Codex is not open yet.
+- **the memory is asked a real question**, and the page that answers it must come back. When it does not,
+  the installer's last lines say so, with the reason and the command to run again: `brain-verify`. It also
+  says how much of the vault can be found by meaning.
 
-**Mac** (macOS 13+, Apple Silicon and Intel)
-
-1. Download `Brain-in-a-Box_<version>-preview.<n>_macos-universal.dmg`, open it and drag **Brain in a Box** to **Applications**.
-2. Open the app. macOS blocks it because Apple has not signed it yet: close the message (do not move it to the Bin).
-3. Go to **System Settings → Privacy & Security**, scroll to *Security*, click **Open Anyway** (« Ouvrir quand même » on a Mac in French) next to Brain in a Box, and confirm. From then on it opens normally.
-
-**Windows** (10 or 11, 64-bit)
-
-1. Download `Brain-in-a-Box_<version>-preview.<n>_windows-x64-setup.exe` and run it (no administrator rights asked).
-2. If Windows says « Windows a protégé votre ordinateur » (SmartScreen, the app is not signed yet), click **Informations complémentaires**, then **Exécuter quand même**.
-
-**Linux** (Ubuntu 22.04+, Debian 12, x86-64; tested on Ubuntu 24.04)
-
-- **AppImage**, nothing to install: download `Brain-in-a-Box_<version>-preview.<n>_linux-x86_64.AppImage`, make it executable (right click → Properties → « Exécutable comme un programme », or `chmod +x` it), then double-click it. Nothing else to install on Ubuntu 22.04 or 24.04: it mounts itself with the system's FUSE (`fusermount3`, package `fuse3`, on every Ubuntu desktop). Elsewhere, if it does not start: `sudo apt install fuse3`, or `./Brain-in-a-Box_…AppImage --appimage-extract-and-run`. With a screen reader on Ubuntu 24.04, prefer the `.deb`: the AppImage, built on 22.04, gives some accessibility roles shifted there (a paragraph announced as a footer).
-- **.deb**: `sudo apt install ./Brain-in-a-Box_<version>-preview.<n>_linux-amd64.deb`, then open Brain in a Box from the applications menu.
-
-The app installs git, python3 and curl when the system lacks them (a fresh Ubuntu desktop has neither git nor curl), and Obsidian's official package: for those two steps only, the system's own window asks for your password (pkexec): it shows « Brain in a Box installe » and the packages, or Obsidian. What runs as root is two fixed scripts that install only those packages, and only Obsidian's pinned package (`app/src-tauri/src/root.rs`). Everything else lands in your home folder, as on a Mac. Another distribution: the app says what to install with its package manager. arm64: no Obsidian package, the app says where to get it.
+The window that installs without a terminal (the macOS, Windows and Linux app, in French) is a separate
+product, on a branch of its own: `app`.
 
 ### Windows
 
@@ -195,6 +189,7 @@ Undo any part. Your vault (`Documents/Brain`) is never touched by these:
 
 | What | macOS (Linux: the same, except where said) | Windows (PowerShell) |
 |---|---|---|
+| The other agents | `hermes plugins disable brain-in-a-box`; `rm ~/.config/opencode/plugins/brain-in-a-box.js`; the `brain-in-a-box` entries in `~/.gemini/settings.json` and `~/.gemini/config/hooks.json`. The installer does not put back what you removed | the same files, under your profile |
 | Hooks | `rm -rf ~/.claude/hooks/brain`, then remove their entries in `~/.claude/settings.json` | `Remove-Item -Recurse ~\.claude\hooks\brain`, same for `settings.json` |
 | One skill | `rm -rf ~/.claude/skills/<name>` | `Remove-Item -Recurse ~\.claude\skills\<name>` |
 | Scheduled jobs | `launchctl bootout gui/$(id -u)/com.$USER.gbrain-nightly` (same for `brain-reflection`, `gbrain-lint`). Linux: `systemctl --user disable --now gbrain-nightly.timer brain-reflection.timer gbrain-lint.timer`, or `crontab -e` and delete the `brain-in-a-box` block | `Unregister-ScheduledTask BrainNightly, BrainReflection -Confirm:$false` |

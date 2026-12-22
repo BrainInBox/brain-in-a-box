@@ -241,8 +241,8 @@ def parse_rollout(path):
 
 
 def shown_id(session_id, agent):
-    """The id a block shows and is found again by: Claude's first 8 characters, as before; Codex's whole."""
-    return session_id if agent == "codex" else session_id[:8]
+    """The id a block shows and is found again by: Claude's first 8 characters, as before; the others' whole."""
+    return session_id[:8] if agent == "claude" else session_id
 
 
 def render_entry(stats, session_id, cwd, agent="claude"):
