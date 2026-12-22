@@ -124,15 +124,6 @@ Une entrée :
   `test_same_body_other_properties_is_not_a_copy`.
 - Catégorie à surveiller : suppression de notes.
 
-## 2026-10-14 · Windows · Des tests écrivaient en mode texte : \r\n au lieu de \n
-- Symptôme : deux tests du contrôle échouaient sur Windows : la note qu'ils écrivaient avait des fins de
-  ligne CRLF, et la comparaison octet pour octet ne tenait plus.
-- Cause : `open(..., "w")` sans `newline=""` traduit `\n` en `\r\n` sous Windows.
-- Pourquoi les tests ne l'avaient pas vu : ils ne tournaient que sur macOS.
-- Correctif : #37 (`newline=""` partout où l'octet compte).
-- Test de non-régression : le job `windows` de `test.yml` lance `engine/tests`.
-- Catégorie à surveiller : fins de ligne.
-
 ## 2026-11-16 · macOS et Linux (VM) · Le lint du lundi 08:00 passait pour une note changée par la montée
 - Symptôme : run planifié du lundi 2026-11-16, `macos / montee` et `linux / reinstallation`, scénario
   `montee`, étape `coffre-intact` : « 1 fichier(s) du coffre perdu(s) ou changé(s) : Profile/memory.md ».
@@ -151,3 +142,12 @@ Une entrée :
   `test_the_lint_writing_memory_md_is_not_a_lost_note` (rouge avant), et
   `test_a_line_lost_on_the_same_monday_still_fails`, `test_a_lint_block_with_no_lint_run_still_fails`.
 - Catégorie à surveiller : horloge et planificateur (une tâche du kit à cheval sur un run).
+
+## 2026-10-14 · Windows · Des tests écrivaient en mode texte : \r\n au lieu de \n
+- Symptôme : deux tests du contrôle échouaient sur Windows : la note qu'ils écrivaient avait des fins de
+  ligne CRLF, et la comparaison octet pour octet ne tenait plus.
+- Cause : `open(..., "w")` sans `newline=""` traduit `\n` en `\r\n` sous Windows.
+- Pourquoi les tests ne l'avaient pas vu : ils ne tournaient que sur macOS.
+- Correctif : #37 (`newline=""` partout où l'octet compte).
+- Test de non-régression : le job `windows` de `test.yml` lance `engine/tests`.
+- Catégorie à surveiller : fins de ligne.
