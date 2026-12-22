@@ -52,8 +52,8 @@ brain-in-a-box installable and runnable for a **solo user on Windows**. Team mod
 >   at all, the install still succeeds in keyword mode.
 > - **BrainNightly** (Task Scheduler 04:00, S4U, runs at wake-up when missed,
 >   on battery too): `engine/nightly/windows-nightly.py` commits the vault,
->   runs `sync` and `embed --stale --max-usd 0.10`, then rebuilds the keyword
->   index. It replaces `BrainSearchReindex`. No dream cycle, no weekly lint yet.
+>   runs `sync` and `embed --stale --max-usd 1`, rebuilds the keyword index,
+>   then asks for the notes changed last (`brain-verify`). It replaces `BrainSearchReindex`. No dream cycle, no weekly lint yet.
 >
 > Not covered by CI: third-party antivirus, SmartScreen, a non-admin account,
 > Windows Home, real traffic to api.voyageai.com from Bun (corporate proxy or

@@ -7,7 +7,7 @@
 # Steps: stale-lock recovery → self-update GBrain → night check of the vault
 # (controle.py) → commit + push personal vault → sync personal
 # (gbrain-sync-vault.py) → [if company vault present: git pull + sync 'company'
-# source] → dream cycle.
+# source] → links between the notes → proof that the search answers (brain-verify).
 
 export PATH="$HOME/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/local/bin"
 # gbrain is third-party code, updated every week: never the Claude setup-token. The night check
@@ -139,9 +139,10 @@ else
     "$GBRAIN" sync --repo "$VAULT" --no-pull --no-embed >> "$LOG" 2>&1
 fi
 # Since gbrain 0.60.106 a paid run needs approval: without one, embed exits 3
-# ("confirmation_required") and nothing is embedded. The cap covers a normal
-# day of notes many times over (about 1.6M tokens at list price).
-"$GBRAIN" embed --stale --max-usd 0.10 >> "$LOG" 2>&1
+# ("confirmation_required") and nothing is embedded. Nothing is either when the
+# run would cost more than the cap: it is the install's, about 16M tokens at list
+# price, for the day hundreds of notes come in at once.
+"$GBRAIN" embed --stale --max-usd 1 >> "$LOG" 2>&1
 
 # 2. COMPANY vault (team mode): pull teammates' contributions + sync the 'company' source.
 if [ -d "$VAULT_CO/.git" ]; then
@@ -149,7 +150,16 @@ if [ -d "$VAULT_CO/.git" ]; then
     "$GBRAIN" sync --source company >> "$LOG" 2>&1 && echo "[sync] company source OK" >> "$LOG"
 fi
 
-# 3. Dream cycle (dedup, facts, consolidation, embed, purge).
-"$GBRAIN" dream >> "$LOG" 2>&1
+# 3. The links between the notes (gbq graph-query), and the pages of notes thrown away three days
+# ago, dropped: gbrain's base only. The rest of its dream cycle rewrites, merges and deletes notes,
+# and asks a paid model.
+"$GBRAIN" dream --phase extract --phase purge >> "$LOG" 2>&1
+
+# 4. The search by words, compacted: its file keeps nothing of a password the night check masked.
+python3 -I "$HOME/.brain-search/brain_search.py" index --brain "$VAULT" >> "$LOG" 2>&1
+
+# 5. The proof: the notes changed last come back. Claude's first line of the morning says it after two
+# nights when they do not.
+"$HOME/.local/bin/brain-verify" --night "$VAULT" >> "$LOG" 2>&1
 
 echo "===== $(date '+%Y-%m-%d %H:%M:%S') nightly done =====" >> "$LOG"

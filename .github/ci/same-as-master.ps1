@@ -57,7 +57,8 @@ $b = Run $Mine
 # The sources this change touches, among those install.ps1 copies next to the hooks, and into ~\.brain-search:
 # those master has too and this change alters, and those it adds.
 $touched = @(); $added = @()
-foreach ($f in @(Get-ChildItem "$Mine\engine\hooks" -Filter *.py -File) + @(Get-Item "$Mine\engine\nightly\windows-nightly.py") +
+$nightly = @("windows-nightly.py") + @(if ((Get-Content -Raw "$T\master\install.ps1").Contains("gbrain-sync-vault.py")) { "gbrain-sync-vault.py" })   # until master's puts it there
+foreach ($f in @(Get-ChildItem "$Mine\engine\hooks" -Filter *.py -File) + @($nightly | ForEach-Object { Get-Item "$Mine\engine\nightly\$_" }) +
                @(Get-ChildItem "$Mine\engine\search" -Filter *.py -File)) {
     $theirs = Join-Path "$T\master" ($f.FullName.Substring($Mine.Length + 1))
     $copy = if ($f.Directory.Name -eq "search") { "$H\.brain-search\$($f.Name)" } else { "$H\.claude\hooks\brain\$($f.Name)" }
@@ -82,8 +83,9 @@ $skillLines = @(foreach ($n in $newSkills) { '^\s*(installed|up to date) +' + [r
 $addedLines = @(foreach ($n in @($added | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Where-Object { -not $_.StartsWith("_") -and (Test-Path -LiteralPath "$H\.local\bin\$_.cmd") })) {
     '^\s*\[OK\] ' + [regex]::Escape($n) + ' installe \('
 }) + $skillLines + $proofLines
-# Say puts a blank line before a title. What brain_search says of its own index is not the installer's.
-$lines = { param($s) @($s -split "`r?`n" | Where-Object { $_.Trim() -and $_ -notmatch '^(\[brain_search\] index|\{"status": "ok", "count")' }) }
+# Say puts a blank line before a title. What brain_search says of its own index is not the installer's, nor
+# whether test.yml's stand-in for Voyage still runs.
+$lines = { param($s) @($s -split "`r?`n" | Where-Object { $_.Trim() -and $_ -notmatch '^(\[brain_search\] index|\{"status": "ok", "count")|la recherche par le sens est en panne' }) }
 $bLines = & $lines $b.Out
 foreach ($p in $addedLines) {
     if (-not @($bLines | Where-Object { $_ -cmatch $p }).Count) { throw "Claude alone: install.ps1 does not say what this change adds ($p)" }

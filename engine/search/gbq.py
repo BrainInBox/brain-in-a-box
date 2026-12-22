@@ -42,6 +42,7 @@ WHY = {
     "service": "search by meaning is down: its service does not answer, or has no credit left",
     "words": "search by meaning is down: gbrain searched without it",
     "empty": "gbrain knows none of the notes",
+    "gone": "gbrain's base is gone, the next night makes another one",
 }
 
 Found = namedtuple("Found", "mark name title date superseded text")
@@ -80,14 +81,23 @@ def set_aside():
         return False
 
 
-def keyless():
-    """Whether gbrain was set up without an embedding service: it could only search by words too."""
+def spared():
+    """Why gbrain is not asked, or None. "" when it has no embedding service, or was never set up: it could
+    only search by words too. "gone": it would first make itself a new base, and one that is cut short, here
+    after PATIENCE, never opens again."""
     folder = os.environ.get("GBRAIN_HOME", "").strip() or str(Path.home())
     try:
         with open(os.path.join(folder, ".gbrain", "config.json"), encoding="utf-8-sig") as f:
-            return json.load(f).get("embedding_disabled") is True
-    except (OSError, ValueError, AttributeError):
-        return False
+            config = json.load(f)
+        if config.get("embedding_disabled") is True:
+            return ""
+        if config.get("engine") == "pglite" and not os.path.exists(os.path.join(config["database_path"], "PG_VERSION")):
+            return "gone"
+    except FileNotFoundError:
+        return ""
+    except (OSError, ValueError, AttributeError, KeyError, TypeError):
+        pass
+    return None
 
 
 def child_env():
@@ -122,10 +132,11 @@ def read(exe, args):
 def by_meaning(exe, question):
     """(the notes gbrain finds, "") when it answers by meaning; else (None, why): a name in WHY, or ""
     when it has no key, which is no breakdown."""
+    why = spared()
+    if why is not None:
+        return None, why
     if not exe:
         return None, "absent"
-    if keyless():
-        return None, ""
     try:
         out, said, code = read(exe, ["query", "--json", "--limit", "10", question])
     except OSError:
@@ -240,6 +251,9 @@ def answer(args, ask_gbrain):
 
 def as_it_is(exe, args):
     """A question with options of gbrain's: what it answers, and its exit code (124 when it was stopped)."""
+    if spared() == "gone":
+        print("gbq: %s" % WHY["gone"], file=sys.stderr)
+        return 1
     try:
         out, said, code = read(exe, [a for a in args if a != "--brut"])
     except OSError as e:
@@ -281,7 +295,7 @@ def main(argv):
         code = as_it_is(exe, argv)
         if code == 0 or cmd == "graph-query" or "--json" in args:
             return code
-        return answer(args[:options[0]], lambda _: (None, "slow" if code == 124 else "failed"))
+        return answer(args[:options[0]], lambda _: (None, spared() or ("slow" if code == 124 else "failed")))
     if cmd in QUESTIONS:
         return answer(args[:options[0]] if options else args, lambda question: by_meaning(exe, question))
     if exe:

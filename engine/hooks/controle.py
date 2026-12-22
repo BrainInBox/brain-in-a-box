@@ -10,6 +10,7 @@ rest in Profile/controle.md for the user to look at.
     controle.py secret-change S1-...          the user changed that secret: stop saying so
     controle.py statut | pause | reprendre | lecons
     controle.py gbrain [maintenant|reprendre]
+    controle.py recherche                     whether the search answers, and what to do when it does not
 
 Run by the nightly (nuit) and by the /controle skill. Never pushes, never
 rewrites history, never follows a link, never writes outside the vault and its
@@ -1958,6 +1959,15 @@ def cmd_gbrain(opts):
     return 0
 
 
+def cmd_search(vault):
+    for folder in (home() / ".local" / "bin", home() / ".brain-search"):   # Windows has it in the second
+        if (folder / "brain-verify").is_file():
+            return subprocess.call([sys.executable, "-I", str(folder / "brain-verify"), str(vault)],
+                                   creationflags=NO_WINDOW)
+    print("brain-verify n'est pas installé : relance l'installation.")
+    return 1
+
+
 class Parser(argparse.ArgumentParser):
     """--sans-ia and its alias --sans-claude are one option: a prefix of both (--sans) is the
     abbreviation it was before the alias, not an ambiguous one. Same for --avec-*.
@@ -2007,6 +2017,7 @@ def parser():
     p.add_argument("cible", nargs="?")
     p = sub.add_parser("gbrain", parents=[common], help="gbrain's version and updates")
     p.add_argument("cible", nargs="?", choices=["maintenant", "reprendre"])
+    sub.add_parser("recherche", parents=[common], help="whether the search answers")
     return ap
 
 
@@ -2033,6 +2044,8 @@ def main(argv=None):
         return cmd_secret_changed(opts)
     if opts.cmd == "gbrain":
         return cmd_gbrain(opts)
+    if opts.cmd == "recherche":
+        return cmd_search(vault_dir(opts))
     parser().print_help()
     return 0
 

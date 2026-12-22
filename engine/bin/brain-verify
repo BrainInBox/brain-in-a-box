@@ -1,168 +1,149 @@
 #!/usr/bin/env python3
-"""brain-verify — proves the Brain answers: a sentence taken from a page of the vault, asked through
-gbq, must bring that page back among the results. Up to PAGES pages are asked about (the kit's READMEs
-last); one that comes back is enough. A Brain that does not answer is a folder, not a memory.
+"""brain-verify: proves that the Brain answers. The three notes changed last are asked for through gbq, as an
+agent asks, each in words of its own, and all must come back. Then it says which search answers: by meaning;
+by words, for want of a key; or by words because the other one is down, why, and what to do about it.
 
-Usage: brain-verify [vault]     (default: $BRAIN_VAULT, $BRAIN_DIR, ~/Documents/Brain, ~/Brain)
-Exit 0: a page came back. 1: the search answered, never with the page. 2: it could not be asked
-(no vault, no gbq, gbq failed or gave no result at all). With 0, a second line says how much of the
-vault can be found by meaning, when gbrain says it.
+    brain-verify [vault]            the vault: $BRAIN_DIR, else ~/Documents/Brain, else ~/Brain
+    brain-verify --night [vault]    the same, kept in ~/.brain-in-a-box/search.json: after two bad nights,
+                                    Claude's first line of the morning says it (controle-sessionstart.py)
 
-Only a result line counts ("[0.86] Profile/lessons.md — …", "[words] Profile/lessons.md — …", or an older
-gbq's "[0.86] [vault] profile/lessons#line=1-9 …"): a page's name in a warning, or in the question
-repeated back, proves nothing.
-Standard library only.
+Exit code: 0 the notes came back, 1 they did not, 2 there was no note to ask for.
 """
+import json
 import os
 import re
-import shutil
+import socket
 import subprocess
 import sys
+import time
 
-PAGES = 3
-TIMEOUT = 90
-RESULT = re.compile(r"^\s*(?:\d+[.)]\s*)?\[(?:\d+(?:\.\d+)?|words)\]\s+(?:\[[^\]]*\]\s+)?(\S+)")
-# Asked about last: the kit's own pages are the same on every machine.
-KIT = ("claude.md", "agents.md", "readme.md", "_template.md")
+HOME = os.path.expanduser("~")
+GBQ = os.path.join(HOME, ".local", "bin", "gbq.cmd" if os.name == "nt" else "gbq")
+RECORD = os.path.join(HOME, ".brain-in-a-box", "search.json")
+WORKS, KEYLESS = "search by meaning works", "search by words only: no Voyage key was given"
+LATE = "gbrain has not read the notes changed last"
+# "[0.86] Projects/lens.md — …", "[words] Projects/lens.md — …"; and from an older gbq that was edited, which
+# the installer keeps: "[0.86] [vault] projects/lens#line=1-9 …".
+RESULT = re.compile(r"\[([\d.]+|words)\] (?:\[[^\]]*\] )?(.+?\.md|\S+)", re.I)
+ALONE = re.compile(r" by words alone(?: \((.+?)\))? in ")
 
-
-def say(text):
-    print("brain-verify: " + text, file=sys.stderr)
-
-
-def find_vault(argv):
-    if len(argv) > 1:
-        return argv[1]
-    h = os.path.expanduser("~")
-    for p in (os.environ.get("BRAIN_VAULT"), os.environ.get("BRAIN_DIR"),
-              os.path.join(h, "Documents", "Brain"), os.path.join(h, "Brain")):
-        if p and os.path.isdir(p):
-            return p
-    return os.path.join(h, "Documents", "Brain")
+sys.path.append(os.path.join(HOME, ".brain-search"))   # last: nothing there stands in for a module of Python's own
+try:
+    from brain_search import notes_in, read_note, shown, vault, words
+except ImportError as e:
+    sys.exit("brain-verify: the search by words is missing, or another version's (%s): run the installer again" % e)
 
 
-def find_gbq():
-    given = os.environ.get("GBQ")
-    if given:
-        return given if os.path.isfile(given) else None
-    name = "gbq.cmd" if os.name == "nt" else "gbq"
-    p = os.path.join(os.path.expanduser("~"), ".local", "bin", name)
-    return p if os.path.isfile(p) else shutil.which(name)
-
-
-def sentence(path):
-    """The first line of plain text of a page with enough words to be told from the others."""
-    with open(path, encoding="utf-8-sig", errors="replace") as f:
-        lines = f.read(200000).splitlines()
-    if lines and lines[0].strip() == "---":
-        end = next((i for i, l in enumerate(lines[1:], 1) if l.strip() == "---"), 0)
-        lines = lines[end + 1:]
-    fenced = False
-    for line in lines:
-        s = line.strip()
-        if s.startswith("```"):
-            fenced = not fenced
-            continue
-        if fenced or not s or s[0] in "#>|`!<" or "{{" in s:
-            continue
-        # Words and plain punctuation only: gbq.cmd goes through cmd.exe, which reads " % & again.
-        s = " ".join(re.sub(r"[^\w\s,.;:'’-]", " ", s).split()).lstrip("-. ")
-        if len(s.split()) >= 6:
-            return " ".join(s.split()[:20])
-    return None
-
-
-def pages(vault):
-    """(page, sentence) for the pages to ask about. No space in the path: its slug is then the
-    lowercased path without ".md"."""
-    found = []
-    for root, dirs, files in os.walk(vault):
-        rel = os.path.relpath(root, vault)
-        deep = 0 if rel == "." else rel.count(os.sep) + 1
-        dirs[:] = sorted(d for d in dirs if not d.startswith((".", "_")) and " " not in d) if deep < 3 else []
-        for name in files:
-            if name.lower().endswith(".md") and " " not in name and not name.startswith("."):
-                page = os.path.normpath(os.path.join(rel, name)).replace(os.sep, "/")
-                found.append((name.lower() in KIT, page))
-    out = []
-    for _, page in sorted(found):
+def latest(brain):
+    """[(its page for gbrain, its name in the vault, words of its own)] of the three notes changed last."""
+    files, found = notes_in(brain), []
+    for path in sorted(files, key=files.get, reverse=True):
+        name = shown(path, brain)
         try:
-            s = sentence(os.path.join(vault, page))
+            note, _, body = read_note(path, name)
         except OSError:
             continue
-        if s:
-            out.append((page, s))
-        if len(out) == PAGES:
+        # Its longest line: the first ones are often a template's, the same in many notes.
+        own = words(name[:-3] + " " + max(body.splitlines() or [""], key=len))[:25]
+        if len(own) > 5:
+            found.append((note.page, name, " ".join(own)[:400]))
+        if len(found) == 3:
             break
-    return out
+    return found
 
 
-def slug(text):
-    text = text.replace("\\", "/").split("#", 1)[0].lower()
-    return text[:-3] if text.endswith(".md") else text
+def prove(brain, notes):
+    """(the notes that did not come back, what gbq said then, which search answers: WORKS, KEYLESS, why the
+    one by meaning is down, or None when this gbq does not say)."""
+    lost, said, state = [], "", None
+    for page, name, question in notes:
+        try:
+            r = subprocess.run([GBQ, "query", question], env=dict(os.environ, BRAIN_DIR=brain), timeout=90,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            lines, err = (s.decode("utf-8", "replace").splitlines() for s in (r.stdout, r.stderr))
+        except (OSError, subprocess.TimeoutExpired) as e:
+            lines, err = [], [str(e)]
+        first = "".join(lines[:1] or err[-1:])
+        marks = [m.group(1) for m in map(RESULT.match, lines)
+                 if m and {page, name} & {m.group(2), m.group(2).split("#")[0]}]
+        if not marks or "the search by words failed" in first:
+            lost.append(name)
+            said = first
+        alone = ALONE.search(first)
+        if first.startswith("Found by meaning"):   # one of the three found so is enough: it works
+            state = WORKS if state == WORKS or set(marks) - {"words"} else LATE
+        elif alone and state not in (WORKS, LATE):
+            state = alone.group(1) or KEYLESS
+    return lost, said, state
 
 
-def results(text):
-    return [slug(m.group(1)) for m in map(RESULT.match, text.splitlines()) if m]
+def repair(state):
+    """(the name of a breakdown in search.json, "" for none; what to do about it)."""
+    if state in (WORKS, KEYLESS, None):
+        return "", ""
+    if "key was refused" in state:
+        return "key", ("Make a new key on https://dashboard.voyageai.com, then run the installer again in a "
+                       "terminal: it asks for it")
+    if "its service" in state:
+        return "service", ("https://dashboard.voyageai.com shows the credit left; without a card, Voyage takes "
+                           "three requests a minute")
+    return "gbrain", "Run the installer again; ~/.gbrain/nightly.log says more"
 
 
-def by_meaning(cmd):
-    """What `gbq stats` says of the embeddings, as a sentence; "" when it says nothing (brain_search)."""
+def offline():
     try:
-        r = subprocess.run(cmd + ["stats"], stdin=subprocess.DEVNULL, capture_output=True, timeout=TIMEOUT)
-    except (OSError, subprocess.TimeoutExpired):
-        return ""
-    n = dict(re.findall(r"^(Chunks|Embedded):\s+(\d+)\s*$", r.stdout.decode("utf-8", "replace"), re.M))
-    if len(n) < 2 or n["Chunks"] == "0":
-        return ""
-    if n["Embedded"] == "0":
-        return "search by keywords only (no Voyage key, or it was refused)"
-    return "search by meaning: %s of %s passages ready" % (n["Embedded"], n["Chunks"])
+        socket.getaddrinfo("api.voyageai.com", 443)
+        return False
+    except OSError:
+        return True
+
+
+def remember(down):
+    """down: "" when all is well, "notes" when some did not come back, else the name of a breakdown."""
+    now = time.strftime("%Y-%m-%dT%H:%M:%S")
+    try:
+        with open(RECORD, encoding="utf-8") as f:
+            last = json.load(f)
+        nights = last["nights"] + (last["date"][:10] != now[:10]) if last["nights"] else 1
+    except (OSError, ValueError, TypeError, KeyError):
+        nights = 1
+    os.makedirs(os.path.dirname(RECORD), exist_ok=True)
+    with open(RECORD + ".tmp", "w", encoding="utf-8") as f:
+        json.dump({"date": now, "down": down, "nights": nights if down else 0}, f)
+    os.replace(RECORD + ".tmp", RECORD)
 
 
 def main(argv):
-    vault = find_vault(argv)
-    if not os.path.isdir(vault):
-        say("no vault at %s" % vault)
+    night = argv[:1] == ["--night"]
+    brain = os.path.abspath(argv[night]) if argv[night:] else vault()
+    try:
+        notes, why = latest(brain), "it holds none"
+    except OSError as e:   # no such folder, or macOS keeps Documents from a program that was not allowed in
+        notes, why = [], e
+    if not notes:
+        print("brain-verify: no note to ask for in %s: %s" % (brain, why))
         return 2
-    gbq = find_gbq()
-    if not gbq:
-        say("gbq not found (looked in ~/.local/bin and PATH)")
-        return 2
-    asked = pages(vault)
-    if not asked:
-        say("no page to ask about in %s" % vault)
-        return 2
-    # The kit's gbq is a bash script: run as one, so that it needs no executable bit.
-    with open(gbq, "rb") as f:
-        cmd = ["bash", gbq] if b"bash" in f.readline() else [gbq]
-    answered, why = False, "no result"
-    for page, words in asked:
-        try:
-            r = subprocess.run(cmd + ["query", words], stdin=subprocess.DEVNULL, capture_output=True, timeout=TIMEOUT)
-        except subprocess.TimeoutExpired:
-            say("the search did not answer in %d s" % TIMEOUT)
-            return 2
-        except OSError as e:
-            say("gbq does not start (%s)" % type(e).__name__)
-            return 2
-        got = results(r.stdout.decode("utf-8", "replace"))
-        if r.returncode:
-            last = r.stderr.decode("utf-8", "replace").strip().splitlines()[-1:]
-            why = "gbq exited %d%s" % (r.returncode, ": " + last[0][:200] if last else "")
-        elif slug(page) in got:
-            print("brain-verify: ok, %s came back, result %d of %d" % (page, got.index(slug(page)) + 1, len(got)))
-            meaning = by_meaning(cmd)
-            if meaning:
-                print("brain-verify: " + meaning)
-            return 0
-        answered = answered or bool(got)
-    if answered:
-        say("the search answers, but not with the page asked about (%s)" % ", ".join(p for p, _ in asked))
-        return 1
-    say("the search does not answer (%s)" % why)
-    return 2
+    for wait in (0, 61) if night else (0,):
+        time.sleep(wait)   # without a card, the night's embed has just used the minute's three requests
+        lost, said, state = prove(brain, notes)
+        down, todo = repair(state)
+        if down in ("", "key"):
+            break
+    if lost:
+        down = "notes"
+        print("brain-verify: asked for, %s did not come back. gbq said: %s" % (", ".join(lost), said or "nothing"))
+    else:
+        print("brain-verify: ok, asked for, the notes changed last came back: %s" % ", ".join(n for _, n, _ in notes))
+        if down:
+            print("brain-verify: search by meaning is down: %s. %s" % (state.rpartition("is down: ")[2], todo))
+        elif state:
+            print("brain-verify: %s" % state)
+    if night and not (down == "service" and offline()):
+        remember(down)
+    return 1 if lost else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")   # a Windows console's code page has no "é"
+    sys.exit(main(sys.argv[1:]))

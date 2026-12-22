@@ -1,6 +1,6 @@
 """gbq (engine/search/gbq.py and its launcher, engine/bin/gbq) with a stand-in for gbrain: a question always
 gets an answer, which says who gave it and, when the search by meaning is down, why; everything else goes
-to gbrain. With the real gbrain: .github/workflows/test.yml.
+to gbrain. And brain-verify (engine/bin), which proves it through gbq. With the real gbrain: .github/workflows/test.yml.
 
     python3 -I -m unittest discover -s engine/tests -p 'test_gbq.py' -v
 """
@@ -25,6 +25,16 @@ case "$1" in put) cat > "$D/stdin";; esac
 cat "$D/out"; cat "$D/err" >&2
 [ -f "$D/hang" ] && exec sleep 60
 exit "$(cat "$D/code")"
+"""
+
+# Runs brain-verify, which waits for nobody here, with a network or without.
+VERIFY = """import runpy, socket, sys, time
+def lookup(*_):
+    if network == "offline":
+        raise OSError("no network")
+time.sleep, socket.getaddrinfo = lambda s: print("waited", s) if s > 1 else None, lookup
+network, sys.argv = sys.argv[1], sys.argv[2:]
+runpy.run_path(sys.argv[0], run_name="__main__")
 """
 
 LENS = "# The lens\n\nThe keeper polishes the lens every Monday.\n"
@@ -95,6 +105,33 @@ class Home(unittest.TestCase):
         self.first = (self.out.splitlines() or [""])[0]
         return [line.partition(" — ")[0] for line in self.out.splitlines() if line.startswith("[")]
 
+    def installed(self):
+        """gbq where brain-verify finds it, and four notes. Returns gbrain's rows for the last three changed."""
+        if WINDOWS:
+            self.program(".local/bin/gbq.cmd", '@"%s" "%s" %%*\n' % (sys.executable, self.kit / "gbq.py"))
+        else:
+            self.program(".local/bin/gbq", (ENGINE / "bin" / "gbq").read_text(encoding="utf-8"))
+        for i, name in enumerate(("Projects/before.md", "Projects/lens.md", "Team/keeper.md", "Decisions/2026-09-14-crane.md")):
+            p = self.note(name, "# The title\n\nWhat this note says of the lighthouse and no other does: number %d.\n" % i)
+            os.utime(str(p), (1700000000 + i, 1700000000 + i))
+        return [row(page, "What this note says", 0.6) for page in ("projects/lens", "team/keeper", "decisions/2026-09-14-crane")]
+
+    def verify(self, *args, network="online"):
+        """brain-verify's last line."""
+        r = subprocess.run([sys.executable, "-I", "-c", VERIFY, network, str(ENGINE / "bin" / "brain-verify")] + list(args),
+                           env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+        self.out, self.code = (r.stdout + r.stderr).decode("utf-8"), r.returncode
+        return self.out.splitlines()[-1].replace("brain-verify: ", "")
+
+    def night(self, last=None, **how):
+        """(what is down, how many nights in a row) after a night's proof, the one before having written `last`."""
+        p = self.home / ".brain-in-a-box" / "search.json"
+        if last:
+            p.write_text(json.dumps(last), encoding="utf-8")
+        self.verify("--night", str(self.vault), **how)
+        d = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+        return d.get("down"), d.get("nights")
+
 
 @unittest.skipIf(WINDOWS, "the stand-in for gbrain is a shell script")
 class Question(Home):
@@ -157,6 +194,18 @@ class Question(Home):
         self.assertIn("10 to 15 words the note would use", self.out)
         self.gbq("search", "Who polishes the lens?", "cleaning")
         self.assertNotIn("Not it?", self.out)
+
+    def test_a_base_that_is_gone_is_left_to_the_night(self):
+        self.note("Decisions/2026-09-14-lens.md", LENS)
+        self.gbrain([row("decisions/2026-09-14-lens", LENS)])
+        base = self.home / ".gbrain" / "brain.pglite"
+        (self.home / ".gbrain" / "config.json").write_text(json.dumps({"engine": "pglite", "database_path": str(base)}))
+        self.assertEqual(self.gbq("query", "Who polishes the lens?"), ["[words] Decisions/2026-09-14-lens.md"])
+        self.assertIn(" by words alone (gbrain's base is gone, the next night makes another one) in ", self.first)
+        self.gbq("query", "Who polishes the lens?", "--json")
+        self.assertEqual((self.out, self.code, self.called()), ("", 1, None))
+        self.note("PG_VERSION", "17\n", root=base)
+        self.assertEqual(self.gbq("query", "Who polishes the lens?"), ["[0.50] Decisions/2026-09-14-lens.md"])
 
     def test_a_note_as_it_is_now_not_as_gbrain_read_it_last_night(self):
         self.note("Projects/lens.md", "# Lens\n\nThe keeper polishes it on Tuesdays now.\n")
@@ -269,8 +318,82 @@ class Gbrain(Home):
         self.assertIn("The installer, run again, repairs it", self.err)
 
 
+@unittest.skipIf(WINDOWS, "the stand-in for gbrain is a shell script")
+class Proof(Home):
+    def test_the_notes_changed_last_come_back_and_the_meaning_works(self):
+        self.gbrain(self.installed())
+        self.assertEqual(self.verify(), "search by meaning works")
+        self.assertEqual((self.out.splitlines()[0], self.code), (
+            "brain-verify: ok, asked for, the notes changed last came back: "
+            "Decisions/2026-09-14-crane.md, Team/keeper.md, Projects/lens.md", 0))
+
+    def test_what_is_down_and_what_to_do_about_it(self):
+        self.installed()
+        for gbrain, said in (
+                (dict(rows=[], err="Error [embedding_auth_failed]: (HTTP 401)"), "its key was refused. Make a new key on "),
+                (dict(rows=[], err="query embeds failed: timed out"), "its service does not answer, or has no credit left. "),
+                (dict(rows="", code=1), "gbrain failed. Run the installer again; "),
+                (dict(rows=[row("projects/before", "What this note says", 0.6)]),
+                 "gbrain has not read the notes changed last. Run the installer again; ")):
+            with self.subTest(said):
+                self.gbrain(**gbrain)
+                self.assertIn("search by meaning is down: " + said, self.verify())
+                self.assertEqual(self.code, 0, self.out)
+
+    def test_a_note_that_does_not_come_back(self):
+        self.gbrain(self.installed())
+        # As gbq answered before: the installer keeps one that was edited.
+        self.program(".local/bin/gbq", "#!/bin/sh\necho '[0.86] [vault] projects/lens#line=2-4 -- a'\n"
+                                       "echo '[0.71] Team/keeper.md#chunk0  see Decisions/2026-09-14-crane.md'\n")
+        self.assertEqual(self.verify(), "asked for, Decisions/2026-09-14-crane.md did not come back. gbq said: "
+                                        "[0.86] [vault] projects/lens#line=2-4 -- a")
+        self.assertEqual(self.code, 1)
+        self.program(".local/bin/gbq", "#!/bin/sh\necho '[gbrain] skipped projects/lens.md' >&2\nexit 3\n")
+        self.assertIn("Projects/lens.md did not come back. gbq said: [gbrain] skipped projects/lens.md", self.verify())
+        (self.home / ".local" / "bin" / "gbq").unlink()
+        self.assertIn("did not come back. gbq said: ", self.verify())
+
+    def test_the_search_by_words_down_is_no_proof_even_when_gbrain_answers(self):
+        self.gbrain(self.installed())
+        with open(str(self.kit / "brain_search.py"), "a", encoding="utf-8") as f:
+            f.write("\ndef ask(*_):\n    raise OSError('no such module: fts5')\n")
+        self.assertIn("did not come back. gbq said: Found by meaning alone in ", self.verify())
+        self.assertEqual(self.code, 1)
+
+    def test_the_bad_nights_in_a_row_are_counted_once_a_day(self):
+        rows = self.installed()
+        self.gbrain([], err="Error [embedding_auth_failed]: (HTTP 401)")
+        self.assertEqual((self.night(), self.night()), (("key", 1), ("key", 1)))
+        self.assertEqual(self.night({"date": "2026-12-01T04:10:00", "down": "service", "nights": 3}), ("key", 4))
+        self.gbrain(rows)
+        self.assertEqual(self.night(), ("", 0))
+        self.program(".local/bin/gbq", "#!/bin/sh\n")
+        self.assertEqual(self.night(), ("notes", 1))
+
+    def test_a_night_that_proves_nothing_is_not_kept(self):
+        self.installed()
+        self.gbrain([], err="query embeds failed: Unable to connect")
+        self.assertEqual(self.night(network="offline"), (None, None))
+        self.assertIn("waited 61", self.out)
+        self.vault.rename(self.home / "elsewhere")
+        self.assertEqual((self.night(), self.code), ((None, None), 2))
+        self.assertIn("no note to ask for", self.out)
+        (self.home / "elsewhere").rename(self.vault)
+        self.assertEqual(self.night(), ("service", 1))
+
+
 class Alone(Home):
     """No gbrain, on the three systems."""
+
+    def test_without_a_key_nothing_is_missed(self):
+        self.installed()
+        shutil.rmtree(str(self.home / ".bun"))
+        for set_up in (True, False):
+            self.key(False)
+            if not set_up:
+                (self.home / ".gbrain" / "config.json").unlink()
+            self.assertEqual(self.night(), ("", 0))
+            self.assertIn("search by words only: no Voyage key was given", self.out)
 
     def test_the_notes_are_searched_and_indexed_and_the_rest_is_refused(self):
         self.note("Decisions/2026-09-14-lens.md", LENS)

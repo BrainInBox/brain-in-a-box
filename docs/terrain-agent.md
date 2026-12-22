@@ -112,10 +112,10 @@ the harness's PATH, « git introuvable », followed by what install.log says of 
 
 ## Read a failure of the memory
 
-`memoire` is the last check of an install: `engine/bin/brain-verify` asks the fresh vault a real question
-through the installed `gbq` and expects the page that answers it. Its reason is `brain-verify`'s own
-sentence (no `gbq`, no answer in time, another page). The VMs hold no Voyage key: the search answers by
-keywords there, and the search by meaning is not seen by the terrain.
+`memoire` is the last check of an install: `engine/bin/brain-verify` asks the fresh vault, through the
+installed `gbq`, for the three notes changed last, and expects them all. Its reason is `brain-verify`'s own
+sentence (the notes that did not come back, and what `gbq` said). The VMs hold no Voyage key: the search
+answers by words there, and the search by meaning is not seen by the terrain.
 
 ## Rules
 
