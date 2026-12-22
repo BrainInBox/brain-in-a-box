@@ -82,7 +82,8 @@ $skillLines = @(foreach ($n in $newSkills) { '^\s*(installed|up to date) +' + [r
 $addedLines = @(foreach ($n in @($added | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Where-Object { -not $_.StartsWith("_") -and (Test-Path -LiteralPath "$H\.local\bin\$_.cmd") })) {
     '^\s*\[OK\] ' + [regex]::Escape($n) + ' installe \('
 }) + $skillLines + $proofLines
-$lines = { param($s) @($s -split "`r?`n" | Where-Object { $_.Trim() }) }   # Say puts a blank line before a title
+# Say puts a blank line before a title. What brain_search says of its own index is not the installer's.
+$lines = { param($s) @($s -split "`r?`n" | Where-Object { $_.Trim() -and $_ -notmatch '^(\[brain_search\] index|\{"status": "ok", "count")' }) }
 $bLines = & $lines $b.Out
 foreach ($p in $addedLines) {
     if (-not @($bLines | Where-Object { $_ -cmatch $p }).Count) { throw "Claude alone: install.ps1 does not say what this change adds ($p)" }

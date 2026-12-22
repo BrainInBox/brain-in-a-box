@@ -1,17 +1,16 @@
 <#
 .SYNOPSIS
   brain-in-a-box - installeur Windows natif (second cerveau perso).
-  Equivalent de install.sh : la memoire est gbrain (PGLite + pgvector), avec une cle
-  Voyage AI optionnelle pour chercher par le sens ; sans cle, par mots-cles.
-  Si gbrain ne s'installe pas, la recherche reste assuree par brain_search (BM25 pur
-  Python, hors ligne), qui sert aussi de repli quand gbrain ne repond pas.
+  Equivalent de install.sh : gbrain (PGLite + pgvector) cherche par le sens, avec une cle
+  Voyage AI optionnelle ; brain_search (Python seul, hors ligne) cherche par les mots, a
+  chaque question, avec ou sans gbrain.
   Idempotent et non-destructif (ne remplace jamais un vault/CLAUDE.md existant).
   Installe ce qui manque : Python, Git, Bun, Claude Code, Obsidian, et Codex quand il est choisi (sans admin
   quand c'est possible).
 
 .NOTES
   Scheduler = Task Scheduler (vs launchd). gbq.cmd et gbq (Git Bash) passent par
-  engine/search/gbq.py : gbrain, ou brain_search en repli. CLAUDE.md inchange.
+  engine/search/gbq.py, qui interroge gbrain et brain_search. CLAUDE.md inchange.
   Une installation neuve de gbrain part de la version testee en CI (engine\gbrain-pin.json). Ensuite la
   tache de nuit le met a jour (gbrain_update.py : version publiee depuis au moins 7 jours, jamais plus bas).
   La tache de nuit fait aussi le controle du cerveau (controle.py, un commit par correction, annulable) ;
@@ -937,15 +936,15 @@ foreach ($f in @(Get-ChildItem -LiteralPath "$REPO\engine\hooks" -Filter *.py -F
 }
 Ok "hooks copies"
 
-# 4. brain_search (mots-cles, hors ligne : le repli quand gbrain manque ou ne repond pas) + shims gbq
+# 4. brain_search (la recherche par mots, hors ligne : gbq l'interroge a chaque question) + shims gbq
 Say "Recherche par mots-cles (brain_search, toujours la en repli)"
 New-Item -ItemType Directory -Path $BSDIR -Force | Out-Null
 New-Item -ItemType Directory -Path $BIN -Force | Out-Null
 foreach ($n in "brain_search.py", "gbq.py") { Place-File "$BSDIR\$n" ([IO.File]::ReadAllBytes("$REPO\engine\search\$n")) }
 $env:BRAIN_DIR = $BrainDir
 Invoke-Native { & $Py "$BSDIR\brain_search.py" index --brain $BrainDir }
-if ($LASTEXITCODE -ne 0) { Warn "indexation : echec (code $LASTEXITCODE) - la recherche sera vide jusqu'au reindex de 04:00" }
-# gbq.cmd et gbq (Git Bash) -> gbq.py : gbrain quand il est installe, brain_search sinon.
+if ($LASTEXITCODE -ne 0) { Warn "indexation : echec (code $LASTEXITCODE) - gbq la refait a chaque question" }
+# gbq.cmd et gbq (Git Bash) -> gbq.py : gbrain et brain_search a la fois.
 $pyCmd = To-CmdPath $Py
 $gbq = "@echo off`r`nsetlocal`r`nset `"BRAIN_DIR=$(To-CmdPath $BrainDir)`"`r`n" +
        "`"$pyCmd`" `"$(To-CmdPath "$BSDIR\gbq.py")`" %*`r`nexit /b %ERRORLEVEL%`r`n"
@@ -1131,7 +1130,7 @@ if (-not $Git) {
 }
 
 # 8. gbrain, la meme memoire que sur Mac : Bun + gbrain (PGLite + pgvector) + le vault comme source.
-# Chaque echec laisse la recherche par mots-cles en place : gbq passe alors par brain_search.
+# Chaque echec laisse la recherche par mots en place : gbq repond alors par elle seule.
 Say "Memoire gbrain (2 a 5 minutes la premiere fois)"
 function Install-Gbrain {
     # Bun, le moteur de gbrain : installeur officiel, par utilisateur, la version testee en CI.
@@ -1371,7 +1370,7 @@ if (-not (Find-Obsidian)) { $null = Winget-Install "Obsidian.Obsidian" "Obsidian
 $Obsidian = Find-Obsidian
 if ($Obsidian) { Ok "Obsidian ($Obsidian)" } else { Warn "Obsidian non installe (optionnel, pour voir ton cerveau) : gratuit sur https://obsidian.md" }
 
-# 11. Verifier la recherche (l'index par mots-cles sert aussi de repli a gbrain)
+# 11. Verifier la recherche par mots
 Say "Verification"
 Invoke-Native { & $Py "$BSDIR\brain_search.py" health }
 if ($LASTEXITCODE -ne 0) { Warn "brain_search health : code $LASTEXITCODE" }
