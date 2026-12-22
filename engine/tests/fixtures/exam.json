@@ -1,0 +1,497 @@
+{
+ "about": "A made-up shipwright's vault: 40 notes, 50 questions. words: what an agent adds to the question, written without seeing the notes. notes: the pages that answer, none when nothing does. holds: what the answer says.",
+ "notes": {
+  "Profile/about.md": "---\ntype: profile\ndate: \"2026-01-05\"\n---\n\n# Isaure Valcombe\n\n- 41 ans, charpentière de marine, installée à Port-Brume depuis 2014.\n- Fondatrice de l'Atelier Valcombe : restauration et construction de bateaux en bois, de 5 à 12 mètres.\n- Formée à l'école de charpente navale de Roc-Blanc, puis trois ans de compagnonnage en Norvège.\n- Parle français et anglais. Lit le norvégien, lentement.\n- Habite au-dessus de la voilerie, avec deux chats.\n",
+  "Profile/behavior.md": "---\ntype: profile\ndate: \"2026-01-05\"\n---\n\n# How Isaure wants to be helped\n\n- Short sentences. Plain words. No exclamation marks, no emoji.\n- Answer in the language of the question.\n- Amounts in euros, VAT included, rounded to the nearest ten.\n- Emails: prepare a draft, never send it. Isaure reads everything before it leaves.\n- When two notes disagree, say so and quote both dates.\n",
+  "Profile/business.md": "---\ntype: profile\ndate: \"2026-10-05\"\n---\n\n# L'atelier en chiffres\n\n- Trois activités : restauration (60 % du chiffre d'affaires), construction neuve (30 %), stages (10 %).\n- Chiffre d'affaires 2025 : 312 000 €.\n- Cinq personnes, dont une apprentie, plus une comptable extérieure.\n- Jamais plus de trois chantiers ouverts à la fois.\n- Objectif 2027 : signer deux constructions neuves et avoir six semaines d'avance dans le carnet de commandes.\n",
+  "Profile/lessons.md": "---\ntype: lessons\n---\n\n# Leçons\n\n## 2026-04-08\n- **[Chantier]** Démontage trop rapide sur le Grand-Pic → règle : photographier chaque virure numérotée avant de la déposer. (quand : tout démontage de coque)\n\n## 2026-06-17\n- **[Devis]** Oubli du transport → règle : une ligne « livraison » dans chaque devis, même à zéro. (quand : tout devis au-delà de Port-Brume)\n\n## 2026-08-27\n- **[Bois]** Planches reçues trop humides → règle : mesurer l'humidité à la réception, devant le chauffeur. (quand : toute livraison de la scierie)\n",
+  "Projects/Grand-Pic.md": "---\ntype: project\nstatus: active\ndate: \"2026-11-30\"\n---\n\n# Grand-Pic\n\nRestauration d'un langoustier de 1952, 11,20 mètres, propriété de l'association Les Amis du Grand-Pic.\n\n- **Budget** : 84 000 €, réglé en quatre fois.\n- **Fait** : mâture déposée, pont ouvert, lest retiré.\n- **Reste** : remplacer sept varangues sur l'arrière, reprendre le calfatage, refaire le rouf.\n- **Risque** : l'étambot sonne creux, à sonder avant janvier.\n- **Mise à l'eau visée** : printemps 2027, pour la fête du port.\n",
+  "Projects/winter-workshop.md": "---\ntype: project\nstatus: active\ndate: \"2026-11-16\"\n---\n\n# Winter workshop\n\nA weekend class for beginners: build a small oar and learn to sharpen a plane.\n\n- Dates: 6 and 7 February 2027, 9:00 to 17:00.\n- Eight places, six already taken.\n- Price: 240 euros per person, lunch included.\n- Teachers: Isaure on Saturday, Marceau on Sunday.\n- Everyone brings gloves and closed shoes.\n",
+  "Projects/site-web.md": "---\ntype: project\nstatus: active\ndate: \"2026-11-02\"\n---\n\n# Refonte du site web\n\n- Objectif : montrer les chantiers en cours et recevoir les inscriptions aux stages.\n- Photos : confiées à Lucile Armand, livraison fin janvier.\n- Textes en français et en anglais, relus par Isaure.\n- Nom de domaine renouvelé jusqu'en 2028.\n- Mise en ligne prévue le 15 mars 2027.\n",
+  "Projects/bourse-patrimoine.md": "---\ntype: project\nstatus: active\ndate: \"2026-10-26\"\n---\n\n# Subvention du Fonds du patrimoine maritime\n\n- Montant espéré : 18 000 €, pour la coque du Grand-Pic.\n- Dossier à déposer avant le 28 février 2027.\n- Pièces : trois devis, des photos datées, une lettre de l'association.\n- Interlocutrice : Solenn Abgrall, au Fonds.\n- Réponse attendue en mai.\n",
+  "Projects/Hirondelle.md": "---\ntype: project\nstatus: active\ndate: \"2026-07-06\"\n---\n\n# Hirondelle\n\nRefit of a 1967 sloop owned by the harbour pilots.\n\n- The mast of the Hirondelle is 9.40 m tall, in spruce, from the 1998 drawings.\n- New standing rigging, 5 mm wire.\n- Launch planned for April 2027.\n- Budget: 22 000 euros.\n",
+  "Projects/Hirondelle-survey.md": "---\ntype: project\nstatus: active\ndate: \"2026-10-20\"\n---\n\n# Hirondelle, survey of 20 October 2026\n\nMeasured on the trestles with a steel tape, by Marceau and Noémie.\n\n- The mast is 9.15 m tall, not what the drawings say.\n- Rot on 12 cm at the heel: cut and scarf a new piece.\n- Boom sound, gooseneck bent.\n- Order the wire on these figures.\n",
+  "Clients/Actifs/Mairie de Port-Brume.md": "---\ntype: client\nstatus: active\ndate: \"2026-10-12\"\n---\n\n# Mairie de Port-Brume\n\n- Contrat : entretien annuel de la barque de sauvetage, visite chaque octobre.\n- Contact : Oriane Delmas, service du port.\n- La mairie paie chaque facture à 45 jours, jamais avant.\n- Bon de commande obligatoire avant tout travail.\n- Dernière visite : 12 octobre 2026, deux bordages changés.\n",
+  "Clients/Actifs/Tamsin-Rook.md": "---\ntype: client\nstatus: active\ndate: \"2026-09-02\"\n---\n\n# Tamsin Rook\n\nLives near Inverlochan. Ordered a 3.60 m clinker dinghy in larch, for her daughter.\n\n- She gets a rash from cedar dust: no cedar anywhere on this hull.\n- Prefers calls on Thursdays after 16:00. Never texts.\n- Deposit received on 2 September 2026.\n- Colours: white outside, grey inside, red rubbing strake.\n",
+  "Clients/Actifs/Kerrigan.md": "---\ntype: client\nstatus: active\ndate: \"2026-06-22\"\n---\n\n# Kerrigan\n\nNiall and Una Kerrigan, new 8.40 m gaff cutter, keel laid in June 2026.\n\n- The Kerrigan cutter will be delivered on 15 May 2027, at Port-Brume.\n- Contract: 96 000 euros, five payments, the last one on delivery.\n- They want bronze portholes and tan sails.\n- Una decides on the interior, Niall on the rigging.\n",
+  "Clients/Prospects/École de voile.md": "---\ntype: client\nstatus: prospect\ndate: \"2026-12-07\"\n---\n\n# École de voile de l'Anse-Grise\n\n- Six dériveurs à réparer avant la saison : safrans, puits de dérive, vernis.\n- Budget serré : 4 500 € pour le lot, ils ont dit non à notre premier devis.\n- Piste : leur montrer un chantier en deux fois, moitié mars, moitié juin.\n- Relance prévue le 11 janvier 2027.\n- Décideur : Théo Lanvin, directeur.\n",
+  "Team/Marceau.md": "---\ntype: person\ndate: \"2026-03-16\"\n---\n\n# Marceau Tréhic\n\n- Chef d'atelier, à l'Atelier Valcombe depuis l'ouverture.\n- Épaule gauche opérée en 2019 : il ne porte rien au-dessus de 15 kg.\n- Absent le vendredi après-midi, il donne un cours au lycée maritime.\n- Référent pour la scie à ruban et la dégauchisseuse.\n- Préfère les consignes dites de vive voix aux messages.\n",
+  "Team/Odile.md": "---\ntype: person\ndate: \"2026-05-20\"\n---\n\n# Odile Garrec\n\n- Comptable extérieure, passe à l'atelier un mardi sur deux.\n- Elle veut les factures et les relevés du mois avant le 5 du mois suivant.\n- Elle s'occupe de la TVA et des fiches de paie.\n- Justificatifs : photo lisible, rangée par mois, jamais en vrac.\n- Ne répond pas en août.\n",
+  "Team/Inverlochan-yard.md": "---\ntype: person\ndate: \"2026-04-14\"\n---\n\n# Inverlochan yard\n\nJoint work with Fergus Baird and his crew of three, since 2023.\n\n- They lend us their moulds for clinker hulls; we lend them the steam box.\n- Profit split on shared builds: 60 % for the yard that launches, 40 % for the other.\n- Fergus answers fastest by email, before 10:00.\n- Next video call: first Monday of January 2027.\n",
+  "Team/apprentice-2025.md": "---\ntype: person\ndate: \"2025-09-08\"\n---\n\n# Apprentice: Basile Corvec\n\nBasile Corvec is our apprentice, two weeks a month with us, two weeks at school.\n\n- Contract from September 2025 to August 2026.\n- Good hand with the plane, still slow at lofting.\n- Current goal: a full set of oars on his own.\n",
+  "Team/apprentice-2026.md": "---\ntype: person\ndate: \"2026-09-07\"\n---\n\n# Apprentice: Noémie Ferrand\n\nNoémie Ferrand is our apprentice, three days a week with us, two at school.\n\n- Contract from September 2026 to August 2028.\n- Comes from cabinet making, very precise, afraid of heights.\n- Reports to Marceau.\n",
+  "Decisions/2026-02-10-fournisseur-chene.md": "---\ntype: decision\ndate: \"2026-02-10\"\nowner: \"Isaure\"\nstatus: superseded\nrevisit: null\nsupersedes: null\n---\n\n# Scierie pour le chêne : Maubert\n\n## Contexte\nIl faut une scierie qui fournit du chêne en plateaux de 54 mm toute l'année.\n\n## Décision\nLa scierie Maubert fournit notre chêne, parce qu'elle livre à Port-Brume en une semaine.\n\n## Compromis acceptés\nPrix un peu plus haut : 1 450 € le mètre cube.\n",
+  "Decisions/2026-09-14-fournisseur-chene.md": "---\ntype: decision\ndate: \"2026-09-14\"\nowner: \"Isaure\"\nstatus: active\nrevisit: \"après trois livraisons\"\nsupersedes: \"[[2026-02-10-fournisseur-chene]]\"\n---\n\n# Scierie pour le chêne : les Aulnes\n\n## Contexte\nTrois livraisons trop humides cet été, 22 % au lieu de 15 %.\n\n## Décision\nLa scierie des Aulnes nous fournit le chêne à partir du 1er octobre 2026. Elle sèche en étuve et garantit 15 %.\n\n## Compromis acceptés\nDélai plus long : trois semaines.\n",
+  "Decisions/2026-01-15-taux-horaire.md": "---\ntype: decision\ndate: \"2026-01-15\"\nowner: \"Isaure\"\nstatus: superseded\nrevisit: null\nsupersedes: null\n---\n\n# Taux horaire de l'atelier : 58 €\n\n## Décision\nLe taux horaire de l'atelier est de 58 € hors taxes pour tous les devis de 2026.\n\n## Pourquoi\nIl couvre le loyer, l'outillage et deux heures de rangement par semaine.\n",
+  "Decisions/2026-10-01-taux-horaire.md": "---\ntype: decision\ndate: \"2026-10-01\"\nowner: \"Isaure\"\nstatus: active\nrevisit: \"octobre 2027\"\nsupersedes: \"[[2026-01-15-taux-horaire]]\"\n---\n\n# Taux horaire de l'atelier : 64 €\n\n## Décision\nÀ partir du 1er octobre 2026, le taux horaire de l'atelier passe à 64 € hors taxes. Les devis déjà signés ne bougent pas.\n\n## Pourquoi\nL'électricité et l'assurance ont augmenté.\n",
+  "Decisions/2025-11-20-plank-glue.md": "---\ntype: decision\ndate: \"2025-11-20\"\nowner: \"Isaure\"\nstatus: active\nrevisit: null\nsupersedes: null\n---\n\n# Epoxy for gluing planks: Resolis 30\n\n## Decision\nWe use Resolis 30 epoxy to glue planks and frames.\n\n## Why\nIt sets in 30 minutes at 18 °C, and the pump doses it right.\n",
+  "Decisions/2026-08-03-plank-glue.md": "---\ntype: decision\ndate: \"2026-08-03\"\nowner: \"Isaure\"\nstatus: active\nrevisit: null\nsupersedes: null\n---\n\n# Epoxy for gluing planks: Marinox B\n\n## Decision\nFrom now on we use Marinox B epoxy to glue planks. It replaces Resolis 30.\n\n## Why\nTwo joints opened on the test panel after a week in salt water. Marinox B held for six weeks.\n",
+  "Decisions/2026-03-02-horaires.md": "---\ntype: decision\ndate: \"2026-03-02\"\nowner: \"Isaure\"\nstatus: active\nrevisit: null\nsupersedes: null\n---\n\n# Horaires de l'atelier\n\n## Décision\nL'atelier ouvre à 8 h et ferme à 17 h, du lundi au vendredi. Pause de midi à 13 h.\n\n## Pourquoi\nLe voisinage s'est plaint des machines avant 8 h.\n",
+  "Decisions/2026-05-18-logiciel-comptabilité.md": "---\ntype: decision\ndate: \"2026-05-18\"\nowner: \"Isaure\"\nstatus: active\nrevisit: \"après un an d'usage\"\nsupersedes: null\n---\n\n# Logiciel de comptabilité : Livre-Quai\n\n## Contexte\nLe tableur ne suffisait plus : deux erreurs de TVA en 2025.\n\n## Décision\nLivre-Quai est le logiciel choisi, parce qu'Odile le connaît et qu'il exporte les écritures sans frais.\n\n## Écarté\nUn outil en ligne plus joli, mais qui gardait les données si l'on partait.\n",
+  "Decisions/2026-06-30-no-social-media.md": "---\ntype: decision\ndate: \"2026-06-30\"\nowner: \"Isaure\"\nstatus: active\nrevisit: \"after the second newsletter\"\nsupersedes: null\n---\n\n# No more social media\n\n## Context\nPosting took five hours a week and brought two clients in a year.\n\n## Decision\nClose the social media accounts. Start a printed and emailed newsletter, four times a year.\n\n## How we will know\nTwenty replies to the second newsletter, or we think again.\n",
+  "Resources/assurance-2025.md": "---\ntype: resource\ndate: \"2025-01-06\"\n---\n\n# Assurance de l'atelier, 2025\n\n- L'atelier est assuré auprès de la Mutuelle des Estuaires, contrat du 1er janvier au 31 décembre 2025.\n- Cotisation : 3 120 € par an.\n- Couvre les murs, l'outillage et les bateaux des clients à terre.\n- Franchise : 800 €.\n",
+  "Resources/assurance-2026.md": "---\ntype: resource\ndate: \"2026-01-05\"\n---\n\n# Assurance de l'atelier, 2026\n\n- Depuis le 1er janvier 2026, l'atelier est assuré auprès de Goémon Assurances.\n- Cotisation : 3 480 € par an.\n- Couvre aussi les bateaux des clients à flot, jusqu'à 100 000 €.\n- Franchise : 500 €.\n- Déclarer un sinistre dans les cinq jours.\n",
+  "Resources/steam-bending.md": "---\ntype: resource\ndate: \"2026-02-23\"\n---\n\n# Steam bending\n\n- Box at 98 °C before the first plank goes in.\n- Oak: 25 minutes in the steam box per centimetre of thickness. Larch: 20 minutes.\n- Ten seconds to get the plank out and clamped, so rehearse the path first.\n- Leave it clamped overnight.\n- Cracks on the outer face mean the grain was crossed, not that it was too cold.\n",
+  "Resources/wood-storage.md": "---\ntype: resource\ndate: \"2026-04-02\"\n---\n\n# Storing planks\n\n- North shed, flat on the rack, sap side down.\n- Stickers every 40 cm, lined up one above the other, or the stack will twist.\n- Target moisture: 14 %. Measure three planks out of ten each month.\n- Ends painted the day they arrive, to stop them splitting.\n- Oldest stack first. The arrival date is chalked on the end.\n",
+  "Resources/outillage.md": "---\ntype: resource\ndate: \"2026-03-30\"\n---\n\n# Outillage et entretien\n\n- Scie à ruban : la lame se change tous les trois mois, ou après 40 heures de chêne.\n- Dégauchisseuse : affûtage des fers en mars et en septembre.\n- Compresseur : purge chaque vendredi soir.\n- Étuve à vapeur : joint de porte à surveiller, un neuf est dans le tiroir du bas.\n- Rien ne sort de l'atelier sans l'accord de Marceau.\n",
+  "Resources/Sécurité incendie.md": "---\ntype: resource\ndate: \"2026-04-20\"\n---\n\n# Sécurité incendie\n\n- Cinq extincteurs, vérifiés chaque avril.\n- Solvants et chiffons gras : armoire métallique fermée à clé, jamais sur l'établi.\n- Point de rassemblement : au pied du phare, côté parking.\n- La personne la plus proche du tableau coupe l'électricité en sortant.\n- Exercice d'évacuation une fois par an, en janvier.\n",
+  "Resources/shipping-checklist.md": "---\ntype: resource\ndate: \"2026-08-19\"\n---\n\n# Shipping a hull to Scotland\n\n1. Customs declaration in two copies, plus the owner's signed authorisation.\n2. Trailer checked: lights, straps, spare wheel.\n3. Ferry on Tuesdays and Saturdays only. Book ten days ahead.\n4. Transit cover confirmed in writing, with the declared value.\n5. Photos of every side before loading, and again at the quay.\n",
+  "Resources/varnish-recipe.md": "---\ntype: resource\ndate: \"2026-05-11\"\n---\n\n# Varnish for tillers and rails\n\n- Seven coats on tillers and rails, five on spars.\n- First coat thinned by half with turpentine, second by a quarter, then neat.\n- Sand between coats with 320 grit, by hand.\n- Never below 12 °C, never with the big door open.\n- One litre covers about ten square metres per coat.\n",
+  "Skills/invoice-reminder.md": "---\ntype: skill\ndate: \"2026-07-13\"\n---\n\n# Chasing a late invoice\n\n1. Day 7: friendly email, invoice attached again.\n2. Day 15: phone call, note the promised date in the log.\n3. Day 30: registered letter, with the legal interest added.\n4. After 45 days, Isaure decides alone. No threat in the meantime.\n\nException: the town hall always settles at 45 days. Do not chase.\n",
+  "Journal/2026-11-09.md": "---\ntype: journal\ndate: \"2026-11-09\"\n---\n\n# 9 novembre 2026\n\n- Réunion d'équipe : l'atelier ouvre à 7 h 30 à partir de ce lundi, machines bruyantes après 8 h 30 seulement.\n- Fermeture avancée à 16 h 30.\n- Le voisinage est prévenu par une lettre dans chaque boîte.\n- Grand-Pic : rouf démonté, photos rangées.\n",
+  "Journal/2026-11-21.md": "---\ntype: journal\ndate: \"2026-11-21\"\n---\n\n# 21 novembre 2026\n\n- Tempête cette nuit, rafales à 110 km/h.\n- La toiture du hangar nord a lâché sur trois mètres. L'eau a coulé sur les plans du cotre et sur deux piles de mélèze.\n- Marceau a posé une bâche à 6 h. Couvreur attendu mardi.\n- Demain : séchage des plans à plat, photos pour le dossier de sinistre.\n",
+  "Journal/2026-12-04.md": "---\ntype: journal\ndate: \"2026-12-04\"\n---\n\n# 4 December 2026\n\n- Call with Una: the Kerrigan cutter will now be delivered on 30 June 2027. The flooded drawings cost us six weeks.\n- They agreed by email the same evening, no penalty.\n- Ordered the bronze portholes, eight weeks of lead time.\n"
+ },
+ "questions": [
+  {
+   "ask": "Combien de varangues reste-t-il à remplacer sur l'arrière du Grand-Pic ?",
+   "words": "varangue arrière remplacer restantes floor timbers stern replace",
+   "notes": [
+    "Projects/Grand-Pic.md"
+   ],
+   "holds": [
+    "sept"
+   ]
+  },
+  {
+   "ask": "Odile veut les factures et les relevés du mois avant quel jour ?",
+   "words": "comptable date limite mois invoices statements accountant deadline",
+   "notes": [
+    "Team/Odile.md"
+   ],
+   "holds": [
+    "5"
+   ]
+  },
+  {
+   "ask": "Tous les combien se change la lame de la scie à ruban ?",
+   "words": "remplacement lame fréquence entretien band saw blade change every weeks",
+   "notes": [
+    "Resources/outillage.md"
+   ],
+   "holds": [
+    "trois mois"
+   ]
+  },
+  {
+   "ask": "La mairie paie chaque facture de la barque de sauvetage à combien de jours ?",
+   "words": "paiement délai jours facture commune lifeboat payment terms days",
+   "notes": [
+    "Clients/Actifs/Mairie de Port-Brume.md"
+   ],
+   "holds": [
+    "45"
+   ]
+  },
+  {
+   "ask": "Pourquoi Livre-Quai est-il le logiciel de comptabilité choisi ?",
+   "words": "décision choix logiciel comptabilité raison accounting software decision",
+   "notes": [
+    "Decisions/2026-05-18-logiciel-comptabilité.md"
+   ],
+   "holds": [
+    "Odile"
+   ]
+  },
+  {
+   "ask": "How many minutes in the steam box per centimetre of thickness for oak?",
+   "words": "steaming time oak étuve vapeur chêne cintrage minutes",
+   "notes": [
+    "Resources/steam-bending.md"
+   ],
+   "holds": [
+    "25"
+   ]
+  },
+  {
+   "ask": "On what day do we send the registered letter with the legal interest added?",
+   "words": "lettre recommandée intérêts légaux relance impayé late payment reminder",
+   "notes": [
+    "Skills/invoice-reminder.md"
+   ],
+   "holds": [
+    "day 30"
+   ]
+  },
+  {
+   "ask": "How many weeks of lead time for the bronze portholes?",
+   "words": "hublots bronze délai fournisseur supplier weeks",
+   "notes": [
+    "Journal/2026-12-04.md"
+   ],
+   "holds": [
+    "eight weeks"
+   ]
+  },
+  {
+   "ask": "How many places in the winter workshop for beginners?",
+   "words": "stage hiver débutants places participants",
+   "notes": [
+    "Projects/winter-workshop.md"
+   ],
+   "holds": [
+    "eight"
+   ]
+  },
+  {
+   "ask": "Amounts in euros, VAT included, are rounded to the nearest what?",
+   "words": "arrondi montants TTC euros rounding prices invoice",
+   "notes": [
+    "Profile/behavior.md"
+   ],
+   "holds": [
+    "nearest ten"
+   ]
+  },
+  {
+   "ask": "À qui ne faut-il pas demander de soulever des charges lourdes ?",
+   "words": "dos santé mal au dos porter charge back injury lift heavy équipe",
+   "notes": [
+    "Team/Marceau.md"
+   ],
+   "holds": [
+    "Marceau"
+   ]
+  },
+  {
+   "ask": "Où doit-on se retrouver si le bâtiment prend feu ?",
+   "words": "incendie point de rassemblement évacuation feu fire assembly point sécurité",
+   "notes": [
+    "Resources/Sécurité incendie.md"
+   ],
+   "holds": [
+    "phare"
+   ]
+  },
+  {
+   "ask": "Qu'est-ce que le mauvais temps a abîmé ?",
+   "words": "tempête dégâts toit vent storm damage roof",
+   "notes": [
+    "Journal/2026-11-21.md"
+   ],
+   "holds": [
+    "toiture"
+   ]
+  },
+  {
+   "ask": "Quel contact hésite parce que ses moyens sont limités ?",
+   "words": "client prospect budget serré prix devis tight budget hesitates",
+   "notes": [
+    "Clients/Prospects/École de voile.md"
+   ],
+   "holds": [
+    "voile"
+   ]
+  },
+  {
+   "ask": "Quelle habitude prendre pour garder une trace de l'état d'origine d'un bateau ?",
+   "words": "photos avant démontage photographier relevé prendre des photos before dismantling pictures",
+   "notes": [
+    "Profile/lessons.md"
+   ],
+   "holds": [
+    "photographier"
+   ]
+  },
+  {
+   "ask": "Quelle aide financière publique peut-on demander, et jusqu'à quand ?",
+   "words": "subvention région dossier date limite demande grant deadline",
+   "notes": [
+    "Projects/bourse-patrimoine.md"
+   ],
+   "holds": [
+    "28 février"
+   ]
+  },
+  {
+   "ask": "How do we keep timber dry and straight before using it?",
+   "words": "stockage bois séchage planches empilées lattes storage drying stack stickers humidity",
+   "notes": [
+    "Resources/wood-storage.md"
+   ],
+   "holds": [
+    "40 cm"
+   ]
+  },
+  {
+   "ask": "What should I do if a customer has not paid yet?",
+   "words": "relance impayé facture en retard rappel lettre recommandée late invoice reminder overdue",
+   "notes": [
+    "Skills/invoice-reminder.md"
+   ],
+   "holds": [
+    "day 7"
+   ]
+  },
+  {
+   "ask": "Who is allergic to a kind of wood?",
+   "words": "allergie allergique poussière de bois iroko cèdre dust allergy",
+   "notes": [
+    "Clients/Actifs/Tamsin-Rook.md"
+   ],
+   "holds": [
+    "cedar"
+   ]
+  },
+  {
+   "ask": "What paperwork is needed to send a boat abroad?",
+   "words": "export douane documents certificat customs declaration papers shipping",
+   "notes": [
+    "Resources/shipping-checklist.md"
+   ],
+   "holds": [
+    "customs"
+   ]
+  },
+  {
+   "ask": "Who is our business partner overseas and how do we divide the earnings?",
+   "words": "partenaire associé étranger partage bénéfices pourcentage profit share partnership",
+   "notes": [
+    "Team/Inverlochan-yard.md"
+   ],
+   "holds": [
+    "60"
+   ]
+  },
+  {
+   "ask": "What tone and style should the assistant adopt when writing for me?",
+   "words": "ton style écriture réponses court tutoyer vouvoyer préférences writing style",
+   "notes": [
+    "Profile/behavior.md"
+   ],
+   "holds": [
+    "short sentences"
+   ]
+  },
+  {
+   "ask": "Combien de temps faut-il passer une planche à la vapeur avant de la cintrer ?",
+   "words": "steam box steaming time per centimetre minutes bending plank oak",
+   "notes": [
+    "Resources/steam-bending.md"
+   ],
+   "holds": [
+    "25"
+   ]
+  },
+  {
+   "ask": "Avec quoi dilue-t-on la première couche de vernis ?",
+   "words": "varnish first coat thin thinner turpentine white spirit percent",
+   "notes": [
+    "Resources/varnish-recipe.md"
+   ],
+   "holds": [
+    "turpentine"
+   ]
+  },
+  {
+   "ask": "Quel est le prix du stage pour débutants ?",
+   "words": "workshop course price beginners fee euros winter",
+   "notes": [
+    "Projects/winter-workshop.md"
+   ],
+   "holds": [
+    "240"
+   ]
+  },
+  {
+   "ask": "Pourquoi avons-nous arrêté de publier sur les réseaux ?",
+   "words": "social media stop posting decision instagram newsletter",
+   "notes": [
+    "Decisions/2026-06-30-no-social-media.md"
+   ],
+   "holds": [
+    "five hours"
+   ]
+  },
+  {
+   "ask": "Au bout de combien de jours envoie-t-on une lettre recommandée à un client en retard ?",
+   "words": "registered letter days late payment unpaid invoice reminder overdue",
+   "notes": [
+    "Skills/invoice-reminder.md"
+   ],
+   "holds": [
+    "30"
+   ]
+  },
+  {
+   "ask": "Quels jours part le bateau de liaison vers l'Écosse ?",
+   "words": "ferry days schedule Scotland sails departure",
+   "notes": [
+    "Resources/shipping-checklist.md"
+   ],
+   "holds": [
+    "tuesday"
+   ]
+  },
+  {
+   "ask": "Quel taux d'humidité vise-t-on pour les planches stockées ?",
+   "words": "moisture content humidity timber storage percent",
+   "notes": [
+    "Resources/wood-storage.md"
+   ],
+   "holds": [
+    "14"
+   ]
+  },
+  {
+   "ask": "On which afternoon is the foreman off work?",
+   "words": "chef d'atelier contremaître absent après-midi congé repos",
+   "notes": [
+    "Team/Marceau.md"
+   ],
+   "holds": [
+    "vendredi"
+   ]
+  },
+  {
+   "ask": "Where are the solvents locked away?",
+   "words": "solvants armoire fermée clé rangement produits dangereux",
+   "notes": [
+    "Resources/Sécurité incendie.md"
+   ],
+   "holds": [
+    "armoire"
+   ]
+  },
+  {
+   "ask": "By which day of the month does the accountant need the invoices?",
+   "words": "comptable factures relevés avant le mois",
+   "notes": [
+    "Team/Odile.md"
+   ],
+   "holds": [
+    "5"
+   ]
+  },
+  {
+   "ask": "Quelle scierie nous fournit le chêne ?",
+   "words": "fournisseur bois chêne scierie actuelle sawmill oak supplier",
+   "notes": [
+    "Decisions/2026-09-14-fournisseur-chene.md"
+   ],
+   "holds": [
+    "Aulnes"
+   ]
+  },
+  {
+   "ask": "Quel est le taux horaire de l'atelier ?",
+   "words": "tarif horaire euros heure atelier hourly rate",
+   "notes": [
+    "Decisions/2026-10-01-taux-horaire.md"
+   ],
+   "holds": [
+    "64"
+   ]
+  },
+  {
+   "ask": "Which epoxy do we use to glue planks?",
+   "words": "colle époxy marque bordés résine glue",
+   "notes": [
+    "Decisions/2026-08-03-plank-glue.md"
+   ],
+   "holds": [
+    "Marinox"
+   ]
+  },
+  {
+   "ask": "À quelle heure ouvre l'atelier le lundi ?",
+   "words": "horaires ouverture lundi matin opening hours monday",
+   "notes": [
+    "Journal/2026-11-09.md"
+   ],
+   "holds": [
+    "7 h 30"
+   ]
+  },
+  {
+   "ask": "When will the Kerrigan cutter be delivered?",
+   "words": "livraison Kerrigan date cotre delivery",
+   "notes": [
+    "Journal/2026-12-04.md"
+   ],
+   "holds": [
+    "30 June"
+   ]
+  },
+  {
+   "ask": "Who is our current apprentice?",
+   "words": "apprenti actuel équipe apprentice",
+   "notes": [
+    "Team/apprentice-2026.md"
+   ],
+   "holds": [
+    "Noémie"
+   ]
+  },
+  {
+   "ask": "Auprès de qui l'atelier est-il assuré ?",
+   "words": "assurance assureur contrat police insurance insurer",
+   "notes": [
+    "Resources/assurance-2026.md"
+   ],
+   "holds": [
+    "Goémon"
+   ]
+  },
+  {
+   "ask": "How tall is the mast of the Hirondelle?",
+   "words": "mât Hirondelle hauteur mètres longueur mast height",
+   "notes": [
+    "Projects/Hirondelle-survey.md"
+   ],
+   "holds": [
+    "9.15"
+   ]
+  },
+  {
+   "ask": "Quel est le numéro de téléphone de Marceau ?",
+   "words": "numéro contact coordonnées phone",
+   "notes": []
+  },
+  {
+   "ask": "Combien a coûté la scie à ruban ?",
+   "words": "prix achat scie facture band saw cost price",
+   "notes": []
+  },
+  {
+   "ask": "Quelle banque a financé l'achat du hangar ?",
+   "words": "prêt crédit banque emprunt loan bank",
+   "notes": []
+  },
+  {
+   "ask": "Quelle est la date d'anniversaire d'Odile ?",
+   "words": "née naissance date birthday",
+   "notes": []
+  },
+  {
+   "ask": "Comment annuler le dernier commit git sans perdre mes fichiers ?",
+   "words": "git reset soft undo last commit",
+   "notes": []
+  },
+  {
+   "ask": "What is Tamsin Rook's postal address?",
+   "words": "adresse postale rue address",
+   "notes": []
+  },
+  {
+   "ask": "What is the Wi-Fi name at the Inverlochan yard?",
+   "words": "wifi réseau mot de passe network",
+   "notes": []
+  },
+  {
+   "ask": "How much did the trailer cost?",
+   "words": "remorque prix achat",
+   "notes": []
+  },
+  {
+   "ask": "Which sailmaker is cutting the Kerrigan sails?",
+   "words": "voilier voilerie voiles Kerrigan",
+   "notes": []
+  },
+  {
+   "ask": "Write a regular expression that matches an IPv4 address",
+   "words": "regex ip address pattern",
+   "notes": []
+  }
+ ]
+}
