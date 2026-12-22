@@ -74,11 +74,15 @@ $editedSkills = @(foreach ($f in Get-ChildItem "$Mine\skills" -Recurse -File) {
 Write-Host "the kit's copies this change touches: $($touched -join ', '); adds: $(@($added) + @($newSkills) -join ', ')"
 # The lines that name what it adds: the launcher of a source it adds ("[OK] <name> installe (..."), and
 # install_skills.py's line for a skill it adds: each one must be there.
+# Those with no launcher (the agents call them) have no line. The proof has its two, until master has it.
+$proofLines = @(if (-not (Get-Content -Raw "$T\master\install.ps1").Contains("engine\bin\brain-verify")) {
+    '^=== Preuve : la memoire repond ===$', '^\s*\[OK\] la memoire repond : '
+})
 $skillLines = @(foreach ($n in $newSkills) { '^\s*(installed|up to date) +' + [regex]::Escape($n) + '\s*$' })
-$addedLines = @(foreach ($n in @($added | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Where-Object { -not $_.StartsWith("_") })) {
+$addedLines = @(foreach ($n in @($added | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Where-Object { -not $_.StartsWith("_") -and (Test-Path -LiteralPath "$H\.local\bin\$_.cmd") })) {
     '^\s*\[OK\] ' + [regex]::Escape($n) + ' installe \('
-}) + $skillLines
-$lines = { param($s) @($s -split "`r?`n") }
+}) + $skillLines + $proofLines
+$lines = { param($s) @($s -split "`r?`n" | Where-Object { $_.Trim() }) }   # Say puts a blank line before a title
 $bLines = & $lines $b.Out
 foreach ($p in $addedLines) {
     if (-not @($bLines | Where-Object { $_ -cmatch $p }).Count) { throw "Claude alone: install.ps1 does not say what this change adds ($p)" }

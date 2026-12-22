@@ -45,13 +45,15 @@ except ImportError:  # Windows
     fcntl = None
 
 AGENTS = ("claude", "codex")
-# Harnesses the kit sees on a machine but does not wire yet (docs/proposals/brain-only.md
-# §6): each needs its own written and tested hook contract before it joins AGENTS.
+# The other agents the kit gives the brain to (engine/harness/wire.py), apart from AGENTS: they have no
+# part in agents.json, whose two names decide who writes the reflection. (name, command, what each
+# leaves in the home folder: one is enough). Gemini CLI and Antigravity share ~/.gemini.
 HARNAIS = (
-    ("hermes", os.path.join(".hermes", "plugins")),
-    ("gemini", os.path.join(".gemini", "config")),
-    ("opencode", os.path.join(".config", "opencode")),
-    ("orca", os.path.join(".orca", "agent-hooks")),
+    ("hermes", "hermes", (".hermes",)),
+    ("opencode", "opencode", (".config/opencode",)),
+    ("gemini", "gemini", (".gemini/settings.json",)),
+    ("antigravity", "agy", (".gemini/config", ".gemini/antigravity", ".gemini/antigravity-cli", ".gemini/antigravity-ide")),
+    ("orca", "orca", (".orca",)),
 )
 # The systems Codex can be chosen on: macOS and Linux open in phase 6, Windows in phase 7.
 CODEX_OUVERT = frozenset()
@@ -196,13 +198,13 @@ def codex_home(env=None, home=None):
 
 
 def harnais(home=None, env=None):
-    """The other harnesses found on this machine, in HARNAIS order: a folder or a command is
-    enough, as for the agents. The installer names them: the user knows what the kit sees
-    today, and what has no hook contract yet is not wired."""
+    """The other agents found on this machine, in HARNAIS order: what they leave in the home folder
+    or their command is enough, as for the agents."""
     home = home or os.path.expanduser("~")
     env = os.environ if env is None else env
-    return tuple(nom for nom, dossier in HARNAIS
-                 if os.path.isdir(os.path.join(home, dossier)) or shutil.which(nom, path=env.get("PATH", "")))
+    return tuple(nom for nom, commande, traces in HARNAIS
+                 if any(os.path.exists(os.path.join(home, *t.split("/"))) for t in traces)
+                 or shutil.which(commande, path=env.get("PATH", "")))
 
 
 def detecter(home=None, os_=None, codex_ouvert=None, env=None):
@@ -493,9 +495,9 @@ def main(argv):
 
     _agents.py ouvert: exit code 0 when Codex can be chosen on this system, 1 otherwise.
     _agents.py detecter: the agents this machine already has, "agents=claude prefere=claude"
-    _agents.py harnais: the other harnesses seen on this machine, "harnais=hermes,orca"; seen only,
-    not wired (docs/proposals/brain-only.md §6: one hook contract per harness first).
     (used by --agents auto): a folder or a command is enough, the gate still applies.
+    _agents.py harnais: the other agents seen on this machine, "harnais=hermes,orca"
+    (engine/harness/wire.py gives them the brain).
     _agents.py codex-home: the CODEX_HOME agents.json records, when it lists Codex and is trusted
     (exit code 1 and nothing printed otherwise).
     _agents.py pose-hooks: notes that the installer has just wired Codex's hooks (pose_hooks()).

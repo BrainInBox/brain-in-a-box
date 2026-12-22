@@ -278,6 +278,11 @@ class Detect(Home):
         (Path(self.home) / ".hermes" / "plugins").mkdir(parents=True)
         (Path(self.home) / ".orca" / "agent-hooks").mkdir(parents=True)
         self.assertEqual(ag.harnais(home=self.home, env={"PATH": ""}), ("hermes", "orca"))
+        # Gemini CLI and Antigravity share ~/.gemini: each is told by what only it leaves there.
+        (Path(self.home) / ".gemini" / "antigravity").mkdir(parents=True)
+        self.assertEqual(ag.harnais(home=self.home, env={"PATH": ""}), ("hermes", "antigravity", "orca"))
+        (Path(self.home) / ".gemini" / "settings.json").write_text("{}")
+        self.assertEqual(ag.harnais(home=self.home, env={"PATH": ""}), ("hermes", "gemini", "antigravity", "orca"))
         self.assertEqual(ag.detecter(home=self.home, env={"PATH": ""}), ag.DEFAUT)
 
     def test_auto_goes_through_choisir_and_checks_the_preferred_one(self):

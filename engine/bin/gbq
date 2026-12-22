@@ -7,8 +7,9 @@
 #           In the gbrain + PGLite(WASM) + bun combo, a read prints results then
 #           FAILS TO EXIT — the process lingers holding PGLite's single-connection
 #           lock, blocking every subsequent gbrain call (agents, cron, CLI).
-#           We watch the output size, force-kill when it's stable ~3s, then sweep
-#           the stale lock so the next call succeeds.
+#           We watch the size of its stdout, where the results go, force-kill when
+#           it's stable ~3s, then sweep the stale lock so the next call succeeds.
+#           Its stderr does not count: gbrain may warn there seconds before it answers.
 #
 #   WRITES (sync, embed, dream, skillify, brainstorm, code-def, code-refs, sources,
 #          init, doctor, anything else) → just `wait`. They exit cleanly and may
@@ -23,6 +24,7 @@ GBRAIN="$HOME/.bun/bin/gbrain"
 export PATH="$HOME/.bun/bin:$PATH"
 # A template of its own: GNU mktemp refuses `-t gbq` (no XXX), BSD mktemp accepts both.
 TMP=$(mktemp "${TMPDIR:-/tmp}/gbq.XXXXXX")
+ERR=$(mktemp "${TMPDIR:-/tmp}/gbq.XXXXXX")
 LOCK="$HOME/.gbrain/brain.pglite/.gbrain-lock"
 
 # Read vs write — only known-buggy reads get the force-kill dance.
@@ -42,7 +44,7 @@ if ! pgrep -f "bun.*gbrain" >/dev/null 2>&1; then
     [ -d "$LOCK" ] && mv "$LOCK" "$LOCK.stale-$(date +%s)" 2>/dev/null
 fi
 
-"$GBRAIN" "$@" >"$TMP" 2>&1 &
+if [ "$IS_READ" = 1 ]; then "$GBRAIN" "$@" >"$TMP" 2>"$ERR" & else "$GBRAIN" "$@" >"$TMP" 2>&1 & fi
 GP=$!
 
 if [ "$IS_READ" = "1" ]; then
@@ -73,6 +75,10 @@ if [ "$IS_READ" = "1" ]; then
     if [ "$killed" = 1 ]; then
         wait "$GP" 2>/dev/null
         RC=0        # read output captured; the force-kill is intentional, not a failure
+        if [ ! -s "$TMP" ]; then
+            RC=124  # cut at the hard cap with nothing answered: that one is a failure
+            echo "gbq: gbrain did not answer in time" >>"$ERR"
+        fi
     else
         # Exited on its own: its exit code is the truth. A gbrain that refuses
         # to start (wrong Bun, broken install) must not look like a successful read.
@@ -84,7 +90,8 @@ else
 fi
 
 cat "$TMP"
-rm -f "$TMP"
+cat "$ERR" >&2
+rm -f "$TMP" "$ERR"
 
 # Stale-lock sweep: if nothing else is using gbrain, a leftover lock is stale.
 if ! pgrep -f "bun.*gbrain" >/dev/null 2>&1; then

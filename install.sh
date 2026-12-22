@@ -26,15 +26,19 @@ LOG="$STATE/install.log"
 #                         or auto (each agent found on this machine: its folder or its command)
 #   --prefere <agent>     the one that writes the evening summary when both are chosen
 #                         (or BIAB_AGENTS / BIAB_PREFERE; Codex is not open on any system yet)
+#   --harness <list>      the other agents that get the brain: auto (the default, each one found
+#                         here), none, or hermes,opencode,gemini,antigravity (or BIAB_HARNESS)
 COMPANY_URL=""
 WITH_GSTACK=""
 AGENTS_OPT=""
 PREFERE_OPT=""
+HARNESS="${BIAB_HARNESS:-auto}"
 while [ $# -gt 0 ]; do case "$1" in
   --company)     COMPANY_URL="${2:-}"; shift 2;;
   --with-gstack) WITH_GSTACK=1; shift;;
   --agents)      AGENTS_OPT="${2:-}"; shift; [ $# -eq 0 ] || shift;;
   --prefere)     PREFERE_OPT="${2:-}"; shift; [ $# -eq 0 ] || shift;;
+  --harness)     HARNESS="${2:-}"; shift; [ $# -eq 0 ] || shift;;
   *) shift;;
 esac; done
 
@@ -195,10 +199,6 @@ choose_agents() {
     *" source=choix ecrit=oui") ok "AI agents: $label, recorded in $STATE/agents.json" ;;
     *" source=choix ecrit=non"|*" source=fichier "*) ok "AI agents: $label, as chosen before ($STATE/agents.json)" ;;
   esac
-  local vu
-  vu="$(python3 -I "$REPO/engine/hooks/_agents.py" harnais 2>/dev/null)" || true
-  vu="${vu#harnais=}"
-  if [ -n "$vu" ]; then say "Seen on this machine (not wired yet, see docs/proposals/brain-only.md): $vu"; fi
 }
 with_agent() { case ",$AGENTS," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
 # A new install at a terminal, with nothing chosen, asks: only where Codex can be chosen (one answer
@@ -868,6 +868,25 @@ if with_agent codex; then
     && ok "skills up to date" || warn "skills: see above"
 fi
 
+# ── 9quater. The other agents found here: Hermes, OpenCode, Gemini CLI, Antigravity ──
+# >>> harness
+wire_harness() {
+  local out line
+  if ! out="$(python3 -I "$REPO/engine/harness/wire.py" "$HOOKS" "$HARNESS")"; then
+    warn "--harness (or BIAB_HARNESS) takes auto, none, or names among hermes, opencode, gemini, antigravity: no other agent was wired"
+    return 0
+  fi
+  [ -n "$out" ] || return 0
+  say "Your brain in the other agents found here"
+  while IFS= read -r line; do
+    case "$line" in "ok "*) ok "${line#ok }" ;; "warn "*) warn "${line#warn }" ;; esac
+  done <<EOF
+$out
+EOF
+}
+# <<< harness
+wire_harness
+
 # ── 10. git init vault ──────────────────────────────────────────────────────
 say "git init vault"
 if [ -d "$BRAIN/.git" ]; then ok "already a git repo"
@@ -949,8 +968,11 @@ fi
 
 # Proof, not a promise: a real question taken from the vault must come back with its page.
 say "Proof — the memory answers a question"
-if vout="$("$BIN/brain-verify" "$BRAIN" 2>&1)"; then ok "the memory answers:${vout#brain-verify: ok}"; else
-  warn "the memory did not answer yet. Re-run: $BIN/brain-verify \"$BRAIN\" (right after an install, embeddings may still be building)"
+MEMORY_OK=1
+if vout="$("$BIN/brain-verify" "$BRAIN" 2>&1)"; then
+  vout="${vout//$'\n'brain-verify:/;}"; ok "the memory answers:${vout#brain-verify: ok,}"
+else
+  MEMORY_OK=""; warn "${vout#brain-verify: }"
 fi
 
 # ── 12. TEAM mode: company vault as a 2nd source (federated, git-pull nightly)
@@ -1012,6 +1034,9 @@ BIAB_FROM_INSTALL=1 bash "$REPO/test-hooks.sh" >/dev/null 2>&1 && ok "hooks + gb
 
 # ── Done ─────────────────────────────────────────────────────────────────────
 printf "\n\033[1;32m✅ brain-in-a-box installed.\033[0m\n"
+if [ -z "$MEMORY_OK" ]; then
+  printf "\033[1;33m⚠ But the memory does not answer yet: a question about your own notes did not bring them back. Your agents cannot count on it until this says ok:\n  %s \"%s\"\n  Why: %s\033[0m\n" "$BIN/brain-verify" "$BRAIN" "$STATE/install.log"
+fi
 if [ "$BACKED_UP" -gt 0 ]; then
   printf "\033[1;33m⚠ Your previous versions of %s replaced file(s) are in %s\033[0m\n" "$BACKED_UP" "$BACKUP"
 fi

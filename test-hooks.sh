@@ -817,6 +817,24 @@ t0=$(date +%s); out=$(HOME="$GQ" bash "$REPO/engine/bin/gbq" query pricing 2>&1)
   && ok "gbq: a read that never exits is cut once its output settles (${took}s)" || no "gbq: hung read not handled (rc=$rc, ${took}s)"
 HOME="$GQ" GBQ_STUB_RC=2 bash "$REPO/engine/bin/gbq" query pricing >/dev/null 2>&1; rc=$?
 [ "$rc" = 2 ] && ok "gbq: a read that fails on its own reports the failure" || no "gbq: failing read returned $rc, want 2"
+# gbrain warns on stderr seconds before it answers: the warning is not the answer, and gbq used to
+# stop there, with no result and exit code 0.
+GW="$H/gbq-warn-home"; mkdir -p "$GW/.bun/bin" "$GW/.gbrain"
+cat > "$GW/.bun/bin/gbrain" <<'STUB'
+#!/usr/bin/env bash
+echo "[gbrain] a warning" >&2
+[ "$2" = silent ] && exec sleep 60
+sleep 5; echo "hit: pricing.md"; exec sleep 60
+STUB
+chmod +x "$GW/.bun/bin/gbrain"
+out=$(HOME="$GW" bash "$REPO/engine/bin/gbq" query pricing 2>"$H/gbq-warn.err"); rc=$?
+[ "$rc" = 0 ] && [ "$out" = "hit: pricing.md" ] && grep -q "a warning" "$H/gbq-warn.err" \
+  && ok "gbq: a warning seconds before the results does not cut them off" || no "gbq: a warning cut the results off (rc=$rc): $out"
+# Nothing at all until the cap (its 90 waits made short here): a failure, said.
+printf '#!/bin/sh\nexit 0\n' > "$GW/.bun/bin/sleep"; sed 's#exec sleep 60#exec /bin/sleep 60#' "$GW/.bun/bin/gbrain" > "$GW/g" && cat "$GW/g" > "$GW/.bun/bin/gbrain"; chmod +x "$GW/.bun/bin/sleep"
+out=$(HOME="$GW" bash "$REPO/engine/bin/gbq" query silent 2>&1); rc=$?
+[ "$rc" = 124 ] && echo "$out" | grep -q "did not answer in time" \
+  && ok "gbq: a read that never answers is a failure, and says so" || no "gbq: a read that never answers: rc=$rc, $out"
 # The real gbrain is a script run by `#!/usr/bin/env bun`: a shell opened before Bun was installed
 # (or Claude Code started then) has no ~/.bun/bin on its PATH, and gbq used to fail with 127.
 GB="$H/gbq-bun-home"; mkdir -p "$GB/.bun/bin" "$GB/.gbrain"
@@ -1886,7 +1904,8 @@ if git -C "$REPO" rev-parse -q --verify origin/master >/dev/null 2>&1 \
   done
   for n in $added_skills; do printf '^  (installed|up to date) +%s$\n' "$(smesc "$n")" >> "$IX/sm-added"; done
   printf '^▶ Proof — the memory answers a question$\n' >> "$IX/sm-added"
-  printf '^  (✓ the memory answers.*|⚠ the memory did not answer yet.*)$\n' >> "$IX/sm-added"
+  printf '^  (✓ the memory answers:|⚠ (the search |no page |no vault |gbq )).*$\n' >> "$IX/sm-added"
+  printf '^⚠ But the memory does not answer yet: .*$\n^  [^ ]*/brain-verify ".*"$\n^  Why: .*$\n' >> "$IX/sm-added"
   smmine(){ if [ -s "$IX/sm-added" ]; then grep -Ev -f "$IX/sm-added" "$1"; else cat "$1"; fi; }
   # The kits' folders, and mktemp's names (install.sh hands crontab a file of its own).
   smnorm(){ sed -E -e "s#$MK#<kit>#g" -e "s#$KIT#<kit>#g" -e 's#/tmp\.[A-Za-z0-9]{6,}/#/tmp.<x>/#g'; }
