@@ -14,12 +14,9 @@
 /engine/hooks/_headless.py               @El-Kurdi-Chad
 /engine/hooks/_agents.py                 @El-Kurdi-Chad
 /engine/codex/                           @El-Kurdi-Chad
+/engine/harness/                         @El-Kurdi-Chad
 /engine/hooks/_redact.py                 @El-Kurdi-Chad
 /engine/tests/terrain.py                 @El-Kurdi-Chad
-/engine/tests/terrain_app.py             @El-Kurdi-Chad
-/engine/tests/pilote_windows.cs          @El-Kurdi-Chad
 /engine/tests/vault_piege.py             @El-Kurdi-Chad
-/engine/tests/ecrans_guide.py            @El-Kurdi-Chad
 /engine/tests/import_fixtures.py         @El-Kurdi-Chad
-/app/src-tauri/src/root.rs               @El-Kurdi-Chad
 /docs/terrain-agent.md                   @El-Kurdi-Chad

@@ -25,15 +25,21 @@ It all runs inside Claude Code (terminal/IDE). No bot, no server, no shared clou
 
 ### The Brain, one command
 
-macOS and Linux: from this repository, `bash install.sh` (it installs the Brain: vault,
-Obsidian, hooks for the agents found on the machine, GBrain, the nightly; it ends by
-asking the memory a real question and failing loudly when it does not answer).
+macOS and Linux: from this repository, `./install.sh`. Windows: the line below. It installs the vault,
+Obsidian, GBrain, the nightly, and the hooks of Claude Code, then:
 
-Windows: the line below.
+- **the other agents found on the machine get the same brain**: Hermes, OpenCode, Gemini CLI and
+  Antigravity. Each one receives, at the start of a session, where the brain is and your latest lessons;
+  what you correct goes to `lessons.md` and the session to `Journal/`. Their own settings are kept (a copy
+  is made before a file is changed), and nothing is added to an agent that is not there. Orca runs these
+  agents: it has nothing of its own to wire. `--harness none` wires none of them, `--harness hermes,gemini`
+  only those (Windows: `-Harness`; both: `BIAB_HARNESS`). Codex is not open yet.
+- **the memory is asked a real question**, and the page that answers it must come back. When it does not,
+  the installer's last lines say so, with the reason and the command to run again: `brain-verify`. It also
+  says how much of the vault can be found by meaning.
 
-The window that installs without a terminal (macOS/Windows/Linux app, in French) is a
-separate product: its code lives on the `feat/app-*` branches, not here. `master` is the
-Brain alone.
+The window that installs without a terminal (the macOS, Windows and Linux app, in French) is a separate
+product, on a branch of its own: `app`.
 
 ### Windows
 
@@ -183,6 +189,7 @@ Undo any part. Your vault (`Documents/Brain`) is never touched by these:
 
 | What | macOS (Linux: the same, except where said) | Windows (PowerShell) |
 |---|---|---|
+| The other agents | `hermes plugins disable brain-in-a-box`; `rm ~/.config/opencode/plugins/brain-in-a-box.js`; the `brain-in-a-box` entries in `~/.gemini/settings.json` and `~/.gemini/config/hooks.json`. The installer does not put back what you removed | the same files, under your profile |
 | Hooks | `rm -rf ~/.claude/hooks/brain`, then remove their entries in `~/.claude/settings.json` | `Remove-Item -Recurse ~\.claude\hooks\brain`, same for `settings.json` |
 | One skill | `rm -rf ~/.claude/skills/<name>` | `Remove-Item -Recurse ~\.claude\skills\<name>` |
 | Scheduled jobs | `launchctl bootout gui/$(id -u)/com.$USER.gbrain-nightly` (same for `brain-reflection`, `gbrain-lint`). Linux: `systemctl --user disable --now gbrain-nightly.timer brain-reflection.timer gbrain-lint.timer`, or `crontab -e` and delete the `brain-in-a-box` block | `Unregister-ScheduledTask BrainNightly, BrainReflection -Confirm:$false` |

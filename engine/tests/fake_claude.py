@@ -2,7 +2,7 @@
 
 Driven by files in $HOME/.claude/fake/ (HOME is one of the few variables the
 reflection passes on):
-    fixtures     folder of the real stream-json captures (app/src-tauri/tests/fixtures/repair)
+    fixtures     folder of the real stream-json captures (engine/tests/fixtures/streamjson/repair)
     scenario     a capture to replay (default plan-ok), or tool-bash, second-init (a start-up line
                  with Bash after a clean one), orphan (leaves a child that let go of the pipes), hang
     answer.json  the structured answer put in place of the capture's one
@@ -15,18 +15,10 @@ prompts/<n>.txt) and stdin.json (sha256 and size of what it read). With --input-
 stream-json, stdin is user messages, one per line: prompt.txt is their text, images.json says
 each image (media_type, sha256, size), and fragments/<n>.json a piece of its bytes and of its
 base64, for a search of the disk. No image is ever written.
-
-The scenario "guide" answers Bibo's guide (the field test, terrain_app.py) as Claude Code would,
-on the image it was sent: the band's code read back and the green button found by the app tests'
-second reader (app/src-tauri/tests/fixtures/guide/fake_claude.py), the answer of guide/<demande>.json
-(debut, fait...) around them, the start-up line of the model asked for. With the file refuse-opus,
-Opus is refused as Claude Code refuses it to a Pro plan. models gets each run's --model. The base is
-HOME, else USERPROFILE (what the app gives Claude on Windows).
 """
 import sys
 
-# Run by the app on the field test's VM, it loads the app tests' reader from the repository: no
-# bytecode written there (the robot searches the disk for anything the guide left).
+# Read from the repository: no bytecode written there.
 sys.dont_write_bytecode = True
 
 import base64  # noqa: E402
@@ -41,8 +33,7 @@ FLAGS = ("--restricted --safe-mode --tools --permission-prompts --json-schema --
          "--no-session-persistence --strict-mcp-config --disallowedTools --settings --append-system-prompt "
          "--input-format")
 FAKE = os.path.join(os.environ.get("HOME") or os.environ.get("USERPROFILE", ""), ".claude", "fake")
-HERE = os.path.dirname(os.path.abspath(__file__))
-FIXTURES = os.path.join(HERE, "fixtures", "streamjson")
+
 
 
 def setting(name, default=""):
@@ -134,8 +125,6 @@ def main(args):
     with open(os.path.join(FAKE, "models"), "a") as f:
         f.write(model + "\n")
     scenario = setting(os.path.join("scenarios", str(n)), "") or setting("scenario", "plan-ok")
-    if scenario == "guide":
-        return guide(prompt, pngs, model)
     if scenario == "hang":
         # A child of its own, as Claude Code's tools would start: the group kill must reach it.
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
@@ -176,44 +165,6 @@ def main(args):
             event["structured_output"] = answer
             event["result"] = json.dumps(answer, ensure_ascii=False)
         emit(event)
-    return 0
-
-
-def second_reader():
-    """The app tests' reader of the band and of the green button (a PNG decoder and a 5x7 font of its own)."""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("lecteur_bande", os.path.join(FIXTURES, "guide", "fake_claude.py"))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def guide(prompt, pngs, model):
-    """One look of Bibo's guide: the answer of guide/<demande>.json, with the band's code read on the image
-    and, for "cible": "vert", the green button's box."""
-    family = model if model in ("opus", "sonnet") else "opus"
-    if family == "opus" and os.path.exists(os.path.join(FAKE, "refuse-opus")):
-        with open(os.path.join(FIXTURES, "repair", "pro-sans-opus.jsonl"), encoding="utf-8") as f:
-            sys.stdout.buffer.write(f.read().encode("utf-8"))
-        return 0
-    lecteur = second_reader()
-    w, full_h, rows = lecteur.decode_png(pngs[0])
-    h = full_h - lecteur.BAND
-    demande = prompt.split("<demande>", 1)[1].split("</demande>", 1)[0] if "<demande>" in prompt else "debut"
-    with open(os.path.join(FAKE, "guide", demande + ".json"), encoding="utf-8") as f:
-        answer = json.load(f)
-    answer["code_vu"] = lecteur.read_code(rows, h)
-    if answer.get("cible") == "vert":
-        answer["cible"] = lecteur.green_box(rows, h)
-    name = "claude-%s-5-5" % family
-    emit(dict(lecteur.INIT, model=name, claude_code_version=setting("version", "2.1.306 (Claude Code)").split()[0]))
-    emit({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "unifiedWindows": {
-        "five_hour": {"utilization": 0.2, "resetsAt": 1792544400}, "seven_day": {"utilization": 0.3, "resetsAt": 1793044800}}}})
-    emit({"type": "assistant", "message": {"model": name, "content": [
-        {"type": "tool_use", "id": "toolu_1", "name": "StructuredOutput", "input": answer}]}})
-    emit({"type": "result", "subtype": "success", "is_error": False, "num_turns": 2, "total_cost_usd": 0,
-          "usage": {"input_tokens": 3, "output_tokens": 420, "cache_read_input_tokens": 3730, "cache_creation_input_tokens": 2000},
-          "modelUsage": {name: {"inputTokens": 3}}, "structured_output": answer})
     return 0
 
 

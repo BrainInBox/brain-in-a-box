@@ -1,1 +1,0 @@
-Plugin 'claude-subscription-directsdk-experimental' is already enabled.

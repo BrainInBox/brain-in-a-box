@@ -38,7 +38,7 @@ while IFS=$'\t' read -r name prev deletions status; do
     done <<< "$owned"
   done
   case "$name" in
-    engine/tests/*|test-hooks.sh|app/src-tauri/tests/*)
+    engine/tests/*|test-hooks.sh)
       if [ "$deletions" != 0 ]; then
         echo "::error::terrain-garde: $name loses or changes $deletions line(s) of a test, the maintainer reviews it"
         bad=1
