@@ -8,7 +8,7 @@
 # Steps: stale-lock recovery → self-update GBrain → night check of the vault
 # (controle.py) → commit + push personal vault (vault_backup.py) → sync personal
 # (gbrain-sync-vault.py) → [if company vault present: git pull + sync 'company'
-# source] → links between the notes → proof that the search answers (brain-verify).
+# source] → embed → links between the notes → proof that the search answers (brain-verify).
 
 export PATH="$HOME/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/local/bin"
 # gbrain is third-party code, updated every week: never the Claude setup-token. The night check
@@ -74,8 +74,8 @@ fi
 sweep_git_lock "$VAULT"
 [ -d "$VAULT_CO/.git" ] && sweep_git_lock "$VAULT_CO"
 
-# 0. Update GBrain to its newest release that is at least 7 days old, with a
-# full rollback on a broken one: gbrain-selfupdate.sh relays to gbrain_update.py
+# 0. Update GBrain, once a week at most, to the newest release it has declared
+# stable, with a full rollback on a broken one: gbrain-selfupdate.sh relays to gbrain_update.py
 # (also started by the SessionStart catch-up hook when no check succeeded for
 # 36 h). Resilient: a failure must never block the rest of the cycle.
 "$HERE/gbrain-selfupdate.sh" "$LOG"
@@ -122,7 +122,8 @@ cd "$VAULT" 2>/dev/null && python3 -I "$HERE/vault_backup.py" "$VAULT" $no_net >
 # response", reported as "N file(s) failed to parse" — a lie: the parse is fine.
 # Only sync's inline embed path fails; the same texts embed cleanly on their
 # own. Left unsplit, the RAG silently stops ingesting the vault for weeks.
-# Re-test `sync` alone after a gbrain upgrade; drop this split once fixed.
+# Fixed since (seen at 0.60.210), and still split: embed alone has a spending
+# cap, and makes up for the vectors a past night could not get.
 # Which source holds the vault depends on the brain's age: gbrain-sync-vault.py
 # reads `gbrain sources list`, syncs the right one, and repairs a brain whose
 # vault was imported into gbrain's own folder (there `sync --repo` fails).
@@ -131,17 +132,20 @@ if [ -f "$SYNC_VAULT" ]; then
 else
     "$GBRAIN" sync --repo "$VAULT" --no-pull --no-embed >> "$LOG" 2>&1
 fi
-# Since gbrain 0.60.106 a paid run needs approval: without one, embed exits 3
-# ("confirmation_required") and nothing is embedded. Nothing is either when the
-# run would cost more than the cap: it is the install's, about 16M tokens at list
-# price, for the day hundreds of notes come in at once.
-"$GBRAIN" embed --stale --max-usd 1 >> "$LOG" 2>&1
 
-# 2. COMPANY vault (team mode): pull teammates' contributions + sync the 'company' source.
+# 2. COMPANY vault (team mode): pull teammates' contributions + sync the 'company' source, which
+# an ordinary question reads too (federated).
 if [ -d "$VAULT_CO/.git" ]; then
     git -C "$VAULT_CO" pull --ff-only >> "$LOG" 2>&1 && echo "[git] company vault pull OK" >> "$LOG" || echo "[git] company vault pull skip (conflict?)" >> "$LOG"
-    "$GBRAIN" sync --source company >> "$LOG" 2>&1 && echo "[sync] company source OK" >> "$LOG"
+    "$GBRAIN" sources federate company >> "$LOG" 2>&1
+    "$GBRAIN" sync --source company --no-embed >> "$LOG" 2>&1 && echo "[sync] company source OK" >> "$LOG"
 fi
+
+# 2bis. The vectors of what is new in both. Since gbrain 0.60.106 a paid run needs
+# approval: without one, embed exits 3 ("confirmation_required") and nothing is
+# embedded. Nothing is either when the run would cost more than the cap: it is the
+# install's, about 16M tokens at list price, for the day hundreds of notes come in at once.
+"$GBRAIN" embed --stale --max-usd 1 >> "$LOG" 2>&1
 
 # 3. The links between the notes (gbq graph-query), and the pages of notes thrown away three days
 # ago, dropped: gbrain's base only. The rest of its dream cycle rewrites, merges and deletes notes,

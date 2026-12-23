@@ -2,7 +2,7 @@
 # gbrain self-update, kept as a relay. The nightly (step 0), the SessionStart
 # catch-up hook and a gbrain-nightly.sh you edited (kept as is by the installer)
 # all call this file; the logic lives next to it in gbrain_update.py: newest
-# gbrain release at least 7 days old, never master, exact Bun checked against its
+# gbrain release declared stable, never master, exact Bun checked against its
 # published checksum, full rollback (code, Bun, brain.pglite, config.json).
 #
 # Usage: gbrain-selfupdate.sh [log-file]   (default: ~/.gbrain/nightly.log)

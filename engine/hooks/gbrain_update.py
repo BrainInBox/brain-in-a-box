@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""Moves gbrain to its newest release that has been public for at least 7 days.
+"""Moves gbrain, once a week at most, to the newest release it has declared stable for 7 days.
 
 Same code on macOS and Windows. Run by the nightly (through gbrain-selfupdate.sh on
 macOS), by the SessionStart catch-up hook and by `controle gbrain maintenant`.
 
-Only `refs/tags/v*` are installed: never master, never a lower version (the brain
-may already be migrated). A tag's age counts from the first time this machine saw
-it at its current commit: never from the commit date, which a lightweight tag lets
-anyone pick, nor from its GitHub release date, which stays the same when the tag is
-force-pushed under the release. Bun is the exact version gbrain's release workflow
-uses, checked against Bun's SHASUMS256.txt. A snapshot (code, Bun, brain.pglite,
-config.json, preferences.json and the migration ledger) is taken before the switch;
-any failure restores all of it, and gbrain doctor must prove the rollback. A switch
-cut short (process killed, power lost) is rolled back by the next run.
+Only a `refs/tags/v*` that a `stable-v*` tag confirms is installed: never master, never
+a lower version (the brain may already be migrated). A tag's age counts from the first
+time this machine saw it at its current commit: never from the commit date, which a
+lightweight tag lets anyone pick, nor from its GitHub release date, which stays the same
+when the tag is force-pushed under the release. Bun is the exact version gbrain's release
+workflow uses, checked against Bun's SHASUMS256.txt. A snapshot (code, Bun, brain.pglite,
+config.json, preferences.json and the migration ledger) is taken before the switch; any
+failure restores all of it, a search by meaning that no longer answers included, and gbrain
+doctor must prove the rollback. A switch cut short (process killed, power lost) is rolled
+back by the next run.
 
 Not a hook: installed next to them, never registered in settings.json.
 """
@@ -52,6 +53,7 @@ TIMEOUT = {"ls-remote": 120, "fetch": 300, "download": 300, "install": 900,
 TAG_RE = re.compile(r"^v\d+\.\d+\.\d+(\.\d+)?$")
 OID_RE = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
 STAMP = "%Y%m%d-%H%M%S"
+QUESTION = "What did we decide, and why?"  # any would do: only whether the meaning answers counts
 SECRET_WORDS = ("KEY", "TOKEN", "SECRET", "PASS", "CREDENTIAL", "AUTH")
 URL_WITH_PASSWORD = re.compile(r"://[^/\s:@]+:[^/\s@]+@")
 GIT_ENV_DROP = re.compile(r"^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES"
@@ -492,21 +494,27 @@ class Updater:
             found.append((v, tag, self.first_seen(e)))
         return found
 
+    def ripe_at(self, seen):
+        """When a version first seen then may be installed: known for 7 days, and 7 days after the last
+        change (gbrain declares a stable version nearly every day: one switch a week is enough)."""
+        return max(seen, parse_time(self.state["dernier_succes"]) or seen) + MIN_AGE
+
     def candidate(self):
-        ripe = [(v, tag) for v, tag, seen in self.open_tags() if self.now - seen >= MIN_AGE]
+        ripe = [(v, tag) for v, tag, seen in self.open_tags() if self.ripe_at(seen) <= self.now]
         return max(ripe)[1] if ripe else None
 
     def next_tag(self):
-        later = [(seen + MIN_AGE, tuple(-x for x in v), tag) for v, tag, seen in self.open_tags()
-                 if self.now - seen < MIN_AGE]
+        later = [(self.ripe_at(seen), tuple(-x for x in v), tag) for v, tag, seen in self.open_tags()
+                 if self.ripe_at(seen) > self.now]
         if not later:
             return None
         when, _, tag = min(later)
         return {"tag": tag, "eligible_le": iso(when)}
 
     def lateness(self):
-        seen = [s for _, _, s in self.open_tags()]
-        return max(0, (self.now - min(seen)).days) if seen else 0
+        """Days since a version could have been installed: waiting for one to ripen is not being late."""
+        ripe = [self.ripe_at(seen) for _, _, seen in self.open_tags()]
+        return max(0, (self.now - min(ripe)).days) if ripe else 0
 
     def finish(self, status, cause=None, code=None, tag=None):
         st = self.state
@@ -586,18 +594,22 @@ class Updater:
         return v if version(v) else None
 
     def list_tags(self):
-        rc, out, _ = self.sh([self.git, "-c", "credential.helper=", "ls-remote", "--tags", "--refs",
-                              self.remote, "refs/tags/v*"], TIMEOUT["ls-remote"], cwd=self.neutral)
+        """The releases gbrain stands behind, {tag: the object it names}. It tags several versions a day,
+        and confirms some of them later: v1.2.3 counts once stable-v1.2.3 names the same commit."""
+        rc, out, _ = self.sh([self.git, "-c", "credential.helper=", "ls-remote", "--tags", self.remote,
+                              "refs/tags/v*", "refs/tags/stable-v*"], TIMEOUT["ls-remote"], cwd=self.neutral)
         if rc != 0:
             return None
-        tags = {}
+        refs = {}
         for line in out.splitlines():
-            parts = line.strip().split("\t")
-            if len(parts) == 2 and parts[1].startswith("refs/tags/"):
-                name = parts[1][len("refs/tags/"):]
-                if TAG_RE.match(name) and OID_RE.match(parts[0]):
-                    tags[name] = parts[0]
-        return tags
+            oid, _, name = line.strip().partition("\t")
+            if name.startswith("refs/tags/") and OID_RE.match(oid):
+                refs[name[len("refs/tags/"):]] = oid
+
+        def commit(tag):  # an annotated tag has a second line, <name>^{}, for the commit it names
+            return refs.get(tag + "^{}", refs.get(tag))
+
+        return {tag: oid for tag, oid in refs.items() if TAG_RE.match(tag) and commit("stable-" + tag) == commit(tag)}
 
     def register(self):
         tags, blocked, inst = self.state["tags"], self.state["bloques"], version(self.installed)
@@ -751,12 +763,17 @@ class Updater:
         sources = None
         if isinstance(doc, dict) and isinstance(doc.get("sources"), list):
             sources = frozenset(s["id"] for s in doc["sources"] if isinstance(s, dict) and isinstance(s.get("id"), str))
-        return {"rc": rc, "fails": fails, "sources": sources}
+        rows = parse_json(self.sh([self.gbrain, "query", "--json", QUESTION], TIMEOUT["doctor"], cwd=self.neutral,
+                                  hide=True, budget=budget)[1])
+        # A note found by its meaning has a cosine; the words alone (no key, or a service down) give none.
+        meaning = isinstance(rows, list) and any(isinstance(r, dict) and r.get("cosine") is not None for r in rows)
+        return {"rc": rc, "fails": fails, "sources": sources, "meaning": meaning}
 
     @staticmethod
     def regression(before, after, strict):
         """What got worse between two health() readings; None if nothing did. Not strict
-        (proving a rollback): only what could be read before is compared."""
+        (proving a rollback): only what could be read before is compared, and not the search by
+        meaning, which a service down since then would stop as well."""
         if before["fails"] is not None or strict:
             if after["fails"] is None:
                 return "gbrain doctor illisible"
@@ -770,6 +787,8 @@ class Updater:
                 return "liste des sources illisible"
             if before["sources"] and not before["sources"] <= after["sources"]:
                 return "sources disparues"
+        if strict and before["meaning"] and not after["meaning"]:
+            return "la recherche par le sens ne répond plus"
         return None
 
     # -- the update ------------------------------------------------------------
@@ -918,7 +937,7 @@ class Updater:
             ("bun link", lambda: self.sh([self.bun, "link"], TIMEOUT["short"] * 2, cwd=repo)[0]),
             ("gbrain apply-migrations", lambda: self.sh([self.gbrain, "apply-migrations", "--yes"], TIMEOUT["migrate"],
                                                         cwd=self.neutral, show=True)[0]),
-            # The version is chosen here, 7 days behind: `gbrain upgrade` would go to master.
+            # The version is chosen here: `gbrain upgrade` would go to master.
             ("gbrain config", lambda: self.sh([self.gbrain, "config", "set", "self_upgrade.mode", "off"],
                                               TIMEOUT["short"], cwd=self.neutral)[0]),
         ]
@@ -1190,8 +1209,8 @@ class Updater:
             return self.finish("check_failed", "liste des versions de gbrain non lue (réseau ?)", "network")
         self.listing = listing
         self.state["derniere_verif_ok"] = iso(self.now)
-        top = max(listing, key=version) if listing else "aucun"
-        self.log("tags v* en amont : %d (le plus haut : %s)" % (len(listing), top))
+        top = max(listing, key=version) if listing else "aucune"
+        self.log("versions stables en amont : %d (la plus haute : %s)" % (len(listing), top))
         self.register()
         self.add_release_dates()
         if not self.dry:  # an unwritable state must stop the run before anything is switched
@@ -1222,8 +1241,9 @@ def local_or_https(url):
 def parse_args(argv):
     ap = argparse.ArgumentParser(
         prog="gbrain_update.py",
-        description="Met gbrain à jour vers la plus récente version publiée depuis au moins 7 jours "
-                    "(jamais master, jamais plus bas), avec Bun exact vérifié et retour arrière complet.",
+        description="Met gbrain à jour, une fois par semaine au plus, vers la plus récente version déclarée "
+                    "stable depuis au moins 7 jours (jamais master, jamais plus bas), avec Bun exact vérifié "
+                    "et retour arrière complet.",
         epilog="Chemins : le clone ~/DEV/gbrain ; l'état dans $GBRAIN_HOME/.gbrain (sinon ~/.gbrain) : "
                "update-state.json, last-update.json, update.lock, update-journal.json, rollback/, staging/ ; "
                "Bun et gbrain dans $BUN_INSTALL/bin (sinon ~/.bun/bin) ou --bin-dir. Pour un essai isolé, "

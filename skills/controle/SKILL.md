@@ -12,8 +12,9 @@ notes, notes that lost their text, broken frontmatter, contradictions between no
 decisions replaced by newer ones. It fixes what is safe, one git commit per fix, and
 writes Profile/controle.md (what it fixed, with an ID such as `S2-261014-02`, and what
 it left for the user).
-The same night, gbrain updates itself to the newest release this computer has known
-for at least 7 days, and rolls back by itself if the new one does not work.
+Once a week at most, gbrain updates itself to the newest release it has declared stable
+and this computer has known for at least 7 days, and rolls back by itself if that one does
+not work.
 
 You only run the launcher below and explain what it says, in the user's language,
 in 3 short lines. The script is the only one that fixes: never edit a note yourself

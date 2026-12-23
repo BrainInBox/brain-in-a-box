@@ -161,8 +161,8 @@ try {
     # Without Git: Bun is installed all the same, gbrain waits for Git.
     # Install-Gbrain puts Bun's folder on $env:Path: a variable of its own on macOS and Linux (names keep their case there).
     New-Home; $pathBefore = $env:PATH; $pathMixed = [Environment]::GetEnvironmentVariable("Path")
-    $BUNBIN = Join-Path $T "bun-bin"; $BUN_VERSION = "1.4.3"; $Git = $null; $script:BunThere = $false; $script:Logged = @()
-    function Get-BunVersion([string]$Bun) { if ($script:BunThere) { return [version]"1.4.3" } }
+    $BUNBIN = Join-Path $T "bun-bin"; $BUN_VERSION = "1.4.4"; $Git = $null; $script:BunThere = $false; $script:Logged = @()
+    function Get-BunVersion([string]$Bun) { if ($script:BunThere) { return [version]"1.4.4" } }
     function Invoke-Logged([string]$Exe, [string[]]$ArgList, [string]$Dir = "") {
         $script:Logged += , ($ArgList -join " ")
         if (($ArgList -join " ") -match 'bun\.sh/install\.ps1') { $script:BunThere = $true }
@@ -170,7 +170,7 @@ try {
         return 0
     }
     $out = Said { $script:r = Install-Gbrain }
-    Check (-not $r -and $BunThere -and $Logged.Count -eq 1 -and $out -match "\[OK\] bun 1\.4\.3" -and $out -match "gbrain a besoin de Git") `
+    Check (-not $r -and $BunThere -and $Logged.Count -eq 1 -and $out -match "\[OK\] bun 1\.4\.4" -and $out -match "gbrain a besoin de Git") `
           "no Git: Bun installed anyway, gbrain waits for Git: $($Logged -join ' | ') ; $($out.Trim() -replace '\r?\n', ' / ')"
 
     # A brain kept elsewhere than in ~\.gbrain\brain.pglite (Postgres...) is never left for an empty one (`gbrain init
