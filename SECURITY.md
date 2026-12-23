@@ -44,6 +44,19 @@ The maintainer is one person. Reasonable response targets:
 - At the start of every conversation, the names of your latest notes go to your agent's provider, with your rules and latest lessons, never what is in them (`engine/hooks/_carte.py`; a note or a folder whose name starts with `_` or `.` is not named)
 - An attacker with shell access on your machine can read `~/.gbrain/config.json` (file is `0600`, but root or your own user can still read it — that's local-trust scope)
 
+## Claude Code: what it may do without asking
+
+The installers add to `permissions.allow` in `~/.claude/settings.json` the right to read the brain
+(`Read(<your brain>/**)`) and to search it (`gbq query`, by its name and as `~/.local/bin/gbq`). That
+holds in every folder, a project you do not trust included. Nothing else is given: to write a note, to
+read outside the brain (by `..` or by a link in it too), to run another `gbq` command, or `gbq` in
+PowerShell, Claude Code still asks. Writing asks on purpose: what enters the brain is read again by
+later sessions, so you see it first.
+
+A `deny` or `ask` rule of yours about the brain or `gbq` is enough: the kit then adds nothing. A rule
+you take out, with `/permissions` in Claude Code, stays out until you choose Claude Code again
+(`./install.sh --agents claude`, `-Agents claude` on Windows).
+
 ## Codex (built, not open on any system yet)
 
 When you choose Codex (`--agents codex`, `-Agents codex` on Windows), the installer (`install.sh`,
