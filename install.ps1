@@ -137,20 +137,27 @@ function Hide-Keys([string]$s) {
     foreach ($k in $script:KeyMasks) { if ($k) { $s = $s.Replace($k, "[cle voyage]") } }
     return $s
 }
-# Un fichier installe qui differe de sa nouvelle version (une version d'avant, ou adaptee sur ce PC)
-# est copie dans ~\.brain-in-a-box\backups\<date>\ avant d'etre remplace, comme install.sh.
+# Un fichier du kit adapte sur ce PC (ou pose avant qu'installed.json existe) est copie dans
+# ~\.brain-in-a-box\backups\<date>\ avant d'etre remplace ; reste tel que le kit l'avait pose, il ne l'est pas.
 $BACKUP = "$H\.brain-in-a-box\backups\$(Get-Date -Format 'yyyyMMdd-HHmmss')"
 $BackedUp = @()
 # Ce que l'installeur a ecrit (chemin -> sha256), comme le installed.json d'install.sh : l'app (sa garde
 # de configuration) sait ainsi qu'un fichier que la prochaine installation remplace etait le sien, intact.
 $MANIFEST = "$H\.brain-in-a-box\installed.json"
+function Get-Sha([byte[]]$Bytes) {
+    return ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($Bytes)) -replace '-', '').ToLowerInvariant()
+}
+function Read-Installed {
+    $m = [ordered]@{}
+    $j = $null
+    try { $j = [IO.File]::ReadAllText($MANIFEST) | ConvertFrom-Json } catch {}   # absent ou abime : on repart de zero
+    if ($j) { foreach ($p in @($j.PSObject.Properties)) { $m[$p.Name] = [string]$p.Value } }
+    return $m
+}
 function Save-Installed([string]$Path, [byte[]]$Bytes) {
     try {
-        $hex = ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($Bytes)) -replace '-', '').ToLowerInvariant()
-        $m = [ordered]@{}
-        $j = $null
-        try { $j = [IO.File]::ReadAllText($MANIFEST) | ConvertFrom-Json } catch {}   # absent ou abime : on repart de zero
-        if ($j) { foreach ($p in @($j.PSObject.Properties)) { $m[$p.Name] = [string]$p.Value } }
+        $hex = Get-Sha $Bytes
+        $m = Read-Installed
         if ($m[$Path] -eq $hex) { return }
         $m[$Path] = $hex
         New-Item -ItemType Directory -Path (Split-Path -Parent $MANIFEST) -Force | Out-Null
@@ -162,10 +169,12 @@ function Place-File([string]$Dest, [byte[]]$Bytes) {
     if (Test-Path -LiteralPath $Dest -PathType Leaf) {
         $old = [IO.File]::ReadAllBytes($Dest)
         if ([Convert]::ToBase64String($old) -eq [Convert]::ToBase64String($Bytes)) { Save-Installed $Dest $Bytes; return }
-        $dir = Join-Path $BACKUP (Split-Path -Leaf (Split-Path -Parent $Dest))
-        New-Item -ItemType Directory -Path $dir -Force | Out-Null
-        [IO.File]::WriteAllBytes((Join-Path $dir (Split-Path -Leaf $Dest)), $old)
-        $script:BackedUp += $Dest
+        if ((Read-Installed)[$Dest] -ne (Get-Sha $old)) {
+            $dir = Join-Path $BACKUP (Split-Path -Leaf (Split-Path -Parent $Dest))
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+            [IO.File]::WriteAllBytes((Join-Path $dir (Split-Path -Leaf $Dest)), $old)
+            $script:BackedUp += $Dest
+        }
     }
     [IO.File]::WriteAllBytes($Dest, $Bytes)
     Save-Installed $Dest $Bytes
@@ -336,7 +345,7 @@ function Official-Install([string]$Label) {
             Warn "$Label : telechargement impossible (reseau ?) : relance la meme commande"
             return $false
         } finally { $ProgressPreference = $pp }
-        $hex = ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($f))) -replace '-', '').ToLowerInvariant()
+        $hex = Get-Sha ([IO.File]::ReadAllBytes($f))
         if ($hex -ne $sha) {
             $end = "empreinte SHA-256 $hex, attendue $sha : rien n'est lance"
             # Une page a la place du fichier : un portail Wi-Fi, ou le filtre d'un proxy.
@@ -600,7 +609,7 @@ function Install-Codex {
             Warn "Codex : telechargement impossible (reseau ?) : relance la meme commande (details : $LOG)"
             return
         } finally { $ProgressPreference = $pp }
-        $hex = ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($f))) -replace '-', '').ToLowerInvariant()
+        $hex = Get-Sha ([IO.File]::ReadAllBytes($f))
         if ($hex -ne $CODEX_INSTALLER_SHA256) {
             Warn "Codex : son installeur ne correspond pas a l'empreinte SHA-256 epinglee, rien n'est lance : relance la meme commande plus tard"
             return
@@ -635,11 +644,11 @@ function Install-Codex {
 
 # engine\codex\wire.py, celui d'install.sh, en francais et pour Windows ; sa sortie lue en UTF-8 (un
 # chemin peut avoir des accents). Ses lignes ; son code dans $script:WireCode.
-function Invoke-Wire([string[]]$WireArgs) {
+function Invoke-Wire([string[]]$WireArgs, [string]$Of = "codex") {   # engine\codex\wire.py, ou celui de $Of
     $prev = $null
     try { $prev = [Console]::OutputEncoding; [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
     try {
-        $o = @(Invoke-Native { & $Py -I (Join-Path $REPO (Join-Path "engine" (Join-Path "codex" "wire.py"))) --ps1 $Py @WireArgs 2>&1 })
+        $o = @(Invoke-Native { & $Py -I (Join-Path $REPO (Join-Path "engine" (Join-Path $Of "wire.py"))) --ps1 $Py @WireArgs 2>&1 })
         $script:WireCode = $LASTEXITCODE
     } finally { if ($prev) { try { [Console]::OutputEncoding = $prev } catch {} } }
     return ,@($o | ForEach-Object { "$_" })
@@ -840,6 +849,13 @@ if ($WithCodex) {
     if ($script:WireCode -ne 0) { Fail ($r -join " ") -Arret "choix_ia" }
 }
 # <<< agents
+# Ce qu'une installation d'avant a mis en place dans Claude Code, lu avant tout changement : ce que tu en as
+# retire depuis ne revient pas, sauf si -Agents (ou BIAB_AGENTS) nomme Claude.
+$ClaudeBefore = ""
+if ($WithClaude -and ",$($agentsArg -replace ' ')," -notlike "*,claude,*") {
+    $r = Invoke-Wire @("before") "claude"
+    if ($script:WireCode -eq 0) { $ClaudeBefore = "$($r | Select-Object -Last 1)" }   # sinon, dit a l'etape 5
+}
 # Le journal s'ouvre une fois le choix des agents accepte (un choix refuse n'y laisse rien), avant
 # Git : winget y note ce qu'il installe.
 Open-Log
@@ -957,23 +973,18 @@ $gbqSh = "#!/bin/sh`n# brain-in-a-box : gbq pour Git Bash, meme logique que gbq.
          "[ -n `"`$BRAIN_DIR`" ] || BRAIN_DIR=$(ShQuote (& $fwd $BrainDir))`nexport BRAIN_DIR`n" +
          "exec $(ShQuote (& $fwd $Py)) $(ShQuote (& $fwd "$BSDIR\gbq.py")) `"`$@`"`n"
 Place-File "$BIN\gbq" (New-Object Text.UTF8Encoding $false).GetBytes($gbqSh)
-# controle.cmd et controle (Git Bash) -> controle.py : le controle de nuit a la demande (skill /controle).
-$ctl = "@echo off`r`nsetlocal`r`nset `"BRAIN_DIR=$(To-CmdPath $BrainDir)`"`r`n" +
-       "`"$pyCmd`" -I `"$(To-CmdPath "$HOOKS\controle.py")`" %*`r`nexit /b %ERRORLEVEL%`r`n"
-Place-File "$BIN\controle.cmd" $oem.GetBytes($ctl)
-$ctlSh = "#!/bin/sh`n# brain-in-a-box : controle pour Git Bash, meme logique que controle.cmd`n" +
-         "[ -n `"`$BRAIN_DIR`" ] || BRAIN_DIR=$(ShQuote (& $fwd $BrainDir))`nexport BRAIN_DIR`n" +
-         "exec $(ShQuote (& $fwd $Py)) -I $(ShQuote (& $fwd "$HOOKS\controle.py")) `"`$@`"`n"
-Place-File "$BIN\controle" (New-Object Text.UTF8Encoding $false).GetBytes($ctlSh)
-# importer-memoire.cmd et importer-memoire (Git Bash) -> importer-memoire.py : la memoire de ChatGPT ou
-# de Claude dans le cerveau (skill importer-memoire, qui passe par Git Bash : cmd.exe relit ses arguments).
-$imp = "@echo off`r`nsetlocal`r`nset `"BRAIN_DIR=$(To-CmdPath $BrainDir)`"`r`n" +
-       "`"$pyCmd`" -I `"$(To-CmdPath "$HOOKS\importer-memoire.py")`" %*`r`nexit /b %ERRORLEVEL%`r`n"
-Place-File "$BIN\importer-memoire.cmd" $oem.GetBytes($imp)
-$impSh = "#!/bin/sh`n# brain-in-a-box : importer-memoire pour Git Bash, meme logique que importer-memoire.cmd`n" +
-         "[ -n `"`$BRAIN_DIR`" ] || BRAIN_DIR=$(ShQuote (& $fwd $BrainDir))`nexport BRAIN_DIR`n" +
-         "exec $(ShQuote (& $fwd $Py)) -I $(ShQuote (& $fwd "$HOOKS\importer-memoire.py")) `"`$@`"`n"
-Place-File "$BIN\importer-memoire" (New-Object Text.UTF8Encoding $false).GetBytes($impSh)
+# <nom>.cmd et <nom> (Git Bash) -> <nom>.py : le controle de nuit a la demande (skill /controle) ; la memoire
+# de ChatGPT ou de Claude dans le cerveau (skill importer-memoire, qui passe par Git Bash : cmd.exe relit ses
+# arguments).
+foreach ($n in "controle", "importer-memoire") {
+    $cmd = "@echo off`r`nsetlocal`r`nset `"BRAIN_DIR=$(To-CmdPath $BrainDir)`"`r`n" +
+           "`"$pyCmd`" -I `"$(To-CmdPath "$HOOKS\$n.py")`" %*`r`nexit /b %ERRORLEVEL%`r`n"
+    Place-File "$BIN\$n.cmd" $oem.GetBytes($cmd)
+    $sh = "#!/bin/sh`n# brain-in-a-box : $n pour Git Bash, meme logique que $n.cmd`n" +
+          "[ -n `"`$BRAIN_DIR`" ] || BRAIN_DIR=$(ShQuote (& $fwd $BrainDir))`nexport BRAIN_DIR`n" +
+          "exec $(ShQuote (& $fwd $Py)) -I $(ShQuote (& $fwd "$HOOKS\$n.py")) `"`$@`"`n"
+    Place-File "$BIN\$n" (New-Object Text.UTF8Encoding $false).GetBytes($sh)
+}
 $userPath = [Environment]::GetEnvironmentVariable("PATH","User")
 if ($userPath -notlike "*$BIN*") { [Environment]::SetEnvironmentVariable("PATH","$userPath;$BIN","User") }
 # Aussi pour ce processus : l'installeur Claude (etape 10) verifie le PATH qu'il herite et sinon
@@ -985,90 +996,29 @@ Ok "controle installe ($BIN\controle.cmd + controle pour Git Bash)"
 Ok "importer-memoire installe ($BIN\importer-memoire.cmd + importer-memoire pour Git Bash)"
 
 # 5-6bis. Claude Code, quand il est choisi : ses hooks, son CLAUDE.md et ses skills.
-# Sans retrait : le '@ qui ferme le script de fusion doit rester en debut de ligne.
+function Wire-Claude([string]$What) {
+    $said = $false
+    foreach ($l in (Invoke-Wire @($What, $ClaudeBefore) "claude")) {
+        if ($l -clike "ok *") { Ok $l.Substring(3); $said = $true }
+        elseif ($l -clike "warn *") { Warn $l.Substring(5); $said = $true }
+    }
+    if (-not $said) { Warn "$What : echec (code $($script:WireCode))" }
+}
 if ($WithClaude) {
 # 5. settings.json (merge non-destructif des hooks)
 Say "Hooks Claude (settings.json)"
-$settings = "$H\.claude\settings.json"
-$merge = @'
-import json, os, sys, time
-settings, pyexe, hookdir = os.path.realpath(sys.argv[1]), sys.argv[2], sys.argv[3]
-os.makedirs(os.path.dirname(settings), exist_ok=True)
-raw, d = None, {}
-if os.path.exists(settings):
-    try:
-        with open(settings, "rb") as f:
-            raw = f.read()
-        text = raw.decode("utf-8-sig")  # -sig: Notepad and PowerShell 5.1 write a BOM
-        d = json.loads(text) if text.strip() else {}
-    except Exception as e:
-        print("settings.json unreadable, left untouched: %s" % e)
-        sys.exit(3)
-before = json.dumps(d, sort_keys=True)
-hooks = d.setdefault("hooks", {})
-# Exec form (args): Claude Code spawns python.exe directly. The shell form needs Git Bash; without it
-# Claude falls back to PowerShell, which cannot run '"python.exe" "hook.py"'.
-def entry(name): return {"type": "command", "command": pyexe, "args": [os.path.join(hookdir, name)]}
-def wired(h): return " ".join([str(h.get("command", ""))] + [str(a) for a in h.get("args") or []]).lower()
-def ensure(evt, names):
-    arr = hooks.setdefault(evt, [])
-    grp = next((g for g in arr if g.get("matcher", "") == ""), None)
-    if grp is None:
-        grp = {"matcher": "", "hooks": []}; arr.append(grp)
-    grp.setdefault("hooks", [])
-    for n in names:
-        target = os.path.join(hookdir, n).lower()
-        mine = [(g, h) for g in arr for h in g.get("hooks", []) if target in wired(h)]
-        if mine:
-            # Already wired (shell form of an older install, another Python): one exec-form entry, current Python.
-            h = mine[0][1]
-            h.pop("shell", None)
-            h.update(entry(n))
-            for g, extra in mine[1:]:
-                g["hooks"].remove(extra)
-                if not g["hooks"] and g is not grp:
-                    arr.remove(g)
-        else:
-            grp["hooks"].append(entry(n))
-ensure("UserPromptSubmit", ["correction-detector.py"])
-ensure("Stop", ["session-logger.py", "session-indexer.py", "session-recap.py"])
-ensure("SessionStart", ["gbrain-update-check.py", "controle-sessionstart.py"])
-if json.dumps(d, sort_keys=True) == before:
-    print("ok settings.json (unchanged)")
-    sys.exit(0)
-if raw is not None:  # the previous version stays next to it, as install.sh does
-    with open("%s.bak-%s" % (settings, time.strftime("%Y%m%d-%H%M%S")), "wb") as f:
-        f.write(raw)
-tmp = settings + ".tmp"
-with open(tmp, "w", encoding="utf-8") as f:
-    json.dump(d, f, indent=2, ensure_ascii=False)
-os.replace(tmp, settings)
-print("ok settings.json")
-'@
-# -I : mode isole, le dossier courant n'entre pas dans sys.path (un json.py qui y traine ne serait pas importe).
-Invoke-Native { $merge | & $Py -I - $settings $Py $HOOKS }
-switch ($LASTEXITCODE) {
-    0 { Ok "hooks UserPromptSubmit/Stop/SessionStart cables" }
-    3 { Warn "settings.json n'est pas du JSON valide : laisse tel quel, hooks NON cables. Corrige-le puis relance." }
-    default { Warn "settings.json : echec (code $LASTEXITCODE), hooks NON cables" }
+Wire-Claude "settings"
 }
+if ($WithClaude -and $script:WireCode -eq 0) {   # un settings.json illisible : rien d'autre n'est change dans ~\.claude
 
-# 6. Global CLAUDE.md (append, jamais ecrase)
+# 6. Global CLAUDE.md (le bloc du kit, entre deux reperes ; le reste du fichier n'est jamais touche)
 Say "CLAUDE.md global"
-$GC = "$H\.claude\CLAUDE.md"
-$mark = "<!-- brain-in-a-box -->"
-$cur = if (Test-Path -LiteralPath $GC) { [IO.File]::ReadAllText($GC) } else { "" }
-if ($cur -match [regex]::Escape($mark)) {
-    Ok "deja present (skip)"
-} else {
-    $tpl = Get-Content "$REPO\engine\CLAUDE.global.template.md" -Raw -Encoding utf8
-    [IO.File]::AppendAllText($GC, "`r`n$mark`r`n$tpl", (New-Object Text.UTF8Encoding $false))
-    Ok "ajoute (ton contenu existant preserve)"
-}
+Wire-Claude "block"
 
 # 6bis. Skills Claude Code (jamais un skill a toi ecrase : voir engine/install_skills.py)
 Say "Skills Claude Code ($H\.claude\skills)"
-Invoke-Native { & $Py -I "$REPO\engine\install_skills.py" --src "$REPO\skills" --dest "$H\.claude\skills" }
+$leave = @(if ($ClaudeBefore) { "--leave-removed" })
+Invoke-Native { & $Py -I "$REPO\engine\install_skills.py" --src "$REPO\skills" --dest "$H\.claude\skills" @leave }
 if ($LASTEXITCODE -eq 0) { Ok "skills a jour" } else { Warn "skills : echec (code $LASTEXITCODE)" }
 }
 
@@ -1313,6 +1263,11 @@ if ($MemoryOk) { Ok "la memoire repond : une de tes pages est revenue" } else { 
 # 9. Task Scheduler (nuit 04:00 + reflection 12h/23h)
 Say "Task Scheduler (nuit 04:00 + reflection 12:00/23:00)"
 function Register-BrainTask($name, $exe, $argument, $triggers) {
+    $there = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+    if (-not $agentsArg -and (Read-Installed)["task#$name"] -and (-not $there -or "$($there.State)" -eq "Disabled")) {
+        Ok "tache $name : tu l'as retiree, laissee ainsi (pour la remettre : `$env:BIAB_AGENTS='$ChosenAgents'; irm https://raw.githubusercontent.com/BrainInBox/brain-in-a-box/master/install.ps1 | iex)"
+        return
+    }
     $action = New-ScheduledTaskAction -Execute $exe -Argument $argument
     # Un portable eteint ou en veille a 04:00, ou sur batterie : la tache tourne quand meme, au reveil.
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 4)
@@ -1330,6 +1285,7 @@ function Register-BrainTask($name, $exe, $argument, $triggers) {
         Register-ScheduledTask -TaskName $name -Action $action -Trigger $triggers -Settings $settings -Force -User $env:USERNAME -ErrorAction Stop | Out-Null
         Warn "tache: $name - S4U refuse ($($_.Exception.Message)) ; enregistree en mode session ouverte, elle ne tourne que session deverrouillee"
     }
+    Save-Installed "task#$name" ([Text.Encoding]::ASCII.GetBytes($name))
 }
 # pythonw = pas de fenetre noire qui s'ouvre a 04:00, ni a 12:00 et 23:00 pour la reflection : elle ecrit son
 # etat et ses erreurs dans des fichiers (~\.claude\logs), et sa sortie n'allait nulle part (S4U).

@@ -8,12 +8,16 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 - **`master` is the Brain alone**: the app (`app/`), the site and what only tested or published them live on the branch `app`. The app previews already out keep working: they fetch `install.sh` and `install.ps1` from `master`, whose names and earlier options do not change.
+- **What the user took out stays out**: a hook removed from `~/.claude/settings.json`, a skill deleted, the kit's block taken out of `~/.claude/CLAUDE.md`, a job of the night taken off (its launchd file deleted, its systemd timer or its Windows task deleted or disabled) came back at the next install. They no longer do, the installer names them, and `--agents claude` (`BIAB_AGENTS=claude`) puts them back. When none of the kit's hooks is left, the install counts as a first one. With cron, comment the lines out: a block deleted is written again.
+- **The kit's block in `~/.claude/CLAUDE.md` follows the versions** (`engine/claude/wire.py`, for both installers): it was written once and for all. It now stands between two markers and is replaced while it is word for word as a kit wrote it, a copy of the file going to `~/.brain-in-a-box/backups/` first; one the user changed is kept, and the new one waits in `pending/`. Nothing around it is touched.
 
 ### Added
 - **The other agents get the same brain** (`engine/harness/`, `engine/hooks/agent-bridge.py`): the installer finds Hermes, OpenCode, Gemini CLI and Antigravity, and wires each one with its own plugin or hooks: where the brain is and the latest lessons at the start of a session, corrections to `lessons.md`, the session to `Journal/`. What the user has is kept (a copy before a file is changed) and what they removed is not put back. `--harness auto|none|<list>`, `BIAB_HARNESS`, `-Harness` on Windows. Orca runs these agents and has nothing to wire. Known: Antigravity was tested from its documentation only; a Gemini CLI session taken up with `--resume` does not get the start of session again.
 - **`brain-verify`**: a real question to the memory, whose page must come back; run at the end of every install, whose last lines say so when it does not answer, and every night by the terrain. It also says how much of the vault can be found by meaning.
 
 ### Fixed
+- On Windows, every file of the kit that gave way to its new version was copied and counted as one of the user's. Only those the user had changed are, now. A `settings.json` that does not parse also leaves `CLAUDE.md` and the skills as they are.
+- `install.sh` put a second, empty brain in `~/Documents/Brain` when the user's is in `~/Brain` or `BRAIN_DIR`, and the hooks look there before `~/Brain`. It now links that folder to the user's brain.
 - `gbq query` said nothing, as if it had succeeded, when gbrain warned on stderr before its results: the warning started the 3 seconds after which a silent gbrain is stopped. Only its results count now, and a search cut short exits 124.
 
 ### Added, with the app

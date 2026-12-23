@@ -53,7 +53,7 @@ jobs:
           for f in engine/nightly/*.sh engine/bin/gbq; do echo "zsh -n $f" && zsh -n "$f"; done
 
       - name: Compile the Python hooks, search, Windows nightly, unit tests and CI helpers
-        run: python3 -m py_compile engine/*.py engine/hooks/*.py engine/search/*.py engine/nightly/*.py engine/tests/*.py engine/harness/*.py engine/harness/hermes/*.py .github/ci/*.py
+        run: python3 -m py_compile engine/*.py engine/hooks/*.py engine/search/*.py engine/nightly/*.py engine/tests/*.py engine/claude/*.py engine/harness/*.py engine/harness/hermes/*.py .github/ci/*.py
 
       - name: launchd templates are well-formed plists
         run: for f in engine/nightly/*.plist.template; do plutil -lint "$f"; done
@@ -154,6 +154,7 @@ jobs:
           test -x "$H/.local/bin/claude"
           head -1 "$H/.local/bin/gbq" | grep -qx '#!/usr/bin/env bash'
           [ "$(grep -c '<!-- brain-in-a-box -->' "$H/.claude/CLAUDE.md")" = 1 ]
+          [ "$(tail -1 "$H/.claude/CLAUDE.md")" = '<!-- /brain-in-a-box -->' ]
           for sk in skills/*/; do test -f "$H/.claude/skills/$(basename "$sk")/SKILL.md"; done
           test -d "$H/Documents/Brain/Profile"
           test -d "$H/Documents/Brain/.git"
@@ -821,10 +822,13 @@ jobs:
           Add-Content "$H\.claude\hooks\brain\session-logger.py" '# adapted on this PC'
           $sp = "$H\.claude\settings.json"
           $j = Get-Content $sp -Raw | ConvertFrom-Json
+          $whole = [IO.File]::ReadAllText($sp)
           $j | Add-Member -NotePropertyName mine -NotePropertyValue 'kept'
           $j.hooks.Stop[0].hooks = @($j.hooks.Stop[0].hooks | Where-Object { "$($_.args)" -notlike '*session-recap.py*' })
+          $j.hooks.UserPromptSubmit[0].hooks[0].command = 'C:\Python-that-was\python.exe'
           [IO.File]::WriteAllText($sp, ($j | ConvertTo-Json -Depth 20))
           $note = [IO.File]::ReadAllText("$H\Documents\Brain\Journal\lighthouse.md")
+          Unregister-ScheduledTask -TaskName BrainReflection -Confirm:$false
           powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 *>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\install-2.txt"
           if ($LASTEXITCODE) { exit 1 }
           $bak = @(Get-ChildItem "$H\.brain-in-a-box\backups\*\brain\session-logger.py")
@@ -838,6 +842,8 @@ jobs:
           if ((Get-Content $sp -Raw | ConvertFrom-Json).mine -ne 'kept') { throw 'a setting of the user was lost' }
           if (Test-Path "$H\.brain-in-a-box\agents.json") { throw 'nothing was chosen, yet agents.json was written' }
           if (Get-ScheduledTask -TaskName BrainSearchReindex -ErrorAction SilentlyContinue) { throw 'the old BrainSearchReindex task is still there' }
+          if (Get-ScheduledTask -TaskName BrainReflection -ErrorAction SilentlyContinue) { throw 'a task its owner took off came back' }
+          if ((Get-Content "$env:RUNNER_TEMP\install-2.txt" -Raw) -notmatch 'BrainReflection : tu l.as retiree, laissee ainsi') { throw 'the task left off was not said' }
           if ([IO.File]::ReadAllText("$H\Documents\Brain\Journal\lighthouse.md") -ne $note) { throw 'a note changed' }
           $q = (& "$H\.local\bin\gbq.cmd" query "lighthouse keeper storm") -join "`n"
           if ($q -notmatch '(?i)lighthouse' -or $q -match '#chunk') { throw 'gbrain lost the note on a second run' }
@@ -845,8 +851,11 @@ jobs:
           $all = @(@($j.hooks.UserPromptSubmit.hooks) + @($j.hooks.Stop.hooks) + @($j.hooks.SessionStart.hooks))
           foreach ($h in 'correction-detector', 'session-logger', 'session-indexer', 'session-recap', 'gbrain-update-check', 'controle-sessionstart') {
             $n = @($all | Where-Object { "$($_.command) $($_.args)" -like "*$h.py*" }).Count
-            if ($n -ne 1) { throw "$h wired $n times after a second run" }
+            if ($n -ne [int]($h -ne 'session-recap')) { throw "$h wired $n times after a second run" }   # that one was taken out: it stays out
           }
+          if (@($all | Where-Object { $_.command -like '*Python-that-was*' }).Count) { throw 'a hook still runs a Python that is gone' }
+          if ((Get-Content "$env:RUNNER_TEMP\install-2.txt" -Raw) -notmatch 'session-recap\.py, laisse ainsi') { throw 'the hook left out was not said' }
+          [IO.File]::WriteAllText($sp, $whole)   # as it was, for the steps below
           $m = @(Select-String -Path "$env:USERPROFILE\.claude\CLAUDE.md" -SimpleMatch '<!-- brain-in-a-box -->').Count
           if ($m -ne 1) { throw "CLAUDE.md marker found $m times after a second run" }
           if ((Get-Content "$env:USERPROFILE\.brain-search\engine").Trim() -ne 'gbrain') { throw 'a second run left gbrain' }
@@ -856,7 +865,12 @@ jobs:
       # The README's command: no choice, as every Windows user has run it so far.
       - name: One-liner mode (irm | iex) under the Restricted policy of a fresh PC
         run: |
-          Unregister-ScheduledTask -TaskName BrainNightly, BrainReflection -Confirm:$false
+          # A fresh PC: no task, and no note that one was there.
+          Unregister-ScheduledTask -TaskName BrainNightly -Confirm:$false
+          $made = "$env:USERPROFILE\.brain-in-a-box\installed.json"
+          $j = Get-Content $made -Raw | ConvertFrom-Json
+          foreach ($t in 'BrainNightly', 'BrainReflection') { $j.PSObject.Properties.Remove("task#$t") }
+          [IO.File]::WriteAllText($made, ($j | ConvertTo-Json))
           git archive --format=zip --prefix=brain-in-a-box-master/ -o "$env:RUNNER_TEMP\src.zip" HEAD
           $env:BIAB_ARCHIVE = "$env:RUNNER_TEMP\src.zip"
           $env:BRAIN_DIR = "$env:RUNNER_TEMP\Brain2"
