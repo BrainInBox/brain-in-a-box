@@ -71,16 +71,16 @@ Each of these folders ships a `README.md` (purpose) + `_template.md` (schema). C
 ## After the interview (both paths)
 1. **Edit** each Profile file, replacing the `{{...}}` with real answers. Remove irrelevant empty sections.
 2. **Verify**: no `{{` left in `Profile/`. Read or search the files with your own tools, not a shell command: reading asks nothing.
-3. **Save + re-index** — Path A: skip this step and show no command; the night saves and indexes the notes. Path B, with the brain's full path for `<brain>`:
+3. **Save + re-index** — Path A: skip this step and show no command; the night saves and indexes the notes. Path B, with the brain's full path for `<brain>` (Windows: `python` instead of `python3`, and `gbq` alone, without its path):
    ```bash
-   python3 -I ~/.claude/hooks/brain/_sans_secret.py "<brain>" "onboarding: profile filled"   # commit, but the files with a key in them (Windows: python)
+   python3 -I ~/.claude/hooks/brain/_sans_secret.py "<brain>" "onboarding: profile filled"   # commit, but the files with a key in them
    ~/.local/bin/gbq sync --repo "<brain>" --no-pull --no-embed   # import the profile
    ~/.local/bin/gbq embed --stale --max-usd 0.10         # embed it (kept separate, like the nightly; paid runs need a cap)
    ~/.local/bin/gbq query "who am I"                     # check recall
    ```
    One that fails is said in one sentence, then you go on: the notes are written, and the night indexes them.
 4. **Confirm**, in their language:
-   - Path A, in a few plain sentences, for example: « C'est fait : je te connais maintenant. Ce que je sais de toi est dans tes notes, dossier Profile : Bibo les ouvre dans Obsidian. Commence par la note « Commence ici ». Quand je me trompe, corrige-moi : je note la leçon et j'évite de refaire l'erreur. Chaque jour où on se parle, je résume nos conversations dans ton journal (à midi et le soir, si ton ordinateur est allumé). Et Bibo peut te guider pas à pas dans un logiciel. »
+   - Path A, in a few plain sentences, for example: « C'est fait : je te connais maintenant. Ce que je sais de toi est dans tes notes, dossier Profile : Obsidian les ouvre. Commence par la note « Commence ici ». Quand je me trompe, corrige-moi : je note la leçon et j'évite de refaire l'erreur. Chaque jour où on se parle, je résume nos conversations dans ton journal (à midi et le soir, si ton ordinateur est allumé). Et si un logiciel te résiste, dis-moi « guide-moi » : je t'aide pas à pas. »
    - Path B: profile filled, memory active, next step = just live (the hooks capture corrections + sessions, the nightly consolidates at 4am).
 
 ## Rules

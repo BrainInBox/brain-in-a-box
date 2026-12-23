@@ -33,8 +33,9 @@ CLAUDE_MD = os.path.join(H, ".claude", "CLAUDE.md")
 HOOKS_DIR = os.path.join(H, ".claude", "hooks", "brain")
 APP = os.environ.get("BIAB_APP")
 HOOKS = {"UserPromptSubmit": ["correction-detector.py"],
-         "Stop": ["session-logger.py", "session-indexer.py", "session-recap.py"],
+         "Stop": ["session-recap.py"],
          "SessionStart": ["gbrain-update-check.py", "controle-sessionstart.py"]}
+RETIRED = ("session-logger.py", "session-indexer.py")   # earlier kits wired them, for logs nothing reads
 # As the kit's instructions write it, and from the PATH. "query" alone: gbrain's other commands write. Not
 # for PowerShell: gbq is gbq.cmd there, and cmd.exe reads its arguments again.
 SEARCH = ["Bash(gbq query:*)", "Bash(~/.local/bin/gbq query:*)"]
@@ -104,6 +105,12 @@ def ours(hook):
     return m.group(1) if m else None
 
 
+def theirs(name):
+    """Whether this hook's file is the person's: the kit did not put it there, or they changed it since."""
+    path = os.path.join(HOOKS_DIR, name)
+    return os.path.isfile(path) and _files.sha(_files.read(path)) != _files.recorded(H).get(path)
+
+
 def before():
     _, d = load()
     if APP or not any(ours(h) for e in HOOKS for g in d.get("hooks", {}).get(e, []) for h in g.get("hooks", [])):
@@ -168,6 +175,19 @@ def settings(had, python):
             return {"type": "command", "command": python, "args": [path]}
         return {"type": "command", "command": shlex.quote(path)}   # sh runs it: a space in the home folder
 
+    def adapted(h):
+        """Whether the person changed the command that starts this hook of the kit's."""
+        return not python and h.get("command") not in (os.path.join(HOOKS_DIR, ours(h)), entry(ours(h))["command"])
+
+    leaving = () if APP else [n for n in RETIRED if not theirs(n)]
+    for event in HOOKS:
+        groups = d.get("hooks", {}).get(event, [])
+        for g in list(groups):
+            stay = [h for h in g.get("hooks", []) if ours(h) not in leaving or adapted(h)]
+            if len(stay) < len(g.get("hooks", [])):
+                g["hooks"] = stay
+                if not stay:
+                    groups.remove(g)
     for event, names in HOOKS.items():
         for name in names:
             groups = d.get("hooks", {}).get(event, [])
@@ -176,8 +196,8 @@ def settings(had, python):
             for g, h in mine:
                 if python:   # the shell form of an older install, another Python: today's Python
                     h.pop("shell", None)
-                elif h.get("command") not in (os.path.join(HOOKS_DIR, name), entry(name)["command"]):
-                    continue   # adapted by the person
+                elif adapted(h):
+                    continue
                 h.update(entry(name))
                 if g.get("matcher", "") in seen:   # an older kit, run since, adds its own beside
                     g["hooks"].remove(h)
@@ -214,10 +234,10 @@ def settings(had, python):
     return said + ([("ok", "out", ", ".join(out + refused))] if out + refused else [])
 
 
-def block(had):
+def block(had, python):
     if APP and os.path.exists(CLAUDE_MD) and _files.START.encode() in _files.read(CLAUDE_MD):
         return [("ok", "unchanged")]
-    body = _files.read(os.path.join(ENGINE, "CLAUDE.global.template.md")).decode("utf-8")
+    body = _kit.typed(_files.read(os.path.join(ENGINE, "CLAUDE.global.template.md")).decode("utf-8"), python)
     done = _files.put_block(H, CLAUDE_MD, body, BLOCK in had, PAST)
     return [("warn" if done == "kept" else "ok", done)]
 
@@ -239,7 +259,7 @@ def main(argv):
             print(",".join(before()))
             return 0
         had = [n for n in "".join(argv[1:]).split(",") if n]
-        said = settings(had, python) if argv[0] == "settings" else block(had)
+        said = settings(had, python) if argv[0] == "settings" else block(had, python)
     except Stop as e:
         print(("warn " if python else "") + t("stop", SETTINGS, t(*e.args), again()))
         return 1

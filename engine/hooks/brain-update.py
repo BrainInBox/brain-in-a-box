@@ -121,9 +121,9 @@ def fetch(home, env, version):
 
 
 def answers(home, env):
-    """Whether the memory brings a page back for a question about it."""
+    """Whether the memory brings its latest notes back when it is asked for them, or has none to ask for yet (3)."""
     proof = Path(home, ".brain-search" if gu.WINDOWS else ".local/bin", "brain-verify")
-    return gu.run([sys.executable, "-I", proof], VERIFY_S, home, env)[0] == 0
+    return gu.run([sys.executable, "-I", proof], VERIFY_S, home, env)[0] in (0, 3)
 
 
 def update(home):

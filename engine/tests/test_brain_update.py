@@ -341,6 +341,11 @@ class Update(Base):
             self.update(0, bu.SAY["none"] % here)
         (self.home / "mute").touch()
         self.update(1, bu.SAY["mute"] % "0.4.0")
+        proof = self.home / ".local" / "bin" / "brain-verify"
+        proof.write_text("raise SystemExit(3)\n", encoding="utf-8")   # a new vault, nothing to ask for yet
+        self.update(0, bu.SAY["none"] % "0.4.0")
+        proof.unlink()
+        self.update(1, bu.SAY["mute"] % "0.4.0")
         self.assertEqual(self.calls(), [])
 
     def test_no_git_or_no_network_is_said_for_what_it_is_and_changes_nothing(self):

@@ -1,5 +1,5 @@
 """The kit's own version: what is installed here, the daily look for a newer one, and the sentence
-that says so (controle-sessionstart.py, in every agent).
+that says so (controle-sessionstart.py, in every agent). And its commands, as each system runs them.
 
 The look is `brain-update.py --check`, started in the background at most once a day: it keeps the
 newest version as three numbers. The sentence is written here, so no text from the network reaches an
@@ -71,6 +71,12 @@ def again(kit, windows, choice="", value=""):
     return shlex.quote(os.path.join(kit, "install.sh")) + (" --%s %s" % (choice, value) if choice else "")
 
 
+def typed(text, windows=os.name == "nt"):
+    """A text of the kit's, its commands as this system's shells run them. On Windows a program goes by its name
+    alone: given a path, PowerShell takes the file of that very name, Git Bash's, and runs nothing."""
+    return text.replace("~/.local/bin/", "") if windows else text
+
+
 def recent(then, now, seconds):
     """Whether then is less than seconds ago. A date to come (the clock was changed) is not."""
     return isinstance(then, (int, float)) and 0 <= now - then < seconds
@@ -111,3 +117,13 @@ def notice(home):
     if look:
         detached([sys.executable, "-I", os.path.join(HERE, "brain-update.py"), "--check"], home)
     return NOTICE if tell else None
+
+
+if __name__ == "__main__":   # install.ps1, on the folder of a new brain: the commands in its notes
+    for root, _, names in os.walk(sys.argv[1]):
+        for note in [os.path.join(root, n) for n in names if n.endswith(".md")]:
+            with open(note, "r+", encoding="utf-8", newline="") as f:
+                text = typed(f.read(), True)
+                f.seek(0)
+                f.write(text)
+                f.truncate()

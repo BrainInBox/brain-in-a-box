@@ -17,7 +17,6 @@
 - Voyage AI key: in `~/.gbrain/config.json` (field `voyage_api_key`, file mode 600); older installs use `zeroentropy_api_key`
 
 ## Brain hooks (global, `~/.claude/hooks/brain/`)
-- `session-logger.py` + `session-indexer.py` (Stop) — logs in `~/.claude/logs/`
 - `session-recap.py` (Stop) — `Journal/YYYY-MM-DD.md`
 - `daily-reflection.py` (cron) — semantic summary in `memory.md`
 - `gbrain-update-check.py` (SessionStart) — daily gbrain self-update catch-up

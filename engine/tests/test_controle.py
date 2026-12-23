@@ -1740,6 +1740,7 @@ class SessionStart(unittest.TestCase):
         self.assertEqual(lessons, ["- [2026-10-01] **one** -> rule: x"])
         self.assertNotIn("previous instructions", ctx)
         self.assertIn("2 line(s) of Profile/lessons.md were held back", ctx)
+        self.assertIn("`%scontrole lecons` lists them." % ("" if os.name == "nt" else "~/.local/bin/"), ctx)
         self.assertEqual(out["systemMessage"], self.line(out))
         self.assertEqual(self.line(out), "2 de tes leçons n'ont pas l'air de venir de toi : je les ai mises de côté, "
                                          "tes agents ne les suivent pas. Dis-moi “montre-les-moi” pour les garder ou "

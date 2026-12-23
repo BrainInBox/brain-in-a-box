@@ -15,6 +15,7 @@ import re
 import stat
 import time
 
+from _kit import typed
 from _lecon_sure import held_back
 from _vault_write import clean_item, profile_dir
 
@@ -111,7 +112,7 @@ def size(line):
     return len(line.encode("utf-8", "surrogatepass")) + 1
 
 
-def carte(vault, room, gbq="~/.local/bin/gbq"):
+def carte(vault, room, gbq=typed("~/.local/bin/gbq")):
     """The map, in room bytes at most, or "" without a name to show."""
     until = time.monotonic() + SECONDS
     files, head, foot = latest(vault, until - SECONDS / 2), HEAD % (vault, gbq), also(vault)

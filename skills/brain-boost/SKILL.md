@@ -48,10 +48,9 @@ yourself. Ask them to type something only when it must stay out of the chat
 ## Getting a beginner started
 
 1. **Check the profile.** If `Profile/about.md` still shows `{{...}}`
-   placeholders, offer the 15-minute onboarding first. The installer printed
-   the line to paste. If it is lost, the script is `onboarding/ONBOARDING.md`
-   in the brain-in-a-box folder (`~/.brain-in-a-box/src` on Windows, the
-   folder they downloaded on macOS).
+   placeholders, offer the 15-minute onboarding first: read
+   `onboarding/ONBOARDING.md` in the kit's folder (the `source` of
+   `~/.brain-in-a-box/kit.json`, else `~/.brain-in-a-box/src`) and run it.
 2. **Discover, don't list features.** Ask: "What do you do day to day? Which
    tasks feel repetitive?" Pick ONE and do it with them, start to finish.
 3. **The magic prompt.** Have the user paste this, one topic per session:

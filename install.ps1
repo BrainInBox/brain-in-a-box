@@ -21,8 +21,8 @@
   Lance par `irm | iex`, le script telecharge le repo dans ~\.brain-in-a-box\src
   (BIAB_ARCHIVE = autre archive .zip, URL ou chemin local).
   Cle Voyage : demandee si une console est la, sinon lue dans VOYAGE_API_KEY. Jamais en argument, jamais dans un log.
-  Le cerveau va dans -BrainDir, sinon BRAIN_DIR, sinon Documents\Brain ; un cerveau neuf va dans
-  %USERPROFILE%\Brain quand l'acces controle aux dossiers de Windows protege Documents.
+  Le cerveau va dans -BrainDir, sinon BRAIN_DIR, sinon Documents\Brain ; dans %USERPROFILE%\Brain quand il
+  y est deja, ou qu'il est neuf et que l'acces controle aux dossiers de Windows protege Documents.
   L'IA branchee : -Agents (claude, codex ou claude,codex) et -Prefere, sinon BIAB_AGENTS et
   BIAB_PREFERE (irm | iex ne passe aucun parametre), sinon le choix d'avant
   (~\.brain-in-a-box\agents.json), sinon Claude seul. Codex n'est encore ouvert sur aucun systeme ;
@@ -322,6 +322,17 @@ function Get-WinArch {
     return ""
 }
 
+# Les dossiers des installeurs telecharges. Un installeur, ou l'antivirus qui le relit, tient le sien encore
+# quelques secondes : reessaye, et ce qui resterait part a l'installation suivante.
+function Remove-Installers {
+    for ($i = 0; $i -lt 10; $i++) {
+        $left = @(Get-ChildItem -LiteralPath (Join-Path $H ".brain-in-a-box") -Directory -Filter "installeur-*" -ErrorAction SilentlyContinue)
+        if (-not $left.Count) { return }
+        if ($i) { Start-Sleep -Seconds 1 }
+        foreach ($d in $left) { Remove-Item -LiteralPath $d.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
+
 # $true quand l'installeur a fini sans erreur. Le fichier va dans un dossier a soi sous le profil (pas
 # TEMP, ou d'autres comptes peuvent ecrire), ou l'installeur deballe aussi les siens ; supprime apres.
 # Une empreinte qui ne correspond pas : rien n'est lance.
@@ -376,7 +387,7 @@ function Official-Install([string]$Label) {
     } finally {
         # Une ligne pour l'essai, comme pour winget : ce qui a ete lance, puis comment ca a fini.
         Note-Winget "> installeur officiel : $Label $($o.Version) ($arch) $url`r`ninstalleur officiel : $end"
-        Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Installers
         Refresh-Path
     }
 }
@@ -807,6 +818,7 @@ $BUN_VERSION = [string]$pin.bun
 
 # 1. Preflight : Python (obligatoire), Git (historique du vault, et Git Bash pour l'outil Bash de Claude Code)
 Say "Preflight"
+Remove-Installers
 $Py = Find-Python
 if (-not $Py) { $Py = Install-Missing "Python" "Python.Python.3.12" { Find-Python } }
 if (-not $Py) { Open-Log; Fail "Python introuvable. Installe Python 3 depuis https://www.python.org/downloads/ puis relance la meme commande." -Arret (Get-ArretPython) }
@@ -927,9 +939,14 @@ if ($VoyageKey) {
 $GuardMoved = $false
 $KitChose = $false   # ni -BrainDir ni BRAIN_DIR : le kit choisit le dossier
 if (-not $BrainDir) { $BrainDir = $env:BRAIN_DIR }
+if ($BrainDir -match '^~($|[\\/])') { $BrainDir = $H + $BrainDir.Substring(1) }
 if (-not $BrainDir) {
     $BrainDir = "$H\Documents\Brain"; $KitChose = $true
-    if (-not (Test-Path -LiteralPath $BrainDir) -and (Test-FolderGuard)) { $BrainDir = "$H\Brain"; $GuardMoved = $true }
+    if (-not (Test-Path -LiteralPath $BrainDir)) {
+        # Un cerveau y est deja : jamais un second, vide, a cote.
+        if ((Test-Path -LiteralPath "$H\Brain\Profile") -or (Test-Path -LiteralPath "$H\Brain\Profil")) { $BrainDir = "$H\Brain" }
+        elseif (Test-FolderGuard) { $BrainDir = "$H\Brain"; $GuardMoved = $true }
+    }
 }
 Say "Brain vault ($BrainDir)"
 if ($GuardMoved) { Ok "Windows protege Documents (acces controle aux dossiers) : ton cerveau va dans ton dossier personnel" }
@@ -953,6 +970,7 @@ if ($hasContent) {
         if ($why) { Fail "impossible d'ecrire dans $BrainDir ($why). Un antivirus ou l'acces controle aux dossiers protege sans doute ce dossier : n'y autorise pas PowerShell, mets plutot ton cerveau ailleurs. Dans PowerShell, tape  `$env:BRAIN_DIR = `"`$env:USERPROFILE\Brain`"  puis relance la commande d'installation." -Arret "acces_documents_refuse" }
         Ok "Documents est protege (un antivirus, sans doute) : ton cerveau va dans ton dossier personnel ($BrainDir)"
     }
+    Invoke-Native { & $Py -I "$REPO\engine\hooks\_kit.py" $BrainDir }   # les commandes de ses notes, telles que PowerShell les lance
     Ok "skeleton place"
 }
 
@@ -984,7 +1002,8 @@ $gbq = "@echo off`r`nsetlocal`r`nset `"BRAIN_DIR=$(To-CmdPath $BrainDir)`"`r`n" 
        "`"$pyCmd`" -I `"$(To-CmdPath "$BSDIR\gbq.py")`" %*`r`nexit /b %ERRORLEVEL%`r`n"
 try { $oem = [Text.Encoding]::GetEncoding([Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage) } catch { $oem = [Text.Encoding]::ASCII }
 Place-File "$BIN\gbq.cmd" $oem.GetBytes($gbq)
-# gbq (sans extension) pour Git Bash, ou tourne l'outil Bash de Claude Code : ~/.local/bin/gbq du CLAUDE.md.
+# gbq (sans extension) pour Git Bash, ou tourne l'outil Bash de Claude Code. PowerShell le prendrait aussi, sans rien
+# lancer, si on lui donnait son chemin : les textes du kit disent gbq tout court (_kit.py, typed).
 $fwd = { param($p) $p -replace "\\", "/" }
 $gbqSh = "#!/bin/sh`n# brain-in-a-box : gbq pour Git Bash, meme logique que gbq.cmd`n" +
          "[ -n `"`$BRAIN_DIR`" ] || BRAIN_DIR=$(ShQuote (& $fwd $BrainDir))`nexport BRAIN_DIR`n" +
@@ -1147,13 +1166,14 @@ function Install-Gbrain {
         # Deja sur ce commit, ou plus loin (un clone de dev a jour) : rien a telecharger.
         Ok "gbrain deja a jour"
     } else {
-        Write-Host "  ... gbrain : telechargement"
+        Write-Host "  ... gbrain : telechargement (44 Mo, environ une minute)"
         $depth = @()
         if ($fresh -or ((Invoke-Logged $Git @("-C", $GREPO, "rev-parse", "--is-shallow-repository")) -eq 0 -and $script:LastOut.Trim() -eq "true")) { $depth = @("--depth", "1") }
         # Un depot introuvable ferait demander un identifiant GitHub, cache derriere le journal : on echoue tout de suite.
+        # Une connexion qui n'apporte plus rien : au bout d'une minute, au lieu de jamais.
         $gtp = $env:GIT_TERMINAL_PROMPT
         $env:GIT_TERMINAL_PROMPT = "0"
-        try { $rc = Invoke-Logged $Git (@("-C", $GREPO, "-c", "credential.helper=", "fetch", "-q") + $depth + @($GBRAIN_URL, $GBRAIN_REF)) }
+        try { $rc = Invoke-Logged $Git (@("-C", $GREPO, "-c", "credential.helper=", "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60", "fetch", "-q") + $depth + @($GBRAIN_URL, $GBRAIN_REF)) }
         finally { if ($null -eq $gtp) { Remove-Item Env:GIT_TERMINAL_PROMPT -ErrorAction SilentlyContinue } else { $env:GIT_TERMINAL_PROMPT = $gtp } }
         if ($rc -ne 0) {
             Warn "gbrain : telechargement impossible, reseau ? (details : $LOG)"
@@ -1291,9 +1311,10 @@ elseif ($was) { Warn "version $([IO.File]::ReadAllText("$REPO\VERSION").Trim()) 
 Say "Preuve : la memoire repond"
 $env:PYTHONIOENCODING = "utf-8"
 $proof = "$(Invoke-Native { & $Py -I "$REPO\engine\bin\brain-verify" $BrainDir 2>&1 })"
-$MemoryOk = $LASTEXITCODE -eq 0
+$MemoryOk = $LASTEXITCODE -in 0, 3   # 3 : un coffre ou il n'y a encore rien a demander
 Remove-Item Env:PYTHONIOENCODING -ErrorAction SilentlyContinue
-if ($MemoryOk) { Ok "la memoire repond : une de tes pages est revenue" } else { Warn "la memoire ne repond pas : $proof" }
+if ($LASTEXITCODE -eq 3) { Warn "aucune note a demander pour l'instant dans $BrainDir" }
+elseif ($MemoryOk) { Ok "la memoire repond : une de tes pages est revenue" } else { Warn "la memoire ne repond pas : $proof" }
 if ($proof -match ' is down: (.*)') { Warn "la recherche par le sens est en panne : $($Matches[1])" }
 
 # 9. Task Scheduler (nuit 04:00 + reflection 12h/23h)
@@ -1363,6 +1384,7 @@ if ($WithClaude) {
 if (-not $env:BIAB_UPDATE -and -not (Find-Obsidian)) { $null = Winget-Install "Obsidian.Obsidian" "Obsidian" }
 $Obsidian = Find-Obsidian
 if ($Obsidian) { Ok "Obsidian ($Obsidian)" } else { Warn "Obsidian non installe (optionnel, pour voir ton cerveau) : gratuit sur https://obsidian.md" }
+if (-not $env:BIAB_UPDATE) { Invoke-Native { & $Py -I "$REPO\engine\obsidian.py" $BrainDir } }   # il s'ouvre sur ton cerveau
 
 # 11. Verifier la recherche par mots
 Say "Verification"
@@ -1376,7 +1398,7 @@ $cfg = $null   # il contient la cle
 Ok "memoire : recherche $mem"
 
 Write-Host ""
-Write-Host "brain-in-a-box est installe (Windows natif)." -ForegroundColor Green
+Write-Host "brain-in-a-box est installe (Windows natif)." -ForegroundColor $(if ($MemoryOk) { "Green" } else { "Yellow" })
 if (-not $MemoryOk) { Write-Host "Mais la memoire ne repond pas encore : une question sur tes propres notes ne les a pas ramenees. Relance la meme commande d'installation (journal : $LOG)." -ForegroundColor Yellow }
 Write-Host ""
 Write-Host "Prochaines etapes :" -ForegroundColor Cyan
@@ -1402,7 +1424,7 @@ if ($PreferredAgent -eq "codex") {
 }
 if ($Obsidian) {
     try { Set-Clipboard -Value $BrainDir; $copied = " (chemin deja copie : Ctrl+V dans la barre d'adresse)" } catch { $copied = "" }
-    Write-Host "  3. Obsidian : ouvre-le, 'Open folder as vault', choisis $BrainDir$copied"
+    Write-Host "  3. Obsidian : ouvre-le, ton cerveau y est. Sinon : 'Open folder as vault', choisis $BrainDir$copied"
     if (([Environment]::GetFolderPath("MyDocuments")).TrimEnd("\") -ne "$H\Documents") {
         Write-Host "     Attention : ton dossier Documents habituel est celui de OneDrive. Ton cerveau n'y est PAS, il est dans $BrainDir." -ForegroundColor Yellow
     }

@@ -146,6 +146,16 @@ try {
            $out -match "Git 2\.56\.1\.2 : installeur officiel" -and
            (Log).Contains("> installeur officiel : Git 2.56.1.2 (x64) $($Pins.Git.x64[0])`r`ninstalleur officiel : code 0")) `
           "official installer: its folder removed after, TEMP and the key back, PATH read again, the log says which and its code, in one note"
+    # Its folder still held for a moment, by the installer or an antivirus: tried again until it goes. What an
+    # earlier install left behind goes with the next one, at its start.
+    New-Home; $Serve = $Fake; $OFFICIAL_INSTALLERS.Git.x64 = @($Pins.Git.x64[0], $FakeSha); $script:Held = 2
+    function Remove-Item { if ($script:Held-- -gt 0) { return }; Microsoft.PowerShell.Management\Remove-Item @args }
+    $null = Said { $script:r = Official-Install "Git" }
+    Microsoft.PowerShell.Management\Remove-Item Function:Remove-Item
+    Check ($r -and $Held -lt 2 -and (Leftovers).Count -eq 0) "official installer: its folder held for a moment, removed once it is not: $((Leftovers).Count) left"
+    New-Home; New-Item -ItemType Directory -Path (Join-Path $own (Join-Path "installeur-0123" "tmp")) -Force | Out-Null
+    Remove-Installers
+    Check ((Leftovers).Count -eq 0 -and $ps1 -match '(?m)^Say "Preflight"\r?\nRemove-Installers\r?$') "install.ps1: what an earlier install left of an installer goes at the start of the next one"
     # The screen says no admin window, not where it goes: from an administrator's PowerShell, Git goes to Program Files.
     Check ($out -match "Git 2\.56\.1\.2 : installeur officiel \(sans fenetre admin\), verifie avant de tourner" -and $out -notmatch "dans ton profil") `
           "official installer: said without a place it may not go to: $($out.Trim())"
