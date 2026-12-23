@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import types
 import unittest
 from pathlib import Path
@@ -23,6 +24,7 @@ TERRAIN = os.path.join(HERE, "terrain.py")
 REF_GUARD = os.path.join(HERE, "..", "..", ".github", "ci", "terrain-ref.sh")
 MERGE_GUARD = os.path.join(HERE, "..", "..", ".github", "ci", "terrain-garde.sh")
 WORKFLOW = os.path.join(HERE, "..", "..", ".github", "workflows", "terrain.yml")
+GUARD_WORKFLOW = WORKFLOW.replace("terrain.yml", "terrain-garde.yml")
 TERMINAL = os.path.join(HERE, "..", "..", ".github", "ci", "terminal.py")
 TOKEN = "secrets.CLAUDE_CODE_OAUTH_TOKEN"
 sys.path.insert(0, HERE)
@@ -708,21 +710,27 @@ class MergeGuard(unittest.TestCase):
     """.github/ci/terrain-garde.sh: the check that keeps the agent's merges out of the maintainer's paths."""
 
     ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
+    REPO, SHA = "BrainInBox/brain-in-a-box", "f" * 40
 
-    def garde(self, files, head="claude/terrain-m1", repo="BrainInBox/brain-in-a-box"):
+    def garde(self, files, head="claude/terrain-m1", repo=REPO, script=(MERGE_GUARD,)):
         tmp = tempfile.mkdtemp(prefix="terrain-garde-")
         self.addCleanup(shutil.rmtree, tmp, True)
+        self.posted = os.path.join(tmp, "posted")
         # (name, previous name, deletions[, status]): GitHub's status, "modified" when not given.
         rows = "".join("%s\t%s\t%d\t%s\n" % (f[0], f[1] or "-", f[2], f[3] if len(f) > 3 else "modified") for f in files)
         with open(os.path.join(tmp, "rows"), "w", encoding="utf-8", newline="") as f:
             f.write(rows)
-        # A stand-in for gh: prints the rows the real `gh api --jq ... @tsv` would.
+        # A stand-in for gh: prints the rows the real `gh api --jq ... @tsv` would (no file: GitHub does not
+        # answer), and keeps what is posted.
         with open(os.path.join(tmp, "gh"), "w", encoding="utf-8", newline="") as f:
-            f.write('#!/bin/sh\ncat "%s"\n' % os.path.join(tmp, "rows"))
+            f.write('#!/bin/sh\ncd "%s"\ncase "$2" in\n'
+                    '  repos/%s/compare/master...%s) [ -s rows ] && cat rows ;;\n'
+                    '  repos/%s/check-runs) printf "%%s\\n" "$@" > posted ;;\n'
+                    '  *) false ;;\nesac\n' % (tmp, self.REPO, self.SHA, self.REPO))
         os.chmod(os.path.join(tmp, "gh"), 0o755)
-        env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"], PR="7", HEAD_REF=head,
-                   HEAD_REPO=repo, GITHUB_REPOSITORY="BrainInBox/brain-in-a-box")
-        p = subprocess.run(["bash", MERGE_GUARD], cwd=self.ROOT, env=env, capture_output=True)
+        env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"], HEAD_SHA=self.SHA, HEAD_REF=head,
+                   HEAD_REPO=repo, GITHUB_REPOSITORY=self.REPO)
+        p = subprocess.run(["bash", *script], cwd=self.ROOT, env=env, capture_output=True)
         return p.returncode, p.stdout.decode() + p.stderr.decode()
 
     @unittest.skipIf(sys.platform == "win32", "the check runs on ubuntu-latest")
@@ -747,11 +755,12 @@ class MergeGuard(unittest.TestCase):
         for files in ([("install.ps1", "", 1)], [(".github/workflows/terrain.yml", "", 0)],
                       [("engine/nightly/gbrain-nightly.sh", "", 0)], [("engine/hooks/_redact.py", "", 2)],
                       [("docs/terrain-agent.md", "", 1)], [("engine/hooks/x.py", "engine/hooks/_headless_claude.py", 0)],
-                      [("engine/tests/test_controle.py", "", 1)], [("test-hooks.sh", "", 4)]):
-            with self.subTest(files=files):
+                      [("engine/tests/test_controle.py", "", 1)], [("test-hooks.sh", "", 4)],
+                      [("docs/%d.md" % i, "", 0) for i in range(300)]):
+            with self.subTest(files=files[:1]):
                 rc, said = self.garde(files)
                 self.assertEqual(rc, 1, said)
-                self.assertIn("::error::terrain-garde", said)
+                self.assertRegex(said, "maintainer('s to)? review")
 
     @unittest.skipIf(sys.platform == "win32", "the check runs on ubuntu-latest")
     def test_other_branches_pass_and_a_forks_agent_branch_fails(self):
@@ -759,14 +768,33 @@ class MergeGuard(unittest.TestCase):
         rc, said = self.garde([("README.md", "", 0)], repo="someone/brain-in-a-box")
         self.assertEqual(rc, 1, said)
 
+    @unittest.skipIf(sys.platform == "win32", "the check runs on ubuntu-latest")
+    def test_the_verdict_is_posted_on_the_judged_commit(self):
+        with open(GUARD_WORKFLOW, encoding="utf-8") as f:
+            step = textwrap.dedent(f.read().split("run: |\n", 1)[1])
+        for files, conclusion, why in (([("README.md", "", 1)], "success", "nothing here is the maintainer's alone"),
+                                       ([("install.sh", "", 1)], "failure", "install.sh is the maintainer's to review"),
+                                       ([], "failure", "The script stopped without a word.")):   # GitHub does not answer
+            with self.subTest(files=files):
+                rc, said = self.garde(files, script=("-e", "-c", step))
+                self.assertEqual(rc, 0, said)
+                with open(self.posted, encoding="utf-8") as f:
+                    posted = f.read()
+                for arg in ("name=terrain-garde", "head_sha=" + self.SHA, "conclusion=" + conclusion):
+                    self.assertIn("\n%s\n" % arg, posted)
+                self.assertIn(why, posted)
+
     def test_the_check_judges_from_master_and_never_runs_the_pr(self):
-        with open(os.path.join(self.ROOT, ".github", "workflows", "terrain-garde.yml"), encoding="utf-8") as f:
+        with open(GUARD_WORKFLOW, encoding="utf-8") as f:
             wf = f.read()
-        self.assertIn("pull_request_target:", wf)
-        self.assertNotIn("head.sha", wf)
+        # On pull_request, the pull request would bring its own judge.
+        self.assertIn("\non:\n  workflow_run:\n    workflows: [tests]\n    types: [requested]\n\npermissions:", wf)
         self.assertNotIn("ref:", wf.split("actions/checkout@v4", 1)[1].split("- name:", 1)[0])
         self.assertIn("contents: read", wf)
-        self.assertNotIn(": write", wf)
+        self.assertEqual(re.findall(r"\w+: write", wf), ["checks: write"])
+        # Renamed, "tests" would start it no more.
+        with open(WORKFLOW.replace("terrain.yml", "test.yml"), encoding="utf-8") as f:
+            self.assertIn("name: tests\n\non:\n  pull_request:\n    branches: [master]\n", f.read())
 
 
 class RepairAgentLimits(unittest.TestCase):

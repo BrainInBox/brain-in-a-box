@@ -5,9 +5,9 @@
 # test_*.py (a file there could stand for a module the field test imports, in a job that holds
 # the Claude token). The agent merges green pull requests only
 # (docs/terrain-agent.md): those wait for the maintainer. Any other pull request passes.
-# Reads the pull request's file list through the API; its code is never checked out here.
+# Reads through the API the files the judged commit changes; its code is never checked out here.
 #
-#   PR=<number> HEAD_REF=<branch> HEAD_REPO=<owner/repo> GITHUB_REPOSITORY=<owner/repo> terrain-garde.sh
+#   HEAD_SHA=<commit> HEAD_REF=<branch> HEAD_REPO=<owner/repo> GITHUB_REPOSITORY=<owner/repo> terrain-garde.sh
 set -euo pipefail
 
 case "$HEAD_REF" in
@@ -15,14 +15,19 @@ case "$HEAD_REF" in
   *) echo "terrain-garde: not a repair-agent branch ($HEAD_REF), nothing to check"; exit 0 ;;
 esac
 if [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then
-  echo "::error::terrain-garde: a fork's claude/terrain-* branch is not the repair agent's"
+  echo "terrain-garde: a fork's claude/terrain-* branch is not the repair agent's"
   exit 1
 fi
 
 owned=$(grep -v '^#' .github/CODEOWNERS | awk 'NF { sub("^/", "", $1); print $1 }')
-[ -n "$owned" ] || { echo "::error::terrain-garde: .github/CODEOWNERS lists nothing"; exit 1; }
-files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" \
-  --jq '.[] | [.filename, (.previous_filename // "-"), (.deletions | tostring), .status] | @tsv')
+[ -n "$owned" ] || { echo "terrain-garde: .github/CODEOWNERS lists nothing"; exit 1; }
+# The commit, not the pull request: another push would change what is judged on the way.
+files=$(gh api "repos/$GITHUB_REPOSITORY/compare/master...$HEAD_SHA" \
+  --jq '.files[] | [.filename, (.previous_filename // "-"), (.deletions | tostring), .status] | @tsv')
+if [ "$(wc -l <<< "$files")" -ge 300 ]; then
+  echo "terrain-garde: GitHub lists 300 files at most, the maintainer reviews this one"
+  exit 1
+fi
 
 # "-" for no previous name: a tab is whitespace to read, an empty field would vanish.
 bad=0
@@ -32,7 +37,7 @@ while IFS=$'\t' read -r name prev deletions status; do
     [ -n "$f" ] && [ "$f" != "-" ] || continue
     while IFS= read -r o; do
       if [ "$f" = "$o" ] || { [ "${o%/}" != "$o" ] && [ "${f#"$o"}" != "$f" ]; }; then
-        echo "::error::terrain-garde: $f is the maintainer's to review (.github/CODEOWNERS: /$o)"
+        echo "terrain-garde: $f is the maintainer's to review (.github/CODEOWNERS: /$o)"
         bad=1
       fi
     done <<< "$owned"
@@ -40,7 +45,7 @@ while IFS=$'\t' read -r name prev deletions status; do
   case "$name" in
     engine/tests/*|test-hooks.sh)
       if [ "$deletions" != 0 ]; then
-        echo "::error::terrain-garde: $name loses or changes $deletions line(s) of a test, the maintainer reviews it"
+        echo "terrain-garde: $name loses or changes $deletions line(s) of a test, the maintainer reviews it"
         bad=1
       fi ;;
   esac
@@ -49,7 +54,7 @@ while IFS=$'\t' read -r name prev deletions status; do
     engine/tests/*.py:added|engine/tests/*.py:renamed|engine/tests/*.py:copied)
       case "${name##*/}" in
         test_*.py) ;;
-        *) echo "::error::terrain-garde: $name is a new module beside the tests, the maintainer reviews it"
+        *) echo "terrain-garde: $name is a new module beside the tests, the maintainer reviews it"
            bad=1 ;;
       esac ;;
   esac
