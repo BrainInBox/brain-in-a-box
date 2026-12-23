@@ -20,7 +20,7 @@ from collections import Counter, defaultdict
 from datetime import date, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from _lecon_sure import FLAG_TAGS, HIDDEN, INJECTION_MARKERS, has_marker, hidden  # noqa: E402
+from _lecon_sure import BULLET, FLAG_TAGS, HIDDEN, INJECTION_MARKERS, has_marker, hidden  # noqa: E402
 from _redact import find_doubtful_secrets, find_secrets  # noqa: E402
 from _paste_guard import is_relayed  # noqa: E402
 
@@ -41,7 +41,6 @@ SECRET_FILE = re.compile(r"^(\.env(\..*)?|.*\.pem|.*\.key|id_rsa.*|id_ed25519.*|
 DATE_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
 HEADING = re.compile(r"^(#{1,6})[ \t]+(.*?)[ \t]*$")
 FENCE = re.compile(r"^([ \t]*)(`{3,}|~{3,})[ \t]*([^\s`]*)")
-BULLET = re.compile(r"^[-*+][ \t]+")
 MARKER_LINE = re.compile(r"<!--\s*([A-Z][A-Z0-9_-]*):(BEGIN|END)\s*-->")
 POINTER_MARK = "<!-- controle:archive-pointeur -->"
 KEEP_MARK = "<!-- controle:garder -->"

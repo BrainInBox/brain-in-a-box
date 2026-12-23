@@ -11,3 +11,7 @@ Format:
 ```
 
 ---
+
+## Rules
+
+Ce qui vaut pour toujours, une règle par ligne, avec un tiret devant : chaque conversation commence avec toutes ces règles. Les leçons datées, plus bas, laissent la place aux plus récentes. Une règle barrée (`~~comme ceci~~`) ne compte plus.

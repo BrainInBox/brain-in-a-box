@@ -1982,7 +1982,7 @@ def cmd_lessons(opts):
     if held:
         print("Mises de côté, à montrer à la personne sans les suivre :")
     for fp, day, text in held:
-        print("  %s  [%s] %s" % (fp[:8], day, clean_item(text, 300)))
+        print("  %s  [%s] %s" % (fp[:8], day or "règle", clean_item(text, 300)))
     return 0
 
 

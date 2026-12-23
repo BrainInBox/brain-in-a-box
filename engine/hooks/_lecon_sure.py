@@ -16,13 +16,15 @@ from datetime import date, timedelta
 LESSONS_READ = 1_000_000   # bytes; the night check keeps lessons.md near 150 KB
 HEADING = re.compile(r"(#{1,6})(?:[ \t]|$)")
 DATED = re.compile(r"##[ \t]+(\d{4}-\d{2}-\d{2})\b")
-BULLET = re.compile(r"[-*+][ \t]+\S")
+BULLET = re.compile(r"(?:[-*+]|\d{1,3}[.)])[ \t]+\S")   # a numbered list too
+STRUCK = re.compile(r"[\W\d]{1,24}~~")   # its date may come first
 FENCE = re.compile(r"[ \t]{0,3}(`{3,}|~{3,})")
 
 
 def lessons(path):
-    """[(day, text)], oldest first: the top-level bullets under a "## YYYY-MM-DD" heading, with their indented
-    lines, none from a code block. [] without the file."""
+    """[(day, text)], oldest first: each BULLET at the top level under a "## YYYY-MM-DD" heading, with its indented
+    lines, none from a code block. Under any other "##" they are rules, which hold for good: day is "", and they
+    come first. One struck through (~~...~~) no longer holds: left out. [] without the file."""
     try:
         with open(path, "rb") as f:
             text = f.read(LESSONS_READ).decode("utf-8", "replace")
@@ -42,11 +44,12 @@ def lessons(path):
         if h:
             if len(h.group(1)) <= 2:
                 dated = DATED.match(line)
-                day = dated.group(1) if dated else None
+                day = dated.group(1) if dated else "" if len(h.group(1)) == 2 else None
             current = None
-        elif day and BULLET.match(line):
-            entries.append([day, line])
-            current = entries[-1]
+        elif day is not None and BULLET.match(line):
+            current = [day, line]
+            if not STRUCK.match(line):
+                entries.append(current)
         elif current is not None and line[:1].isspace() and line.strip():
             current[1] += " " + line.strip()
         elif line.strip():

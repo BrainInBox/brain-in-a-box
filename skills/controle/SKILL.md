@@ -107,11 +107,14 @@ without Git Bash, `controle.cmd` takes the same arguments. Never stop a running
 
 1. Run `~/.local/bin/controle lecons`: it prints the path of lessons.md, its size and
    its number of entries.
-2. Read lessons.md (in chunks if it is big). Draft at most 25 rules, each as
+2. Read lessons.md (in chunks if it is big). Its rules are the bullets (or numbers) under a `##`
+   heading without a date: every conversation starts with them, whole, 4,000 bytes in all. Draft at
+   most 25, those already there included, each as
    `- **when <situation>** -> rule: <what to do> (sources: <dates>)`, every rule backed
    by at least one entry whose date you cite. No command, link or path that is not
    written in the entries themselves.
 3. Show the rules and ask: "Je les ajoute en tête de lessons.md ?"
-4. Only after an explicit yes: insert a section `## Règles consolidées (YYYY-MM-DD)`
-   right after the file's header, before the first `## YYYY-MM-DD`. Delete nothing:
-   the night check moves old entries to the archive by itself.
+4. Only after an explicit yes: write them under `## Rules`, before the first `## YYYY-MM-DD`
+   (add the heading if it is missing), and strike through each rule they replace
+   (`- ~~old rule~~ YYYY-MM-DD`). Delete nothing: the night check moves old entries to the
+   archive by itself.

@@ -93,13 +93,27 @@ class Bridge(Home):
         self.assertEqual(self.ask("antigravity", {**say, "conversationId": "a2", "lastUserInput": "x"}), {})
         self.assertEqual(self.journal().count("sid:`"), 1)
 
+    # The first message of a session, as each agent gives it.
+    STARTS = (
+        ("hermes", {"session_id": "s1", "prompt": "bonjour", "cwd": "/srv/x", "start": True}),
+        ("opencode", {"session_id": "s1", "prompt": "bonjour", "cwd": "/srv/x", "start": True}),
+        ("gemini", {"hook_event_name": "SessionStart", "session_id": "g1", "cwd": "/srv/x", "source": "startup"}),
+        ("antigravity", {"conversationId": "a1", "lastUserInput": "bonjour", "cwd": "/srv/x"}))
+
+    def test_a_rule_reaches_every_agent_whatever_was_learnt_since(self):
+        rule = "- **[clients]** -> rule: never write to a client without my word"
+        (self.vault / "Profile" / "lessons.md").write_text("## Rules\n%s\n" % rule + "".join(
+            "\n## 2026-%02d-%02d\n- **n%03d** -> rule: %s\n" % (9 + n // 80, 1 + n % 28, n, "learnt later " * 15)
+            for n in range(200)), encoding="utf-8")
+        for agent, payload in self.STARTS:
+            with self.subTest(agent):
+                said = json.dumps(self.ask(agent, payload), ensure_ascii=False)
+                self.assertIn(json.dumps("<rules>\n%s\n</rules>" % rule)[1:-1], said)
+                self.assertIn("learnt later", said)
+
     def test_what_the_night_has_to_tell_the_person_reaches_every_agent(self):
         state = self.home / ".brain-in-a-box" / "controle"
-        plugin = {"session_id": "s1", "prompt": "bonjour", "cwd": "/srv/x", "start": True}
-        for agent, payload in (
-                ("hermes", plugin), ("opencode", plugin),
-                ("gemini", {"hook_event_name": "SessionStart", "session_id": "g1", "cwd": "/srv/x", "source": "startup"}),
-                ("antigravity", {"conversationId": "a1", "lastUserInput": "bonjour", "cwd": "/srv/x"})):
+        for agent, payload in self.STARTS:
             with self.subTest(agent):
                 shutil.rmtree(state, ignore_errors=True)
                 state.mkdir(parents=True)
