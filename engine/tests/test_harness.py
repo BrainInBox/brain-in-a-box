@@ -56,8 +56,6 @@ class Bridge(Home):
                 d = self.ask(agent, {"session_id": "s1", "prompt": "bonjour", "cwd": "/srv/x", "start": True})
                 self.assertIn(MARK, d["brain"])
                 self.assertIn("always give the date of an invoice", d["brain"])
-                self.assertIn("gbq", d["brain"])
-                self.assertLess(len(d["brain"]), 9900)
                 self.assertEqual(d["reminder"], "")
                 d = self.ask(agent, {"session_id": "s1", "prompt": WRONG, "cwd": "/srv/x", "start": False})
                 self.assertEqual(d["brain"], "")
@@ -111,6 +109,38 @@ class Bridge(Home):
                 self.assertIn(json.dumps("<rules>\n%s\n</rules>" % rule)[1:-1], said)
                 self.assertIn("learnt later", said)
                 self.assertIn("in any language, write it at once in their own words: Profile/lessons.md", said)
+
+    def said(self, d):
+        """The text an agent is given, whatever the form of the answer."""
+        return d if isinstance(d, str) else max(map(self.said, d.values() if isinstance(d, dict) else d), key=len)
+
+    def test_the_names_of_the_latest_notes_reach_every_agent(self):
+        (self.vault / "Projects").mkdir()
+        for n in range(200):
+            (self.vault / "Projects" / ("réunion %03d.md" % n)).write_text("# A\n", encoding="utf-8")
+        with (self.vault / "Profile" / "lessons.md").open("a", encoding="utf-8") as f:
+            f.write("".join("- **n%03d** -> rule: %s\n" % (n, "learnt later " * 15) for n in range(30)))
+        gbq = self.home / ".local" / "bin" / ("gbq.cmd" if WINDOWS else "gbq")
+        for agent, payload in self.STARTS:
+            with self.subTest(agent):
+                text = self.said(self.ask(agent, payload))
+                self.assertIn("\n- réunion 199\n- réunion 198\n", text)
+                self.assertIn("search: %s query \"<question>\"" % gbq, text)
+                self.assertTrue(text.split("\n\n")[-1].startswith("When the person corrects you"), "said last")
+                self.assertTrue(9000 < len(text.encode("utf-8")) <= 9900, len(text.encode("utf-8")))
+
+    def test_without_a_name_to_show_they_are_told_how_to_search(self):
+        gbq = self.home / ".local" / "bin" / ("gbq.cmd" if WINDOWS else "gbq")
+        for agent, payload in self.STARTS:
+            with self.subTest(agent):
+                text = self.said(self.ask(agent, payload))
+                self.assertNotIn("Map of this person's notes", text)
+                self.assertIn("search it with %s query \"<question>\"" % gbq, text)
+                self.assertIn("Their active decisions are in Profile/memory.md", text)
+                self.assertTrue(text.split("\n\n")[-1].startswith("When the person corrects you"), "said last")
+        r = self.run_py(BRIDGE.with_name("controle-sessionstart.py"), stdin='{"source": "startup"}')
+        self.assertIn(MARK, r.stdout.decode("utf-8"))
+        self.assertNotIn("search it with", r.stdout.decode("utf-8"), "Claude Code has it in its CLAUDE.md")
 
     def test_what_the_night_has_to_tell_the_person_reaches_every_agent(self):
         state = self.home / ".brain-in-a-box" / "controle"

@@ -1,6 +1,6 @@
 # Commence ici
 
-Bienvenue dans ton cerveau. C'est un dossier de notes, sur ton ordinateur. Claude le lit au début de chaque conversation, et il y écrit ce qu'il apprend de toi.
+Bienvenue dans ton cerveau. C'est un dossier de notes, sur ton ordinateur. Au début de chaque conversation, Claude reçoit tes règles, tes dernières leçons et le nom de tes notes récentes, jamais leur texte ; il en ouvre une quand ta demande en parle, et il y écrit ce qu'il apprend de toi. Pour qu'un nom n'y soit pas, fais-le commencer par « _ ».
 
 Tu n'as rien à remplir : Claude s'en occupe quand tu lui parles. Tu peux tout lire, et corriger ce qui est faux.
 
@@ -22,4 +22,4 @@ Si ce n'est pas déjà fait, ouvre Bibo et clique sur le bouton qui finit par «
 
 ---
 
-*In English:* this folder is your second brain. Claude reads it at the start of each conversation and writes here what it learns about you. Your daily journal is in `Journal`; what Claude knows about you is in `Profile` (`lessons`: what it learned from your corrections); the procedures Bibo walked you through are in `Guides`. Keep the folder names as they are: programs look for them.
+*In English:* this folder is your second brain. At the start of each conversation, Claude gets your rules, your latest lessons and the names of your recent notes, never their text; it opens one when your request touches it, and writes here what it learns about you. A name that starts with `_` is left out. Your daily journal is in `Journal`; what Claude knows about you is in `Profile` (`lessons`: what it learned from your corrections); the procedures Bibo walked you through are in `Guides`. Keep the folder names as they are: programs look for them.

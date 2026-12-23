@@ -151,8 +151,8 @@ Open the PR and leave a comment asking the maintainer to review it when the diff
 - what keeps a key out of the backup, and what may change the person's notes: `engine/hooks/_redact.py`,
   `engine/hooks/_sans_secret.py`, `engine/hooks/vault_backup.py`, `engine/hooks/controle.py`,
   `engine/hooks/_controle_rules.py` and `engine/hooks/_controle_judge.py`;
-- what becomes a rule that every agent of theirs follows: `engine/hooks/_lecon_sure.py`,
-  `engine/hooks/correction-detector.py`, `engine/hooks/controle-sessionstart.py`,
+- what every agent of theirs is told, and what becomes a rule for them: `engine/hooks/_lecon_sure.py`,
+  `engine/hooks/_carte.py`, `engine/hooks/correction-detector.py`, `engine/hooks/controle-sessionstart.py`,
   `engine/hooks/agent-bridge.py`, `engine/hooks/daily-reflection.py`,
   `engine/hooks/importer-memoire.py`, and the notes a new brain starts with, `vault-skeleton/`;
 - the agents' gate: `engine/hooks/_agents.py` (the systems Codex is open on, and what the installers

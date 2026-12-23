@@ -22,6 +22,7 @@
 /engine/hooks/_controle_rules.py         @El-Kurdi-Chad
 /engine/hooks/_controle_judge.py         @El-Kurdi-Chad
 /engine/hooks/_lecon_sure.py             @El-Kurdi-Chad
+/engine/hooks/_carte.py                  @El-Kurdi-Chad
 /engine/hooks/correction-detector.py     @El-Kurdi-Chad
 /engine/hooks/controle-sessionstart.py   @El-Kurdi-Chad
 /engine/hooks/agent-bridge.py            @El-Kurdi-Chad

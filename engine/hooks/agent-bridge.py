@@ -5,8 +5,9 @@ and Antigravity. Each has its own way to call a hook; this turns it into the kit
     agent-bridge.py --agent hermes|opencode|gemini|antigravity      (its JSON on stdin)
 
 What a session gets, from the same scripts as Claude Code's:
-- when it starts, where the brain is, how to search it, the language to speak and the latest lessons
-  (controle-sessionstart.py), and the night's work, when it was missed (gbrain-update-check.py);
+- when it starts, where the brain is, the language to speak, the rules, the latest lessons, the names of the
+  latest notes, how to search them and what to write down (controle-sessionstart.py), and the night's work,
+  when it was missed (gbrain-update-check.py);
 - on a message that corrects the agent, the reminder to write the rule down (correction-detector.py).
 What the brain gets: one block per session in the day's journal (its first message, its folder).
 
@@ -60,17 +61,12 @@ def hook(name, payload, cwd):
 
 
 def brain(cwd, source="startup"):
-    text = hook("controle-sessionstart", {"source": source}, cwd)
-    if not text:
-        return ""
-    hook("gbrain-update-check", {}, cwd)
-    from _vault_write import brain_or_default, profile_dir
-    home = os.path.expanduser("~")
-    gbq = os.path.join(home, ".local", "bin", "gbq.cmd" if os.name == "nt" else "gbq")
-    profile = profile_dir(brain_or_default(home))
-    return text + ("\nThis is their memory: before you guess, or ask them again, search it with "
-                   "%s query \"<question>\". Their active decisions are in %s/memory.md, their tools and "
-                   "access in %s/stack.md." % (gbq, profile, profile))
+    """What Claude Code is told, with the search by its full path: on Windows, their shell is not Git Bash."""
+    gbq = os.path.join(os.path.expanduser("~"), ".local", "bin", "gbq.cmd" if os.name == "nt" else "gbq")
+    text = hook("controle-sessionstart", {"source": source, "gbq": gbq}, cwd)
+    if text:
+        hook("gbrain-update-check", {}, cwd)
+    return text
 
 
 def reminder(prompt, cwd):
@@ -139,8 +135,8 @@ def joined(*parts):
     """The parts that fit, the first ones first."""
     out = ""
     for p in parts:
-        if p and len(out) + len(p) + 2 <= TOTAL_MAX:
-            out += ("\n\n" if out else "") + p
+        both = out + "\n\n" + p if out and p else out or p
+        out = both if len(both) <= TOTAL_MAX else out
     return out
 
 
