@@ -1,0 +1,4 @@
+#!/bin/sh
+# brain-update — installs the kit's newest version, once you have said yes to your agent.
+# The work itself is ~/.claude/hooks/brain/brain-update.py.
+exec /usr/bin/env python3 -I "$HOME/.claude/hooks/brain/brain-update.py" "$@"

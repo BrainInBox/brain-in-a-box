@@ -1,0 +1,102 @@
+"""The kit's own version: what is installed here, the daily look for a newer one, and the sentence
+that says so (controle-sessionstart.py, in every agent).
+
+The look is `brain-update.py --check`, started in the background at most once a day: it keeps the
+newest version as three numbers. The sentence is written here, so no text from the network reaches an
+agent, and nothing is downloaded nor run before the person says yes (brain-update.py).
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+NUMBER = re.compile(r"(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})", re.A)
+DAY_S = 86400
+AGAIN_S = 7 * DAY_S
+NOTICE = ("A newer version of Brain in a Box, the kit behind this person's memory, is ready. Once you have answered "
+          "their first request, tell them so in one sentence, in their language, and offer to install it. Only if "
+          "they say yes, run `~/.local/bin/brain-update%s` with a 10-minute timeout (cut off, run it again: it waits "
+          "for the same update), then tell them what its last line says. If they say no, leave it: they will be asked "
+          "again in a week."
+          % (".cmd" if os.name == "nt" else ""))   # .cmd: from PowerShell as from Git Bash
+
+
+def folder(home):
+    return os.path.join(home, ".brain-in-a-box")
+
+
+def read(path):
+    """The object in one of the kit's state files, {} when it is absent or damaged."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def write(path, data):
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1, sort_keys=True)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+def numbers(text):
+    """(1, 2, 3) for "1.2.3", None for anything else."""
+    m = NUMBER.fullmatch(text) if isinstance(text, str) else None
+    return tuple(int(n) for n in m.groups()) if m else None
+
+
+def dotted(version):
+    return "%d.%d.%d" % version
+
+
+def installed(home):
+    return numbers(read(os.path.join(folder(home), "kit.json")).get("version"))
+
+
+def recent(then, now, seconds):
+    """Whether then is less than seconds ago. A date to come (the clock was changed) is not."""
+    return isinstance(then, (int, float)) and 0 <= now - then < seconds
+
+
+def detached(cmd, home, env=None):
+    """Starts cmd in the background, apart from the session that asked for it, its output nowhere."""
+    kw = {"cwd": str(home), "env": env, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
+          "stderr": subprocess.DEVNULL}
+    if os.name != "nt":
+        subprocess.Popen(cmd, start_new_session=True, **kw)
+        return
+    flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+    try:  # out of the session's job object: closing Claude Code must not kill it halfway
+        subprocess.Popen(cmd, creationflags=flags | 0x01000000, **kw)  # CREATE_BREAKAWAY_FROM_JOB
+    except OSError:  # a job that forbids breaking away
+        subprocess.Popen(cmd, creationflags=flags, **kw)
+
+
+def notice(home):
+    """NOTICE when a newer version is known and it is time to say so (once per version, then every
+    seven days), else None. Starts the day's look too."""
+    here = installed(home)
+    if not here or os.environ.get("BRAIN_HEADLESS") == "1":
+        return None
+    path = os.path.join(folder(home), "kit-notice.json")
+    seen, now = read(path), time.time()
+    newest = numbers(read(os.path.join(folder(home), "kit-newest.json")).get("version"))
+    tell = newest is not None and newest > here and not (
+        seen.get("told") == dotted(newest) and recent(seen.get("told_at"), now, AGAIN_S))
+    look = not recent(seen.get("looked_at"), now, DAY_S)
+    if tell:
+        seen.update(told=dotted(newest), told_at=now)
+    if look:
+        seen["looked_at"] = now
+    if tell or look:
+        write(path, seen)
+    if look:
+        detached([sys.executable, "-I", os.path.join(HERE, "brain-update.py"), "--check"], home)
+    return NOTICE if tell else None

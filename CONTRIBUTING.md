@@ -32,6 +32,12 @@ gh pr create                             # or use the GitHub UI
 #    All checks must pass. 1 review approval required before merge.
 ```
 
+## Releasing a version (maintainer)
+
+Raise `VERSION` in a PR. Once it is merged, tag that commit with the same number (`v0.3.1` for `0.3.1`) and push the tag: within a day, every kit installed offers it to its owner. A tag whose commit says another number in `VERSION` is refused by `brain-update`.
+
+A `v*` tag reaches everyone with no other review: before the first one, a GitHub ruleset must let the maintainers alone create, move or delete these tags.
+
 ## What you can contribute
 
 - **Hook fixes** (`engine/hooks/*.py`) — fixes welcome, ping if behavior change
