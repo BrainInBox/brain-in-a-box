@@ -190,6 +190,8 @@ Update: on Windows, run the install line again; a hook, `gbq` or search script t
 cd brain-in-a-box && git pull && ./install.sh   # idempotent, re-applies without breaking
 ```
 
+What you took out stays out: a hook in `settings.json`, a skill, the block in `CLAUDE.md`. `./install.sh --agents claude` puts them back.
+
 Undo any part. Your vault (`Documents/Brain`) is never touched by these:
 
 | What | macOS (Linux: the same, except where said) | Windows (PowerShell) |
@@ -199,7 +201,7 @@ Undo any part. Your vault (`Documents/Brain`) is never touched by these:
 | One skill | `rm -rf ~/.claude/skills/<name>` | `Remove-Item -Recurse ~\.claude\skills\<name>` |
 | Scheduled jobs | `launchctl bootout gui/$(id -u)/com.$USER.gbrain-nightly` (same for `brain-reflection`, `gbrain-lint`). Linux: `systemctl --user disable --now gbrain-nightly.timer brain-reflection.timer gbrain-lint.timer`, or `crontab -e` and delete the `brain-in-a-box` block | `Unregister-ScheduledTask BrainNightly, BrainReflection -Confirm:$false` |
 | GBrain and its index | `rm -rf ~/DEV/gbrain ~/.gbrain ~/.brain-search` | `Remove-Item -Recurse ~\DEV\gbrain, ~\.gbrain, ~\.brain-search`; Bun: Settings → Apps → Bun |
-| Global directives | in `~/.claude/CLAUDE.md`, delete the block that starts with `<!-- brain-in-a-box -->` | same file |
+| Global directives | in `~/.claude/CLAUDE.md`, delete the block from `<!-- brain-in-a-box -->` to `<!-- /brain-in-a-box -->` | same file |
 
 ## Not included (on purpose)
 - No Telegram bot — separate add-on.

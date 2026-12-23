@@ -13,18 +13,16 @@ written in one step, one that is not plain JSON is left alone, a plugin they cha
 they take out after an install stays out (~/.brain-in-a-box/harness.json remembers what was wired);
 naming the agent in <which> puts it back.
 """
-import hashlib
 import json
 import os
 import shlex
 import subprocess
 import sys
-import tempfile
-import time
 
 SRC = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(SRC), "hooks"))
 import _agents  # noqa: E402
+from _files import keep, read, sha, write  # noqa: E402
 from _headless_claude import which as find  # noqa: E402  (never from the current folder)
 
 H = os.path.expanduser("~")
@@ -211,43 +209,8 @@ class Wire:
         return lines
 
 
-def read(path):
-    with open(path, "rb") as f:
-        return f.read()
-
-
-def sha(data):
-    return hashlib.sha256(data).hexdigest()
-
-
 def shown(p):
     return "~" + p[len(H):] if p.startswith(H + os.sep) else p
-
-
-def keep(path, raw):   # <path>.bak-<date>, 0600
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    bak, n = "%s.bak-%s" % (path, stamp), 1
-    while os.path.lexists(bak):
-        bak, n = "%s.bak-%s-%d" % (path, stamp, n), n + 1
-    with os.fdopen(os.open(bak, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600), "wb") as f:
-        f.write(raw)
-
-
-def write(path, data, mode):   # in one step, through a link to the file it names; a file keeps its mode
-    path = os.path.realpath(path)
-    d = os.path.dirname(path)
-    os.makedirs(d, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=d, prefix="." + os.path.basename(path) + ".")
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
-        os.chmod(tmp, os.stat(path).st_mode & 0o7777 if os.path.exists(path) else mode)
-        os.replace(tmp, path)
-    except BaseException:
-        os.unlink(tmp)
-        raise
 
 
 def main(argv):

@@ -18,6 +18,8 @@ GREPO="$H/DEV/gbrain"
 GDATA="${GBRAIN_HOME:-$H}/.gbrain"
 STATE="$H/.brain-in-a-box"
 LOG="$STATE/install.log"
+# The app runs its own copy of the kit, kept there: see engine/claude/wire.py. On Windows it says so itself.
+[ ! "$REPO" -ef "$STATE/src" ] || export BIAB_APP=1
 
 # Flags:
 #   --company <git-url>   join a team (clone company vault as 2nd GBrain source)
@@ -77,88 +79,23 @@ die_log() { log_tail; die "$*"; }
 # <<< log
 
 # >>> settings
-# Adds our hooks to ~/.claude/settings.json. A file that does not parse is left
-# untouched and stops the install. Otherwise the previous version is kept as
-# settings.json.bak-<date> (0600) and the new one is written atomically.
-merge_settings() {  # merge_settings <home> [--check]
-  local out
-  out="$(settings_py "$@")" || die "${out:-could not update $1/.claude/settings.json (see above)}"
-  [ -z "$out" ] || ok "$out"
+# Claude Code's hooks (~/.claude/settings.json) and the kit's block in ~/.claude/CLAUDE.md: see
+# engine/claude/wire.py. A settings.json that does not parse is left untouched and stops the install;
+# what the person took out after an earlier install stays out, unless --agents (BIAB_AGENTS) names Claude.
+CLAUDE_BEFORE=""   # what that earlier install had put in place
+claude_before() {  # claude_before <home>
+  CLAUDE_BEFORE="$(HOME="$1" python3 -I "$REPO/engine/claude/wire.py" before)" \
+    || die "${CLAUDE_BEFORE:-could not read $1/.claude/settings.json (see above)}"
+  case ",$(printf '%s' "${AGENTS_OPT:-${BIAB_AGENTS:-}}" | tr -d ' ')," in *,claude,*) CLAUDE_BEFORE="" ;; esac
 }
-settings_py() {
-  python3 - "$@" <<'PY'
-import json, os, stat, sys, tempfile, time
-H, check = sys.argv[1], sys.argv[2:] == ["--check"]
-p = os.path.join(H, ".claude", "settings.json")
-target = os.path.realpath(p)  # a symlinked settings.json stays a symlink
-def stop(why):
-    print("%s %s. It was left untouched: fix it, then re-run ./install.sh" % (p, why))
-    sys.exit(1)
-raw, d = None, {}
-if os.path.exists(target):
-    with open(target, "rb") as f:
-        raw = f.read()
-    try:
-        text = raw.decode("utf-8-sig")
-        d = json.loads(text) if text.strip() else {}
-    except UnicodeDecodeError as e:
-        stop("is not UTF-8 text (line %d)" % (raw[:e.start].count(b"\n") + 1))
-    except json.JSONDecodeError as e:
-        stop("is not valid JSON (line %d, column %d: %s)" % (e.lineno, e.colno, e.msg))
-    if not isinstance(d, dict) or not isinstance(d.get("hooks", {}), dict):
-        stop("is JSON, but not a settings object with a \"hooks\" object")
-    for evt in ("UserPromptSubmit", "Stop", "SessionStart"):  # the lists ensure() walks, checked before anything is installed
-        arr = d.get("hooks", {}).get(evt, [])
-        if not (isinstance(arr, list) and all(isinstance(g, dict) and isinstance(g.get("hooks", []), list)
-                                              and all(isinstance(h, dict) for h in g.get("hooks", [])) for g in arr)):
-            stop("has a \"hooks\".\"%s\" that is not a list of hook groups" % evt)
-if check:
-    sys.exit(0)
-
-before = json.dumps(d, sort_keys=True)
-hooks = d.setdefault("hooks", {})
-def cmd(name): return {"type":"command","command":f"{H}/.claude/hooks/brain/{name}"}
-def ensure(evt, names):
-    arr = hooks.setdefault(evt, [])
-    grp = next((g for g in arr if "matcher" not in g), None)
-    if grp is None:
-        grp = {"hooks":[]}; arr.append(grp)
-    have = {h.get("command") for h in grp.setdefault("hooks", [])}
-    for n in names:
-        c = cmd(n)
-        if c["command"] not in have:
-            grp["hooks"].append(c)
-ensure("UserPromptSubmit", ["correction-detector.py"])
-ensure("Stop", ["session-logger.py","session-indexer.py","session-recap.py"])
-ensure("SessionStart", ["gbrain-update-check.py", "controle-sessionstart.py"])
-if json.dumps(d, sort_keys=True) == before:
-    print("settings.json: hooks already registered")
-    sys.exit(0)
-
-bak = None
-if raw is not None:
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    bak, n = "%s.bak-%s" % (p, stamp), 1
-    while os.path.lexists(bak):
-        bak, n = "%s.bak-%s-%d" % (p, stamp, n), n + 1
-    with os.fdopen(os.open(bak, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
-        f.write(raw)
-os.makedirs(os.path.dirname(target), exist_ok=True)
-fd, tmp = tempfile.mkstemp(dir=os.path.dirname(target), prefix=".settings.json.")
-try:
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(d, f, indent=2, ensure_ascii=False)
-        f.write("\n")
-        f.flush()
-        os.fsync(f.fileno())
-    if raw is not None:
-        os.chmod(tmp, stat.S_IMODE(os.stat(target).st_mode))
-    os.replace(tmp, target)
-except BaseException:
-    os.unlink(tmp)
-    raise
-print("settings.json: hooks registered" + (" (previous version: %s)" % bak if bak else ""))
-PY
+claude_wire() {  # claude_wire <home> settings|block
+  local out line
+  out="$(HOME="$1" python3 -I "$REPO/engine/claude/wire.py" "$2" "$CLAUDE_BEFORE")" || die "${out:-could not update $1/.claude (see above)}"
+  while IFS= read -r line; do
+    case "$line" in "ok "*) ok "${line#ok }" ;; "warn "*) warn "${line#warn }"; KEPT="${KEPT:-} CLAUDE.md" ;; esac
+  done <<EOF
+$out
+EOF
 }
 # <<< settings
 
@@ -486,7 +423,7 @@ crontab_block() {  # crontab_block write|remove: the kit's lines between two mar
   CRON_STATUS="$status"
 }
 linux_schedule() {  # systemd --user timers, else cron; the scheduler used goes in $SCHEDULER
-  local t
+  local t on=""
   mkdir -p "$H/.gbrain" "$H/.claude/logs"   # where the units and cron append their output
   if ! user_systemd && [ -d "$SYSTEMD_DIR" ] && command -v loginctl >/dev/null 2>&1 && [ ! -e "$LINGER_DIR/$U" ] \
      && ask "Your user's systemd is not running here (no desktop session). Turn on lingering for $U (loginctl enable-linger; sudo may ask for your password), so it runs the nightly even when you are logged out?"; then
@@ -495,17 +432,22 @@ linux_schedule() {  # systemd --user timers, else cron; the scheduler used goes 
   if user_systemd; then
     SCHEDULER=systemd
     mkdir -p "$UNITS"
-    for t in $TIMERS; do
+    for t in $TIMERS; do   # taken off: its file deleted, or systemctl --user disable
+      job_off "$UNITS/$t.timer" "$t" || job_off "$UNITS/timers.target.wants/$t.timer" "$t" || on="$on $t"
+    done
+    for t in $on; do
       place "$REPO/engine/nightly/systemd/$t.service" "$UNITS/$t.service"
       place "$REPO/engine/nightly/systemd/$t.timer" "$UNITS/$t.timer"
     done
     systemctl --user daemon-reload || warn "systemctl --user daemon-reload failed"
-    for t in $TIMERS; do   # restart: a timer whose hours changed counts from the new ones
+    for t in $on; do   # restart: a timer whose hours changed counts from the new ones
       systemctl --user enable "$t.timer" >/dev/null 2>&1 && systemctl --user restart "$t.timer" \
         || warn "$t.timer could not be enabled: systemctl --user status $t.timer"
+      # Noted, so that systemctl --user disable, which takes this link away, is told from a new install.
+      [ ! -L "$UNITS/timers.target.wants/$t.timer" ] || manifest set "$UNITS/timers.target.wants/$t.timer" "$(sha256 "$REPO/engine/nightly/systemd/$t.timer")"
     done
     if command -v crontab >/dev/null 2>&1; then crontab_block remove || true; fi  # cron from a run without systemd: never twice
-    ok "systemd --user timers on (nightly 04:00, reflection 12:00/23:00, lint Monday 08:00); a time missed while the computer was off runs at the next start"
+    [ -z "$on" ] || ok "systemd --user timers on:$on (nightly 04:00, reflection 12:00/23:00, lint Monday 08:00); a time missed while the computer was off runs at the next start"
     if [ -e "$LINGER_DIR/$U" ]; then
       ok "lingering is on: they run even when you are logged out"
     elif ask "Run them even when you are logged out, as a server would (loginctl enable-linger $U; sudo may ask for your password)?"; then
@@ -516,8 +458,8 @@ linux_schedule() {  # systemd --user timers, else cron; the scheduler used goes 
     return 0
   fi
   SCHEDULER=cron
-  if [ -e "$UNITS/timers.target.wants/gbrain-nightly.timer" ]; then
-    warn "the systemd timers of an earlier install are on, but your user's systemd does not answer from here: cron is left alone, so nothing runs twice. Re-run ./install.sh from your desktop session to update them."
+  if [ -e "$UNITS/gbrain-nightly.timer" ]; then
+    warn "an earlier install set up systemd timers, but your user's systemd does not answer from here: cron is left alone, so nothing runs twice. Re-run ./install.sh from your desktop session to update them."
     SCHEDULER=systemd-unreachable
     return 0
   fi
@@ -599,7 +541,7 @@ command -v python3 >/dev/null || die "python3 missing."
 agents_question
 choose_agents                 # a choice refused stops us before anything is changed
 if with_agent claude; then
-  merge_settings "$H" --check   # a settings.json we cannot read stops us before anything is changed
+  claude_before "$H"   # a settings.json we cannot read stops us before anything is changed
 fi
 if with_agent codex; then       # nor a hooks.json of Codex's
   CODEX_DIR="$(python3 -I "$REPO/engine/hooks/_agents.py" codex-home)" || die "$STATE/agents.json does not say where Codex lives: re-run ./install.sh with --agents"
@@ -715,8 +657,13 @@ GBQ_BIN="$H/.bun/bin/gbrain"
 
 # ── 4. Vault skeleton (never overwrite) ─────────────────────────────────────
 say "Brain vault ($BRAIN)"
+ELSEWHERE="${BRAIN_DIR:-$H/Brain}"   # where the hooks look too
 if [ -d "$BRAIN" ]; then
   warn "vault already exists → skeleton NOT copied (keeping your content)"
+elif [ -d "$ELSEWHERE/Profile" ]; then   # never a second, empty brain: the night jobs find it through a link
+  mkdir -p "$(dirname "$BRAIN")"
+  ln -s "$(cd "$ELSEWHERE" && pwd)" "$BRAIN" || die "your brain is in $ELSEWHERE, and $BRAIN could not be linked to it"
+  ok "your brain is in $ELSEWHERE: linked here, nothing copied"
 else
   mkdir -p "$BRAIN"
   cp -R "$REPO/vault-skeleton/." "$BRAIN/"
@@ -810,6 +757,10 @@ place() {  # place <source> <destination> [label]
   manifest set "$2" "$(sha256 "$2")"
   ok "$label"
 }
+job_off() {  # job_off <the file that turns it on> <name>: an earlier install put it there, the person took it off since
+  [ -z "${AGENTS_OPT:-${BIAB_AGENTS:-}}" ] && [ ! -e "$1" ] && [ ! -L "$1" ] && [ -n "$(manifest get "$1")" ] || return 1
+  ok "$2: you took it off, left so (to put it back: $(printf %q "$REPO/install.sh") --agents $AGENTS)"
+}
 # <<< place
 say "Brain hooks ($HOOKS)"
 mkdir -p "$HOOKS"
@@ -835,6 +786,7 @@ place "$REPO/engine/nightly/gbrain-sync-vault.py" "$HOOKS/gbrain-sync-vault.py"
 # macOS: launchd. Linux: systemd --user timers, else cron (WSL without systemd, containers).
 load_agent() {  # <label> <template>; a plist you changed (another hour) is kept, like the hooks
   local label="$1" plist="$H/Library/LaunchAgents/$1.plist"
+  job_off "$plist" "$label" && return 0
   place "$REPO/engine/nightly/$2" "$plist" "$label"
   launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
   launchctl bootstrap "gui/$(id -u)" "$plist" 2>/dev/null || true
@@ -856,22 +808,15 @@ if [ "$BACKED_UP" -gt 0 ]; then warn "$BACKED_UP file(s) you had changed were re
 if with_agent claude; then
   # ── 8. settings.json (merge hooks, non-destructive) ───────────────────────
   say "Registering hooks (~/.claude/settings.json)"
-  merge_settings "$H"
+  claude_wire "$H" settings
 
-  # ── 9. Global CLAUDE.md (append, never overwrite) ──────────────────────────
+  # ── 9. Global CLAUDE.md (the kit's block, between two markers) ─────────────
   say "Global CLAUDE.md"
-  GC="$H/.claude/CLAUDE.md"
-  MARK="<!-- brain-in-a-box -->"
-  if [ -f "$GC" ] && grep -q "$MARK" "$GC"; then
-    ok "already present (skip)"
-  else
-    { echo; echo "$MARK"; cat "$REPO/engine/CLAUDE.global.template.md"; } >> "$GC"
-    ok "appended (your existing content preserved)"
-  fi
+  claude_wire "$H" block
 
   # ── 9bis. Claude Code skills (never overwrites one of yours, see the script)
   say "Claude Code skills"
-  python3 "$REPO/engine/install_skills.py" --src "$REPO/skills" --dest "$H/.claude/skills" \
+  python3 "$REPO/engine/install_skills.py" --src "$REPO/skills" --dest "$H/.claude/skills" ${CLAUDE_BEFORE:+--leave-removed} \
     && ok "skills up to date" || warn "skills: see above"
 fi
 

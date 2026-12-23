@@ -915,7 +915,7 @@ SK="$H/skills-test"; SSRC="$SK/src"; SDST="$SK/dst"; SMF="$SK/skills.json"
 mkdir -p "$SSRC/alpha" "$SSRC/beta" "$SSRC/gamma" "$SDST/beta"
 for s in alpha beta gamma; do printf -- '---\nname: %s\ndescription: test\n---\nv1\n' "$s" > "$SSRC/$s/SKILL.md"; done
 printf 'my own beta\n' > "$SDST/beta/SKILL.md"
-sk(){ python3 "$REPO/engine/install_skills.py" --src "$SSRC" --dest "$SDST" --manifest "$SMF"; }
+sk(){ python3 "$REPO/engine/install_skills.py" --src "$SSRC" --dest "$SDST" --manifest "$SMF" "$@"; }
 sk >/dev/null
 cmp -s "$SSRC/alpha/SKILL.md" "$SDST/alpha/SKILL.md" && ok "skills: a missing skill is installed" || no "skills: alpha not installed"
 grep -q 'my own beta' "$SDST/beta/SKILL.md" && ok "skills: a same-name skill the user already had is left alone" || no "skills: user's beta overwritten"
@@ -926,6 +926,12 @@ grep -q v2 "$SDST/alpha/SKILL.md" && grep -q v2 "$SDST/gamma/SKILL.md" \
 echo 'my note' >> "$SDST/alpha/SKILL.md"; echo v3 >> "$SSRC/alpha/SKILL.md"; out=$(sk)
 grep -q 'my note' "$SDST/alpha/SKILL.md" && ! grep -q v3 "$SDST/alpha/SKILL.md" && echo "$out" | grep -q 'you edited' \
   && ok "skills: a skill the user edited is kept and reported" || no "skills: user's edit lost or not reported"
+rm -rf "$SDST/gamma"; out=$(sk --leave-removed)
+[ ! -e "$SDST/gamma" ] && echo "$out" | grep -q 'left out   gamma (you deleted it)' && [ -f "$SDST/alpha/SKILL.md" ] \
+  && ok "skills: one the user deleted stays deleted (--leave-removed)" || no "skills: a deleted skill came back: $out"
+sk >/dev/null; [ -f "$SDST/gamma/SKILL.md" ] && rm -rf "$SDST"/alpha "$SDST"/gamma && sk --leave-removed >/dev/null \
+  && [ -f "$SDST/alpha/SKILL.md" ] && [ -f "$SDST/gamma/SKILL.md" ] \
+  && ok "skills: put back without the option, and when none of ours is left (a lost folder)" || no "skills: lost ones not put back"
 if [ -d "$REPO/skills" ]; then
   python3 - "$REPO/skills" <<'PY' && ok "skills: every bundled skill has a name matching its folder and a description" || no "skills: bad SKILL.md frontmatter (see above)"
 import re, sys
@@ -1023,10 +1029,11 @@ n=$(pl "$PH/src/x.plist.template" "$PH/dst/com.tester.x.plist")
 [ "$n" = 0 ] && grep -q "com.tester.x</string> $PH" "$PH/dst/com.tester.x.plist" && [ "$(mode "$PH/dst/com.tester.x.plist")" = 644 ] \
   && ok "install: a launchd plist gets __USER__ and __HOME__, mode 644" || no "install: plist placed wrong ($n)"
 
-echo "════ 13) install.sh and ~/.claude/settings.json ════"
+echo "════ 13) install.sh and ~/.claude/settings.json (engine/tests/test_claude_wire.py has the rest) ════"
 SH="$H/settings-test"; SJ="$SH/.claude/settings.json"; mkdir -p "$SH/.claude"
 eval "$(sed -n '/^# >>> settings$/,/^# <<< settings$/p' "$REPO/install.sh")"
-ms(){ ( ok(){ printf '%s\n' "$*"; }; die(){ printf 'DIED %s\n' "$*"; exit 1; }; merge_settings "$SH" "$@" ); }
+ms(){ ( ok(){ printf '%s\n' "$*"; }; warn(){ printf '%s\n' "$*"; }; die(){ printf 'DIED %s\n' "$*"; exit 1; }
+        claude_before "$SH"; [ "${1:-}" = --check ] || claude_wire "$SH" settings ); }
 baks(){ set -- "$SH/.claude"/settings.json.bak-*; [ -e "$1" ] && echo $# || echo 0; }
 printf '{\n  "model": "opus",\n  "hooks": {,}\n}\n' > "$SJ"; cp "$SJ" "$SH/ref"
 out=$(ms --check); rc1=$?; out2=$(ms); rc2=$?
@@ -1085,7 +1092,10 @@ eval "$(sed -n '/^# >>> linux$/,/^# <<< linux$/p' "$REPO/install.sh")"
 cat > "$LB/systemctl" <<STUB
 #!/bin/sh
 echo "systemctl \$*" >> "$LX/calls"
-case "\$*" in "--user show-environment") [ -e "$LX/systemd-up" ];; esac
+case "\$*" in
+  "--user show-environment") [ -e "$LX/systemd-up" ];;
+  "--user enable "*) mkdir -p "$LH/.config/systemd/user/timers.target.wants"; ln -sf "../\$3" "$LH/.config/systemd/user/timers.target.wants/\$3";;
+esac
 STUB
 cat > "$LB/loginctl" <<STUB
 #!/bin/sh
@@ -1135,7 +1145,7 @@ done
 lx(){ ( H="$LH" HOME="$LH" U=tester OS_RELEASE="${OSR:-$LX/os/ubuntu}" SYSTEMD_DIR="$LX/run/systemd/system" \
         RUNTIME_ROOT="$LX/run/user" LINGER_DIR="$LX/linger" CA_BUNDLE="$LX/os/ca.crt" OBSIDIAN_BINS="$LX/none" \
         UNITS="$LH/.config/systemd/user" MANIFEST="$LX/installed.json" PENDING="$LX/pending" BACKUP="$LX/backup" \
-        BACKED_UP=0 KEPT="" LOG="$LX/install.log" XDG_RUNTIME_DIR="" PATH="${LPATH:-$LB:$LX/sys}"
+        BACKED_UP=0 KEPT="" AGENTS=claude LOG="$LX/install.log" XDG_RUNTIME_DIR="" PATH="${LPATH:-$LB:$LX/sys}"
         export VOYAGE_API_KEY=canari-voyage
         ok(){ echo "OK $*"; }; warn(){ echo "WARN $*"; }; die(){ echo "DIED $*"; exit 1; }
         [ -z "${YES:-}" ] || ask(){ echo "ASKED $*"; return 0; }
@@ -1203,20 +1213,31 @@ cmp -s "$LX/crontab" "$LX/crontab.user" && ! echo "$c" | grep -q "enable-linger"
 out=$(YES=1 lx linux_schedule); c=$(lxcalls)
 echo "$c" | grep -qx "loginctl --no-ask-password enable-linger tester" && echo "$out" | grep -q "OK lingering is on" \
   && ok "linux systemd: lingering turned on after a yes" || no "linux systemd: linger yes path: $out"
-# systemd for this user does not answer from here, but its timers are on: cron stays out of it.
-rm -f "$LX/systemd-up" "$LX/linger/tester"; mkdir -p "$U_DIR/timers.target.wants"; ln -sf ../gbrain-nightly.timer "$U_DIR/timers.target.wants/gbrain-nightly.timer"
+# Taken off since the last run, by systemctl --user disable (lint) or by deleting the file (reflection).
+rm -f "$U_DIR/timers.target.wants/gbrain-lint.timer" "$U_DIR/timers.target.wants/brain-reflection.timer" "$U_DIR/brain-reflection.timer"
+out=$(lx linux_schedule); c=$(lxcalls); bad=""
+for t in brain-reflection gbrain-lint; do
+  echo "$out" | grep -qxF "OK $t: you took it off, left so (to put it back: $(printf %q "$REPO/install.sh") --agents claude)" || bad="$bad $t"
+done
+[ "$(echo "$c" | grep ' enable ')" = "systemctl --user enable gbrain-nightly.timer" ] && [ ! -e "$U_DIR/brain-reflection.timer" ] \
+  && echo "$out" | grep -qF "OK systemd --user timers on: gbrain-nightly (" || bad="$bad back-unasked"
+out=$(AGENTS_OPT=claude lx linux_schedule)
+[ "$(lxcalls | grep -c ' enable ')" = 3 ] && ! echo "$out" | grep -q "you took it off" || bad="$bad not-put-back"
+[ -z "$bad" ] && ok "linux systemd: a timer taken off stays off, and that is said; naming the agents puts it back" || no "linux systemd: timers taken off:$bad $out"
+# systemd for this user does not answer from here, but its timers are there: cron stays out of it.
+rm -f "$LX/systemd-up" "$LX/linger/tester"
 out=$(lx linux_schedule); c=$(lxcalls)
 cmp -s "$LX/crontab" "$LX/crontab.user" && ! echo "$c" | grep -q "crontab install" && echo "$out" | grep -q "cron is left alone" \
-  && ok "linux: timers on but systemd unreachable from here: no cron block, nothing runs twice" || no "linux: cron added beside the timers: $out"
+  && ok "linux: timers there but systemd unreachable from here: no cron block, nothing runs twice" || no "linux: cron added beside the timers: $out"
 # A block the user changed (another hour) is kept, the new one waits in pending/.
-rm -rf "$U_DIR/timers.target.wants"; lx linux_schedule >/dev/null; lxcalls >/dev/null
+rm -rf "$U_DIR"; lx linux_schedule >/dev/null; lxcalls >/dev/null
 python3 -c 'import sys; p = sys.argv[1]; t = open(p).read().replace("0 4 * * *", "30 5 * * *"); open(p, "w").write(t)' "$LX/crontab"
 cp "$LX/crontab" "$LX/crontab.mine"; out=$(lx linux_schedule); c=$(lxcalls)
 cmp -s "$LX/crontab" "$LX/crontab.mine" && grep -q '^0 4 \* \* \* /bin/bash' "$LX/pending/crontab" && echo "$out" | grep -q "WARN crontab: the brain-in-a-box lines were changed" \
   && ok "linux cron: a block the user changed is kept, the new one in pending/crontab" || no "linux cron: user's block overwritten: $out"
 
 # Moving to systemd while the user had changed the kit's cron lines: kept, and the risk said.
-touch "$LX/systemd-up"; out=$(lx linux_schedule); lxcalls >/dev/null; rm -f "$LX/systemd-up"
+touch "$LX/systemd-up"; out=$(AGENTS_OPT=claude lx linux_schedule); lxcalls >/dev/null; rm -f "$LX/systemd-up"
 cmp -s "$LX/crontab" "$LX/crontab.mine" && echo "$out" | grep -q "each job would run twice: remove them (crontab -e)" \
   && ok "linux systemd: cron lines the user changed stay, and the double run is said" || no "linux systemd: changed cron lines mishandled: $out"
 rm -rf "$LH/.config/systemd/user/timers.target.wants"
@@ -1659,6 +1680,12 @@ ixrun "$KIT"; rc=$?
   && ok "e2e: a vault already there: saved but the file with a key in it, left as it was; the folder's rights too" \
   || no "e2e: a vault already there (rc $rc): rights $(mode "$EV"), saved: $(git -C "$EV" log --format= --name-only | tr '\n' ' ')"
 
+# A brain that is in ~/Brain, where the hooks look too: linked, never a second and empty one beside it.
+ixhome; mkdir -p "$IX/home/Brain/Profile"; printf 'Mine.\n' > "$IX/home/Brain/Profile/lessons.md"; ixrun "$KIT"; rc=$?
+[ "$rc" = 0 ] && [ "$(readlink "$IX/home/Documents/Brain")" = "$IX/home/Brain" ] && [ "$(ls "$IX/home/Brain" "$IX/home/Brain/Profile" | tr '\n' ' ')" = "$IX/home/Brain: Profile  $IX/home/Brain/Profile: lessons.md " ] \
+  && [ "$(cat "$IX/home/Brain/Profile/lessons.md")" = "Mine." ] && ixout | grep -qF "your brain is in $IX/home/Brain: linked here, nothing copied" \
+  && ok "e2e: a brain in ~/Brain is linked to ~/Documents/Brain, nothing copied into it" || no "e2e: a brain in ~/Brain got a second one (rc $rc): $(ls -la "$IX/home/Documents" "$IX/home/Brain" 2>&1 | head -12)"
+
 # Claude chosen, on the command line or through the app's variable: the same install, one file
 # and one line more.
 ix "$KIT" --agents claude; rc=$?
@@ -1671,7 +1698,14 @@ ixtree > "$IX/tree-claude"; ixout > "$IX/out-claude"
   && [ -z "$(gone "$IX/out-default" "$IX/out-claude")" ] \
   && ok "e2e: --agents claude: the default's output, plus the line that says it was recorded" || no "e2e: --agents claude output differs: $(diff "$IX/out-default" "$IX/out-claude")"
 # A re-run without a choice keeps the one made before; BIAB_PREFERE alone (the app's way) changes nothing then.
+# On a Mac, a job deleted since stays so.
+rm -f "$IX/home/Library/LaunchAgents/"*.gbrain-lint.plist "$IX/calls"
 IXENV=(BIAB_PREFERE=claude); ixrun "$KIT"; rc=$?; IXENV=()
+if [ "$(uname -s)" != Linux ]; then
+  ixout | grep -qF "gbrain-lint: you took it off, left so (to put it back: $(printf %q "$KIT/install.sh") --agents claude)" \
+    && [ -z "$(ls "$IX/home/Library/LaunchAgents/"*.gbrain-lint.plist 2>/dev/null)" ] && [ "$(ixcalls | grep -c '^launchctl bootstrap ')" = 2 ] \
+    && ok "e2e mac: a launchd job the person deleted stays so, and that is said" || no "e2e mac: a deleted launchd job came back: $(ixout | grep gbrain-lint)"
+fi
 [ "$rc" = 0 ] && ixout | grep -qxF "  ✓ AI agents: Claude Code, as chosen before ($IX/home/.brain-in-a-box/agents.json)" \
   && ixtree | grep '^\.brain-in-a-box/agents.json ' | cmp -s - <(grep '^\.brain-in-a-box/agents.json ' "$IX/tree-claude") \
   && ok "e2e: a re-run keeps agents.json as it was and says so" || no "e2e: re-run lost or rewrote the choice: $(ixout | grep 'AI agents')"
@@ -1713,6 +1747,16 @@ data||0|{$PG}
 CASES
 [ -z "$bad" ] && ok "e2e: a brain in Postgres, or elsewhere on the disk, is kept as it is, with a new key or none" \
   || no "e2e: a brain left for an empty one, or its config changed:$bad"
+
+# Run by the app, from its own copy of the kit, over an older kit's block: it puts settings.json and CLAUDE.md
+# back, and calls the install failed, when anything but hooks and a new block came in.
+ixhome; mkdir -p "$IX/home/.brain-in-a-box" "$IX/home/.claude"; cp -R "$KIT" "$IX/home/.brain-in-a-box/src"
+{ echo '<!-- brain-in-a-box -->'; cat "$REPO/engine/tests/fixtures/claude-md/2026-10.txt"; } > "$IX/home/.claude/CLAUDE.md"
+cp "$IX/home/.claude/CLAUDE.md" "$IX/ref"; ixrun "$IX/home/.brain-in-a-box/src"; rc=$?
+[ "$rc" = 0 ] && cmp -s "$IX/ref" "$IX/home/.claude/CLAUDE.md" \
+  && [ "$(python3 -c 'import json, sys; print(*json.load(open(sys.argv[1], encoding="utf-8")))' "$IX/home/.claude/settings.json")" = hooks ] \
+  && ok "e2e: run by the app: hooks added to settings.json and nothing else, an older kit's block left as it is" \
+  || no "e2e: run by the app, settings.json or CLAUDE.md is not as it accepts them (rc $rc): $(tail -3 "$IX/out")"
 
 # Refused before anything is installed: Codex (closed on every system), an unknown name, a
 # preferred agent not chosen, an agents.json the kit cannot read. The option wins over the variable.
@@ -1876,13 +1920,14 @@ done
 # .github/ci/same-as-master.ps1 is install.ps1's.
 MK="$IX/master-kit"; rm -rf "$MK"; mkdir -p "$MK"
 if git -C "$REPO" rev-parse -q --verify origin/master >/dev/null 2>&1 \
-   && git -C "$REPO" archive origin/master install.sh engine skills vault-skeleton onboarding | tar -x -C "$MK"; then
+   && git -C "$REPO" archive origin/master | tar -x -C "$MK"; then
   cp "$KIT/test-hooks.sh" "$MK/test-hooks.sh"
   # The sources install.sh copies into the home, by name, that differ from master's.
   changed=$(git -C "$REPO" diff --name-only origin/master -- engine/hooks engine/bin engine/nightly engine/search | sed 's#.*/##' | sort -u)
   # The vault's skeleton and the global CLAUDE.md's template, where a new home has them.
   skel=$(git -C "$REPO" diff --name-only origin/master -- vault-skeleton engine/CLAUDE.global.template.md \
     | sed -e 's#^vault-skeleton/#Documents/Brain/#' -e 's#^engine/CLAUDE\.global\.template\.md$#.claude/CLAUDE.md#')
+  [ -e "$MK/engine/claude/wire.py" ] || skel=$(printf '%s\n.claude/CLAUDE.md\n' "$skel")   # the block's end marker, until master writes it
   # What it adds: the line install.sh prints for each new copy, install_skills.py's for a new skill.
   added=$(git -C "$REPO" diff --diff-filter=A --name-only origin/master -- engine/hooks engine/bin skills)
   added_skills=$(printf '%s\n' "$added" | sed -nE 's#^skills/([^/]+)/SKILL\.md$#\1#p' | sort -u)

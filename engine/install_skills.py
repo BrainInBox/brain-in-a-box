@@ -6,6 +6,7 @@ Shared by install.sh and install.ps1. Pure stdlib, Python 3.8+.
 Never touches what is not ours. A manifest (~/.brain-in-a-box/skills.json)
 records the hash of every skill we installed:
   - absent from ~/.claude/skills          -> installed
+  - ours, deleted by the user             -> installed again, left out with --leave-removed
   - ours and untouched, newer in the repo -> updated
   - ours but edited by the user           -> kept as is (reported)
   - not ours (same name, another tool)    -> kept as is (reported)
@@ -57,6 +58,7 @@ def main():
     ap.add_argument("--src", required=True, help="folder holding one sub-folder per skill")
     ap.add_argument("--dest", default=str(Path.home() / ".claude" / "skills"))
     ap.add_argument("--manifest", default=str(Path.home() / ".brain-in-a-box" / "skills.json"))
+    ap.add_argument("--leave-removed", action="store_true", help="do not put back a skill the user deleted")
     args = ap.parse_args()
 
     src, dest, mpath = Path(args.src), Path(args.dest), Path(args.manifest)
@@ -65,6 +67,8 @@ def main():
         return 1
     dest.mkdir(parents=True, exist_ok=True)
     manifest = load_manifest(mpath)
+    # None of ours left: the folder was lost, not each skill deleted.
+    leave = args.leave_removed and any(os.path.lexists(str(dest / name)) for name in manifest)
 
     for skill in sorted(p for p in src.iterdir() if (p / "SKILL.md").is_file()):
         name, new = skill.name, tree_hash(skill)
@@ -72,7 +76,9 @@ def main():
         mine = manifest.get(name)
         try:
             # lexists: a dangling symlink still means "someone put something here"
-            if not os.path.lexists(str(dst)):
+            if not os.path.lexists(str(dst)) and mine and leave:
+                print("  left out   %s (you deleted it)" % name)
+            elif not os.path.lexists(str(dst)):
                 copy_skill(skill, dst)
                 manifest[name] = new
                 print("  installed  %s" % name)
