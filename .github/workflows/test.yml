@@ -152,7 +152,7 @@ jobs:
           test -x "$H/.local/bin/gbq"
           test -x "$H/.local/bin/controle"
           test -x "$H/.local/bin/claude"
-          head -1 "$H/.local/bin/gbq" | grep -qx '#!/usr/bin/env bash'
+          head -1 "$H/.local/bin/gbq" | grep -qx '#!/bin/sh'
           [ "$(grep -c '<!-- brain-in-a-box -->' "$H/.claude/CLAUDE.md")" = 1 ]
           for sk in skills/*/; do test -f "$H/.claude/skills/$(basename "$sk")/SKILL.md"; done
           test -d "$H/Documents/Brain/Profile"
@@ -214,10 +214,11 @@ jobs:
           out=$(PATH="$HOME/.bun/bin:$PATH" ~/.bun/bin/gbrain --version 2>&1) || true
           [ -f witness ] || { echo "$out"; echo "::error::control: gbrain started from this folder did not run its preload, so this step proves nothing"; exit 1; }
           rm witness
+          # --brut: this brain has no key, and gbq starts gbrain for its own output only.
           for c in query search; do
-            out=$(~/.local/bin/gbq "$c" "captured corrections" 2>&1); echo "$out"
+            out=$(~/.local/bin/gbq "$c" "captured corrections" --brut 2>&1); echo "$out"
             [ ! -e witness ] || { echo "::error::gbq $c ran the folder's preload"; exit 1; }
-            echo "$out" | grep -qi 'lessons' || { echo "::error::gbq $c from / found nothing"; exit 1; }
+            echo "$out" | grep -q 'profile/lessons' || { echo "::error::gbq $c: gbrain, from /, found nothing"; exit 1; }
           done
 
       - name: Codex is refused on this system (option or BIAB_AGENTS), before anything changes
@@ -663,10 +664,12 @@ jobs:
           # gbrain reads the notes and never writes in them.
           if (((& $gb sources list --json) -join "`n") -notmatch '"mirror_read_only": true') { throw 'gbrain may write in the vault' }
           if (@(& $gb config get cycle.lint_fix) -notcontains 'false') { throw 'gbrain may rewrite notes at night' }
-          # gbrain skips README.md files; Profile/lessons.md is a page.
+          # Without a key the words answer, and nothing is said to be down.
           $q = (& "$H\.local\bin\gbq.cmd" query "captured corrections") -join "`n"; $q
-          if ($LASTEXITCODE) { throw "gbq.cmd query exited $LASTEXITCODE" }
-          if ($q -notmatch '(?i)profile/lessons' -or $q -match '#chunk') { throw 'gbq.cmd query was not answered by gbrain' }
+          if ($LASTEXITCODE -or $q -notmatch '\A(Found|Nothing sure) by words alone in ' -or $q -notmatch '(?m)^\[words\] Profile/lessons\.md ') { throw "gbq.cmd query exited $LASTEXITCODE, or lost Profile/lessons.md" }
+          # gbrain knows the vault too: its pages are in lower case (README.md files are none).
+          $q = (& "$H\.local\bin\gbq.cmd" query "captured corrections" --brut) -join "`n"; $q
+          if ($LASTEXITCODE -or $q -cnotmatch 'profile/lessons') { throw 'gbq.cmd query --brut was not answered by gbrain' }
           # The onboarding's re-index, verbatim.
           & "$H\.local\bin\gbq.cmd" sync --repo "$H\Documents\Brain" --no-pull --no-embed; if ($LASTEXITCODE) { throw 'gbq.cmd sync failed' }
           & "$H\.local\bin\gbq.cmd" embed --stale --max-usd 0.10; if ($LASTEXITCODE) { throw 'gbq.cmd embed failed on a keyword brain' }
@@ -684,9 +687,9 @@ jobs:
           if (-not (Test-Path $w)) { throw 'control: gbrain.exe started from this folder did not run its preload, so this step proves nothing' }
           Remove-Item $w
           foreach ($c in 'query', 'search') {
-            $q = (& "$H\.local\bin\gbq.cmd" $c "captured corrections" 2>&1) -join "`n"; $q
+            $q = (& "$H\.local\bin\gbq.cmd" $c "captured corrections" --brut 2>&1) -join "`n"; $q
             if (Test-Path $w) { throw "gbq.cmd $c ran the folder's preload" }
-            if ($q -notmatch '(?i)lessons') { throw "gbq.cmd $c from its own folder found nothing" }
+            if ($q -cnotmatch 'profile/lessons') { throw "gbq.cmd ${c}: gbrain, from gbq.py's folder, found nothing" }
           }
 
       - name: A hook runs the way Claude Code spawns it (exec form)
@@ -760,8 +763,8 @@ jobs:
           if ((git -C "$H\Documents\Brain" log -1 --format=%s -- Journal/lighthouse.md) -notmatch '^nightly ') { throw "today's note was not committed by the nightly" }
           $lu = Get-Content "$H\.gbrain\last-update.json" -Raw | ConvertFrom-Json
           if ($lu.status -ne 'paused' -or -not $lu.derniere_verif_ok) { throw "update step: status $($lu.status), last check $($lu.derniere_verif_ok)" }
-          $q = (& "$H\.local\bin\gbq.cmd" query "lighthouse keeper storm") -join "`n"; $q
-          if ($q -notmatch '(?i)lighthouse' -or $q -match '#chunk') { throw 'the note written today is not in gbrain after the nightly' }
+          $q = (& "$H\.local\bin\gbq.cmd" query "lighthouse keeper storm" --brut) -join "`n"; $q
+          if ($q -cnotmatch 'journal/lighthouse') { throw 'the note written today is not in gbrain after the nightly' }
           # The session's first line, spawned the way Claude Code does: its JSON or nothing, and never twice for one run.
           $cs = @(@((Get-Content "$H\.claude\settings.json" -Raw | ConvertFrom-Json).hooks.SessionStart.hooks) | Where-Object { "$($_.args)" -like '*controle-sessionstart.py*' })[0]
           $first = ('{"source": "startup", "session_id": "ci"}' | & $cs.command @($cs.args)) -join "`n"; $first
@@ -845,8 +848,8 @@ jobs:
           if (Test-Path "$H\.brain-in-a-box\agents.json") { throw 'nothing was chosen, yet agents.json was written' }
           if (Get-ScheduledTask -TaskName BrainSearchReindex -ErrorAction SilentlyContinue) { throw 'the old BrainSearchReindex task is still there' }
           if ([IO.File]::ReadAllText("$H\Documents\Brain\Journal\lighthouse.md") -ne $note) { throw 'a note changed' }
-          $q = (& "$H\.local\bin\gbq.cmd" query "lighthouse keeper storm") -join "`n"
-          if ($q -notmatch '(?i)lighthouse' -or $q -match '#chunk') { throw 'gbrain lost the note on a second run' }
+          $q = (& "$H\.local\bin\gbq.cmd" query "lighthouse keeper storm" --brut) -join "`n"
+          if ($q -cnotmatch 'journal/lighthouse') { throw 'gbrain lost the note on a second run' }
           $j = Get-Content "$env:USERPROFILE\.claude\settings.json" -Raw | ConvertFrom-Json
           $all = @(@($j.hooks.UserPromptSubmit.hooks) + @($j.hooks.Stop.hooks) + @($j.hooks.SessionStart.hooks))
           foreach ($h in 'correction-detector', 'session-logger', 'session-indexer', 'session-recap', 'gbrain-update-check', 'controle-sessionstart') {
@@ -906,7 +909,7 @@ jobs:
           if (-not $emb -or [int]$emb -lt 3) { throw "only '$emb' chunks embedded" }
           $before = @(Select-String -Path $flog -Pattern 'embeddings n=').Count
           $q = (& "$H\.local\bin\gbq.cmd" query "storm keeper lamp") -join "`n"; $q
-          if ($q -notmatch '(?i)lighthouse') { throw 'query by meaning missed the lighthouse note' }
+          if ($q -notmatch '\AFound by meaning, then by words, in ' -or $q -notmatch '(?m)^\[\d\.\d\d\] Journal/lighthouse\.md ') { throw 'query by meaning missed the lighthouse note' }
           $after = @(Select-String -Path $flog -Pattern 'embeddings n=').Count
           Get-Content $flog
           if ($after -le $before) { throw 'the query was not embedded (no vector search)' }
@@ -914,10 +917,11 @@ jobs:
       - name: Fallback - gbrain gone or impossible to install, keyword search stays
         run: |
           $H = $env:USERPROFILE
-          # gbrain removed behind the installer's back: gbq answers from the keyword index.
+          # gbrain removed behind the installer's back: the words answer, and the first line says why.
           Rename-Item "$H\.bun\bin\gbrain.exe" gbrain.exe.off
+          $alone = '\AFound by words alone \(gbrain is not installed\) in [\s\S]*\n\[words\] Journal/lighthouse\.md '
           $q = (& "$H\.local\bin\gbq.cmd" query "lighthouse keeper storm" 2>&1) -join "`n"; $q
-          if ($LASTEXITCODE -or $q -notmatch 'lighthouse.md#chunk') { throw 'no keyword fallback with gbrain missing' }
+          if ($LASTEXITCODE -or $q -notmatch $alone) { throw 'the words did not answer with gbrain missing' }
           # A re-run that cannot install gbrain (its folder is not a gbrain clone): the install still
           # succeeds, in keyword mode, and the nightly keeps the keyword index fresh.
           Rename-Item "$H\DEV\gbrain" gbrain.off
@@ -928,7 +932,7 @@ jobs:
           if ((Get-Content "$H\.brain-search\engine").Trim() -ne 'brain_search') { throw 'engine is not brain_search after a failed gbrain install' }
           & "$H\.local\bin\gbq.cmd" sync; if ($LASTEXITCODE) { throw 'gbq sync (reindex) failed in fallback mode' }
           $q = (& "$H\.local\bin\gbq.cmd" query "lighthouse keeper storm") -join "`n"; $q
-          if ($LASTEXITCODE -or $q -notmatch 'lighthouse.md#chunk') { throw 'gbq.cmd query failed in fallback mode' }
+          if ($LASTEXITCODE -or $q -notmatch $alone) { throw 'gbq.cmd query failed in fallback mode' }
           Start-ScheduledTask -TaskName BrainNightly
           Start-Sleep -Seconds 3
           $sw = [Diagnostics.Stopwatch]::StartNew()

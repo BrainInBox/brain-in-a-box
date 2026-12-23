@@ -1,5 +1,6 @@
 ---
 type: team-member
+aliases: []                        # four or five other ways to ask for this note
 role: "{{ROLE}}"
 focus:
   - "{{FOCUS_AREA_1}}"

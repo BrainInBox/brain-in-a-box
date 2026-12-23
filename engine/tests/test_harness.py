@@ -555,8 +555,10 @@ class Verify(Home):
         self.assertIn("keywords only", self.verify(("printf 'Chunks: 12\\nEmbedded: 0\\n'", hit))[1])
         self.assertEqual(self.verify(("exit 1", hit))[0], 0)
 
-    def test_the_keyword_index_answers_with_file_names(self):
-        self.assertEqual(self.verify((":", "echo '[0.86] Projects/lighthouse.md#chunk0  The keeper'"))[0], 0)
+    def test_the_lines_of_gbq_old_and_new(self):
+        for line in ("[words] Projects/lighthouse.md — Lighthouse", "[0.86] Projects/lighthouse.md — Lighthouse (2026-01-02)",
+                     "[0.86] Projects/lighthouse.md#chunk0  The keeper"):
+            self.assertEqual(self.verify((":", "echo '%s'" % line))[0], 0, line)
 
     def test_other_pages_are_not_proof(self):
         code, out = self.verify((":", "echo '[0.86] [default] profile/x#line=1 -- see projects/lighthouse'"))

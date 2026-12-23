@@ -11,7 +11,7 @@ Everyone gets the **same engine**, with **their own data** — everything stays 
 | **Vault** (`~/Documents/Brain`) | Your markdown notes: Profile · **Team · Agents · Decisions · Skills** · Journal · Projects · Clients · Resources |
 | **Skills** (`~/.claude/skills`) | `brain-boost` (what the setup does, how to grow it safely) · `controle` (the night check: what it fixed, undo, GBrain updates) · `importer-memoire` (what ChatGPT or Claude knows of you, from their export or a copy-paste, into the brain) · `quick-research` · `html-artifact` · `convert-documents-to-markdown`. Installed with the box; a skill of yours with the same name, or one you edited, is never overwritten |
 | **Hooks** (`~/.claude/hooks/brain`) | Auto-capture: corrections → `lessons.md`, sessions → `Journal/`, summaries → `memory.md` |
-| **GBrain** (`~/.gbrain`) | Search over the vault (`gbq query "..."`): by meaning with a Voyage AI key, by keywords without one |
+| **The search** (`gbq query "..."`) | Two at once: by words, always there and up to date with the note written a minute ago (`~/.brain-search`); by meaning, with [GBrain](https://github.com/garrytan/gbrain) (`~/.gbrain`) and a Voyage AI key. When one of them is down, the other answers and the first line says so |
 | **Nightly** (launchd 04:00; Linux: a systemd user timer, else cron) | update GBrain → night check → back up the vault → sync → dream cycle (dedup, facts, consolidation). Windows (Task Scheduler 04:00, catches up when the PC wakes): update GBrain → night check → back up the vault → sync → embed |
 | **Backup** (in the nightly) | your notes are committed in the vault's git, joined with what another computer sent, and pushed to its `origin` when it has one. A text file with a password or a key in it (a note, a `.env`, a browser's export of passwords) stays out, as it is on your disk, and the next session names it; Word, Excel and PDF files are not read. It refuses to push to a repository anyone can read. Two versions of the same lines wait for you, both untouched |
 | **GBrain updates** (in the nightly) | the newest release this machine has known for at least 7 days: never master, never lower, with the exact Bun gbrain's release uses (checksum verified). Code, Bun, config and brain are snapshotted first; if `gbrain doctor` fails after the switch, all of it is restored. A new install starts at the release CI tests (`engine/gbrain-pin.json`) |
@@ -55,7 +55,7 @@ That's all. It installs what's missing (Python, Git, Bun, Claude Code, Obsidian 
 
 Prefer to read the code first? Download the repository (**Code → Download ZIP**), extract it, read it, then run `powershell -ExecutionPolicy Bypass -File install.ps1` from the extracted folder: it uses those files and downloads nothing else from this repo. Started without a console (from an app, a script), it asks nothing: set `VOYAGE_API_KEY` in that process to give the key.
 
-GBrain starts at the release the Windows CI tests (`engine/gbrain-pin.json`), then the nightly moves it to the newest release at least 7 days old, as on macOS; running the install line again never moves it back down. If it cannot be installed (no network, a locked-down PC), or stops answering, `gbq query` answers from a local keyword index instead: search never goes away. Details in [the port notes](docs/proposals/windows-port.md); the install log is `~\.brain-in-a-box\install.log`.
+GBrain starts at the release the Windows CI tests (`engine/gbrain-pin.json`), then the nightly moves it to the newest release at least 7 days old, as on macOS; running the install line again never moves it back down. If it cannot be installed (no network, a locked-down PC), or stops answering, `gbq query` answers by words and says so: search never goes away. Details in [the port notes](docs/proposals/windows-port.md); the install log is `~\.brain-in-a-box\install.log`.
 
 ### macOS
 
@@ -146,8 +146,8 @@ Each member's nightly pulls the team's contributions + re-indexes. The dream cyc
 
 - **Live your life** in Claude Code: the corrections you give are captured in `lessons.md`, your sessions summarized in `Journal/`. Zero effort.
 - **Recall**: `gbq query "what did we decide about X?"` → answer from your memory, with the source.
-- **Skillify**: `gbq skillify <url-or-file>` extracts a SKILL.md draft from a tweet, article, or doc (via [gbrain](https://github.com/garrytan/gbrain)). Keep it in `~/Documents/Brain/Skills/` (searchable), and copy it to `~/.claude/skills/<name>/SKILL.md` when Claude Code should use it on its own. The `brain-boost` skill walks you through it.
-- **Brainstorm / code search**: `gbq brainstorm "<question>"` (idea generation), `gbq code-def <symbol>` / `code-refs <symbol>` (when you indexed a code repo as a source). All gbrain commands are safe through `gbq` — it routes reads through the lock-safe path and writes via clean wait.
+- **Skills**: ask Claude to write down a way of working you repeat, or one found in an article. Keep it in `~/Documents/Brain/Skills/` (searchable), and copy it to `~/.claude/skills/<name>/SKILL.md` when Claude Code should use it on its own. The `brain-boost` skill walks you through it.
+- **Code search**: `gbq code-def <symbol>` / `code-refs <symbol>` (when you indexed a code repo as a source). Any other gbrain command works through `gbq` too; those that write with a model, such as `gbq brainstorm "<question>"`, need a key for it, which the installer does not ask for.
 - **In the morning**: the dream cycle deduped/consolidated overnight. Claude's first line speaks of it only when something needs you. `/controle` says what the night check did; `/controle annuler <ID>` undoes one fix (the IDs are in `Profile/controle.md`), `/controle annuler derniere-nuit` the whole night (masked secrets stay masked: each one comes back on its own, by its ID), `/controle pause` stops the fixes and keeps the report.
 
 ## Get the most out of it
@@ -197,7 +197,7 @@ Undo any part. Your vault (`Documents/Brain`) is never touched by these:
 | Hooks | `rm -rf ~/.claude/hooks/brain`, then remove their entries in `~/.claude/settings.json` | `Remove-Item -Recurse ~\.claude\hooks\brain`, same for `settings.json` |
 | One skill | `rm -rf ~/.claude/skills/<name>` | `Remove-Item -Recurse ~\.claude\skills\<name>` |
 | Scheduled jobs | `launchctl bootout gui/$(id -u)/com.$USER.gbrain-nightly` (same for `brain-reflection`, `gbrain-lint`). Linux: `systemctl --user disable --now gbrain-nightly.timer brain-reflection.timer gbrain-lint.timer`, or `crontab -e` and delete the `brain-in-a-box` block | `Unregister-ScheduledTask BrainNightly, BrainReflection -Confirm:$false` |
-| GBrain and its index | `rm -rf ~/DEV/gbrain ~/.gbrain` | `Remove-Item -Recurse ~\DEV\gbrain, ~\.gbrain, ~\.brain-search`; Bun: Settings → Apps → Bun |
+| GBrain and its index | `rm -rf ~/DEV/gbrain ~/.gbrain ~/.brain-search` | `Remove-Item -Recurse ~\DEV\gbrain, ~\.gbrain, ~\.brain-search`; Bun: Settings → Apps → Bun |
 | Global directives | in `~/.claude/CLAUDE.md`, delete the block that starts with `<!-- brain-in-a-box -->` | same file |
 
 ## Not included (on purpose)

@@ -1,104 +1,17 @@
-#!/usr/bin/env bash
-# gbq — safe universal wrapper around `gbrain`. Bash (3.2 and up), not zsh: Linux often has
-# no zsh, and the same file runs on macOS.
-#
-# Two regimes:
-#   READS   (query, search, ask, graph-query)  → force-kill after output stabilizes.
-#           In the gbrain + PGLite(WASM) + bun combo, a read prints results then
-#           FAILS TO EXIT — the process lingers holding PGLite's single-connection
-#           lock, blocking every subsequent gbrain call (agents, cron, CLI).
-#           We watch the size of its stdout, where the results go, force-kill when
-#           it's stable ~3s, then sweep the stale lock so the next call succeeds.
-#           Its stderr does not count: gbrain may warn there seconds before it answers.
-#
-#   WRITES (sync, embed, dream, skillify, brainstorm, code-def, code-refs, sources,
-#          init, doctor, anything else) → just `wait`. They exit cleanly and may
-#          legitimately pause >3s (LLM calls in skillify/brainstorm) — force-kill
-#          here would truncate the operation. Stale-lock sweep still runs after.
-#
-# Usage: gbq query "question"  · gbq search "kw"  · gbq skillify <url>  · gbq <any>
+#!/bin/sh
+# gbq: the Brain's search (gbq query "question") and its engine (gbq <any gbrain command>).
+# The work is in ~/.brain-search/gbq.py, the same on every system; this starts it.
 
-GBRAIN="$HOME/.bun/bin/gbrain"
-# gbrain is a `#!/usr/bin/env bun` script: a shell opened before Bun was installed (or Claude Code
-# started from it) has no ~/.bun/bin on its PATH, and every call failed with 127.
-export PATH="$HOME/.bun/bin:$PATH"
-# A template of its own: GNU mktemp refuses `-t gbq` (no XXX), BSD mktemp accepts both.
-TMP=$(mktemp "${TMPDIR:-/tmp}/gbq.XXXXXX")
-ERR=$(mktemp "${TMPDIR:-/tmp}/gbq.XXXXXX")
-LOCK="$HOME/.gbrain/brain.pglite/.gbrain-lock"
+# gbrain is a `#!/usr/bin/env bun` script: a shell opened before Bun was installed lacks its folder.
+# Then the system's programs, before the caller's.
+export PATH="$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+# A question depends on nothing of the caller's folder: Codex asks without its sandbox
+# (engine/codex/brain-in-a-box.rules). The rest keeps it: `gbq import ./notes`.
+case "${1:-}" in query|search|ask|graph-query) cd / || exit 1;; esac
 
-# Read vs write — only known-buggy reads get the force-kill dance.
-case "${1:-}" in
-  query|search|ask|graph-query) IS_READ=1;;
-  *)                            IS_READ=0;;
-esac
-# A read starts gbrain from /, which no session can write to: Bun reads a bunfig.toml (whose preload
-# runs before gbrain), a .env and a tsconfig.json in the folder it starts in, and Codex runs
-# `gbq query` and `gbq search` without asking, outside its sandbox, from a session's folder
-# (engine/codex/brain-in-a-box.rules). A write keeps the caller's folder: `gbq import ./notes`.
-if [ "$IS_READ" = 1 ]; then cd / || exit 1; fi
-
-# Sweep a stale lock left by a previous force-killed read (kill -9 skips cleanup).
-# Only safe when no gbrain is actually running right now.
-if ! pgrep -f "bun.*gbrain" >/dev/null 2>&1; then
-    [ -d "$LOCK" ] && mv "$LOCK" "$LOCK.stale-$(date +%s)" 2>/dev/null
+GBQ="$HOME/.brain-search/gbq.py"
+if [ -f "$GBQ" ] && python3 -I -c "import sqlite3, sys; sys.exit(sys.version_info < (3, 9))" 2>/dev/null; then
+  exec python3 -I "$GBQ" "$@"
 fi
-
-if [ "$IS_READ" = 1 ]; then "$GBRAIN" "$@" >"$TMP" 2>"$ERR" & else "$GBRAIN" "$@" >"$TMP" 2>&1 & fi
-GP=$!
-
-if [ "$IS_READ" = "1" ]; then
-    # Force-kill dance: watch output size, kill when stable ~3s. Hard cap ~45s.
-    last=-1
-    stable=0
-    killed=0
-    for _ in $(seq 1 90); do
-        kill -0 "$GP" 2>/dev/null || break   # exited on its own — ideal
-        sz=$(wc -c <"$TMP" 2>/dev/null || echo 0)
-        if [ "$sz" -gt 0 ] && [ "$sz" = "$last" ]; then
-            stable=$((stable + 1))
-            if [ "$stable" -ge 6 ]; then     # ~3s with no new output → results done
-                kill -9 "$GP" 2>/dev/null
-                killed=1
-                break
-            fi
-        else
-            stable=0
-        fi
-        last=$sz
-        sleep 0.5
-    done
-    if kill -0 "$GP" 2>/dev/null; then   # hard cap reached
-        kill -9 "$GP" 2>/dev/null
-        killed=1
-    fi
-    if [ "$killed" = 1 ]; then
-        wait "$GP" 2>/dev/null
-        RC=0        # read output captured; the force-kill is intentional, not a failure
-        if [ ! -s "$TMP" ]; then
-            RC=124  # cut at the hard cap with nothing answered: that one is a failure
-            echo "gbq: gbrain did not answer in time" >>"$ERR"
-        fi
-    else
-        # Exited on its own: its exit code is the truth. A gbrain that refuses
-        # to start (wrong Bun, broken install) must not look like a successful read.
-        wait "$GP"; RC=$?
-    fi
-else
-    # Writes exit cleanly and may legitimately pause (LLM call) — just wait.
-    wait "$GP"; RC=$?
-fi
-
-cat "$TMP"
-cat "$ERR" >&2
-rm -f "$TMP" "$ERR"
-
-# Stale-lock sweep: if nothing else is using gbrain, a leftover lock is stale.
-if ! pgrep -f "bun.*gbrain" >/dev/null 2>&1; then
-    L="$HOME/.gbrain/brain.pglite/.gbrain-lock"
-    [ -d "$L" ] && mv "$L" "$L.stale-$(date +%s)" 2>/dev/null
-fi
-
-# Propagate gbrain's real exit code — NOT the lock-sweep test above (which is
-# false, hence exit 1, whenever there's no stale lock to clear → false failures).
-exit $RC
+echo "gbq: $GBQ is missing, or a python3 to run it (3.9 or later, with sqlite3). The installer, run again, repairs it." >&2
+exec "$HOME/.bun/bin/gbrain" "$@"

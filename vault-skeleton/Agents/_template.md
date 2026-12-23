@@ -1,5 +1,6 @@
 ---
 type: agent
+aliases: []                        # four or five other ways to ask for this note
 runtime: "{{RUNTIME}}"              # claude-code | hermes | openclaw | custom
 skills:
   - "{{SKILL_NAME_1}}"

@@ -364,7 +364,7 @@ missing_packages() {  # Debian package names of what the kit needs and this mach
   command -v python3 >/dev/null 2>&1 || p="$p python3"
   command -v git >/dev/null 2>&1 || p="$p git"
   command -v curl >/dev/null 2>&1 || p="$p curl"
-  command -v pgrep >/dev/null 2>&1 || p="$p procps"     # gbq and the nightly tell a running gbrain from a stale lock
+  command -v pgrep >/dev/null 2>&1 || p="$p procps"     # the nightly tells a running gbrain from a stale lock
   command -v bun >/dev/null 2>&1 || [ -x "$H/.bun/bin/bun" ] || command -v unzip >/dev/null 2>&1 || p="$p unzip"  # Bun's installer
   if debian_like && [ ! -s "$CA_BUNDLE" ]; then p="$p ca-certificates"; fi
   echo "${p# }"
@@ -800,6 +800,8 @@ done
 # ── 6. gbq, controle + nightly ──────────────────────────────────────────────
 say "gbq, controle + nightly"
 mkdir -p "$BIN"
+mkdir -p -m 700 "$H/.brain-search"   # the index of the search by words goes there too: it holds the notes' text
+for f in brain_search.py gbq.py; do place "$REPO/engine/search/$f" "$H/.brain-search/$f"; done
 place "$REPO/engine/bin/gbq" "$BIN/gbq" "gbq → $BIN/gbq"
 place "$REPO/engine/bin/brain-verify" "$BIN/brain-verify" "brain-verify → $BIN/brain-verify"
 place "$REPO/engine/bin/controle" "$BIN/controle" "controle → $BIN/controle"

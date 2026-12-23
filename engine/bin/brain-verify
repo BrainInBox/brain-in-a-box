@@ -8,8 +8,9 @@ Exit 0: a page came back. 1: the search answered, never with the page. 2: it cou
 (no vault, no gbq, gbq failed or gave no result at all). With 0, a second line says how much of the
 vault can be found by meaning, when gbrain says it.
 
-Only a result line counts ("[0.86] [vault] profile/lessons#line=1-9 …", "[0.86] Profile/lessons.md#chunk0"):
-a page's name in a warning, or in the question repeated back, proves nothing.
+Only a result line counts ("[0.86] Profile/lessons.md — …", "[words] Profile/lessons.md — …", or an older
+gbq's "[0.86] [vault] profile/lessons#line=1-9 …"): a page's name in a warning, or in the question
+repeated back, proves nothing.
 Standard library only.
 """
 import os
@@ -20,7 +21,7 @@ import sys
 
 PAGES = 3
 TIMEOUT = 90
-RESULT = re.compile(r"^\s*(?:\d+[.)]\s*)?\[\d+(?:\.\d+)?\]\s+(?:\[[^\]]*\]\s+)?(\S+)")
+RESULT = re.compile(r"^\s*(?:\d+[.)]\s*)?\[(?:\d+(?:\.\d+)?|words)\]\s+(?:\[[^\]]*\]\s+)?(\S+)")
 # Asked about last: the kit's own pages are the same on every machine.
 KIT = ("claude.md", "agents.md", "readme.md", "_template.md")
 

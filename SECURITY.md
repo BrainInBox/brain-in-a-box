@@ -27,7 +27,7 @@ The maintainer is one person. Reasonable response targets:
 - The hooks (`engine/hooks/*.py`) — they execute on every Claude Code session
 - The nightly script (`engine/nightly/gbrain-nightly.sh`) — runs from launchd on a Mac, a systemd user timer (or cron) on Linux
 - What the installers add to your other agents (`engine/harness/`: Hermes, OpenCode, Gemini CLI, Antigravity)
-- The `gbq` wrapper — runs against your local gbrain
+- `gbq` (`engine/bin/gbq`, `engine/search/`) — reads your notes, keeps an index of them, and runs your local gbrain
 - Path-traversal / injection in any of the above
 
 ## What's NOT in scope (upstream projects)

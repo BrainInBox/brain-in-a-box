@@ -2,7 +2,8 @@
 the current folder, nor from an empty or relative entry of the PATH: that is the folder a session, the
 night's task or a terminal runs from (a cloned repository, a download), where anyone could have put a
 claude.exe or a git.exe. shutil.which and a bare name given to subprocess look there first on Windows,
-and on every system through such an entry. A folder named in full is searched as before.
+and on every system through such an entry. A folder named in full is searched, except for gbrain: `gbq`
+runs the one the kit put in Bun's folder, and no other.
 
     python3 -I -m unittest discover -s engine/tests -v
 """
@@ -114,6 +115,7 @@ class Planted(unittest.TestCase):
                           nightly.find_git()), (git, git, git))
 
     def test_gbrain_for_gbq(self):
+        os.environ["PATH"] += os.pathsep + os.path.join(self.here, "bin")   # named in full, a project's own
         self.assertIsNone(gbq.gbrain_exe())
 
     def test_windows_own_programs_by_their_full_path(self):
@@ -141,11 +143,11 @@ class Planted(unittest.TestCase):
         unix = os.path.join(self.root, "opt", "bin")
         for d in ("\\tools", unix, "C:\\tools"):
             os.makedirs(d)
-            for name in ("claude.exe", "git", "gbrain"):
+            for name in ("claude.exe", "git"):
                 with open(os.path.join(d, name), "w", encoding="utf-8") as f:
                     f.write("#!/bin/sh\n")
                 os.chmod(os.path.join(d, name), 0o755)
-        modules = (hc, gu, gbq, nightly)
+        modules = (hc, gu, nightly)
 
         def lookups(path):
             os.environ["PATH"] = path
@@ -156,15 +158,14 @@ class Planted(unittest.TestCase):
                     p.start()
                 try:
                     return (hc.find_claude(), controle.find_git(SimpleNamespace(git=None)), gu.which("git"),
-                            nightly.find_git(), gbq.gbrain_exe())
+                            nightly.find_git())
                 finally:
                     for p in patches:
                         p.stop()
 
-        self.assertEqual(lookups("\\tools;" + unix), (None,) * 5)
+        self.assertEqual(lookups("\\tools;" + unix), (None,) * 4)
         tools = os.path.join("C:\\tools", "")
-        self.assertEqual(lookups("C:\\tools"), ([tools + "claude.exe"], tools + "git", tools + "git", tools + "git",
-                                                tools + "gbrain"))
+        self.assertEqual(lookups("C:\\tools"), ([tools + "claude.exe"], tools + "git", tools + "git", tools + "git"))
         for d in ("\\tools", "/opt/homebrew/bin", "C:tools", "", "bin"):
             with mock.patch.object(hc, "WINDOWS", True):
                 self.assertFalse(hc.absolute_folder(d), d)

@@ -1,5 +1,6 @@
 ---
 type: decision
+aliases: []                        # four or five other ways to ask for this note
 date: "{{YYYY-MM-DD}}"
 owner: "{{OWNER}}"                 # person or agent
 status: active                     # active | superseded | reversed

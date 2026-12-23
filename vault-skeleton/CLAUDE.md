@@ -21,14 +21,11 @@ On open, read in this order BEFORE responding to anything:
 
 ## Memory recall — GBrain (`gbq`)
 
-Before answering about a past decision/context/person, **query instead of guessing**:
+Before answering about a past decision/context/person, **query instead of guessing**: the question in quotes, then ten or so words the note would use (synonyms, names, the other language).
 ```
-~/.local/bin/gbq query "<natural-language question>"   # semantic search over the vault
-~/.local/bin/gbq search "<keyword>"                     # fast keyword search
-~/.local/bin/gbq skillify <url-or-file>                 # draft a SKILL.md from content
-~/.local/bin/gbq brainstorm "<question>"                # bisociation idea generator
+~/.local/bin/gbq query "How long does Koffi take to pay?" échéance délai facture paiement payment terms net 45
 ```
-Always use `gbq` — it's the safe universal wrapper for every gbrain command (reads avoid the PGLite lock hang, writes wait cleanly). Cite the returned slug. The index refreshes every night (sync + dream cycle). See `Profile/stack.md`.
+Always `gbq`, never `gbrain` directly. Cite the note. The first line says which search answered: by words, which reads the notes as they are now; by meaning (GBrain, with a key), which learns the new ones every night. See `Profile/stack.md`.
 
 ---
 
@@ -58,6 +55,9 @@ Link pages with **bare-basename wikilinks**: `[[Page-Name]]` — no folder path,
 When you write or update a page, end it with a short `## See also` section
 (2-5 wikilinks to genuinely related pages, one short reason each). A page
 nobody links to is invisible to graph traversal. Few good links > many weak.
+
+Give it `aliases:` in its properties: four or five other ways to ask for it, in the
+words this person would use. The search weighs them like the title.
 
 ---
 
