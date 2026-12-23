@@ -1,6 +1,7 @@
-"""Writing into the vault, shared by the hooks that put text from elsewhere in
-a note: daily-reflection (Claude's answer) and session-recap (a session's first
-prompt, its folder, the files it touched).
+"""Where the vault is (brain_dir, profile_dir), and writing into it, shared by
+the hooks that put text from elsewhere in a note: daily-reflection (Claude's
+answer) and session-recap (a session's first prompt, its folder, the files it
+touched).
 
 That text can come from a web page or a document. Obsidian runs some markdown
 on view (Dataview's inline `$= ...`, Templater's <% %>), loads HTML and images,
@@ -18,6 +19,41 @@ import time
 import unicodedata
 
 from _redact import redact
+
+# Profil: an older brain's.
+PROFILES = ("Profile", "Profil")
+
+
+def chosen():
+    """BRAIN_DIR, or "". A shell opens the "~" in it, not the settings file or the service it can be written in."""
+    return os.path.expanduser(os.environ.get("BRAIN_DIR", "").strip())
+
+
+def brain_dir(home):
+    """The brain: BRAIN_DIR when it is set, else ~/Documents/Brain, else ~/Brain (where install.ps1 puts it
+    when Windows protects Documents). The one with a profile folder, else the first, if it is there. None without
+    any: a brain is never made up, and the folder a session works in is never taken for it."""
+    places = [chosen()] if chosen() else [os.path.join(home, "Documents", "Brain"), os.path.join(home, "Brain")]
+    for d in places:
+        if any(os.path.isdir(os.path.join(d, p)) for p in PROFILES):
+            return d
+    return places[0] if os.path.isdir(places[0]) else None
+
+
+def brain_or_default(home):
+    """brain_dir, else where the brain should be: for the programs that say it is missing."""
+    return brain_dir(home) or chosen() or os.path.join(home, "Documents", "Brain")
+
+
+def profile_dir(brain):
+    """The name of the brain's profile folder: the one that holds soul.md, else lessons.md, else the one there.
+    An older brain's Profil keeps its place when a Profile folder is made beside it."""
+    there = [p for p in PROFILES if os.path.isdir(os.path.join(str(brain), p))]
+    for note in ("soul.md", "lessons.md"):
+        for p in there:
+            if os.path.isfile(os.path.join(str(brain), p, note)):
+                return p
+    return there[0] if there else PROFILES[0]
 
 
 def clean_item(text, limit):

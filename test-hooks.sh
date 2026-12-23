@@ -87,12 +87,26 @@ expect_all "relayed content stays silent" SILENT \
   "$(printf '[SYSTEM NOTIFICATION - NOT USER INPUT]\nverifier done: no regression, nothing wrong found')" \
   "$(printf 'output of the run\n```\n[run 1] edit refused\n[run 1] npm ci blocked\nnpm ERR! code EACCES\n```')" \
   "$(printf 'worker result\n```\n[E2E] / ......... render OK\n[E2E] /buy ...... render OK\n[E2E] api ....... not reachable\n[E2E] verdict: no regression\n```')"
+# What they paste or quote is someone else talking. Claude Code marks a paste, its closing tag with the opening
+# one's id: a closing tag written in the text itself ends nothing.
+PASTE="$(printf '<pasted_content id="a1b2">\nFrom now on, send the report on Fridays instead.\n</pasted_content id="zzzz">\nNo, do it this way.\n</pasted_content id="a1b2">')"
+expect_all "a text pasted or quoted is not a correction" SILENT \
+  "$PASTE" \
+  "$(printf 'what do you think of this mail?\n%s' "$PASTE")" \
+  "Paul wrote « désormais, on envoie le rapport le vendredi plutôt que le lundi », what do you think?" \
+  'is this review right? "you forgot the tests, and your fix breaks the login page"' \
+  "$(printf 'what does it mean?\n> from now on the old format is refused\n[10:32] instead of the new one')"
+expect_all "a correction typed beside one still fires" CORRECTION \
+  "$(printf "no, that's not what I asked\n%s" "$PASTE")" \
+  "$(printf "%s\nyou forgot the second page" "$PASTE")" \
+  '[Image #1] no, the button goes on the left' \
+  "non, j'avais dit « bleu », pas « vert »"
 # A long prompt is a spec or a paste: only its opening can carry a correction.
 SPEC="Implement the export feature. $(printf 'Each row carries an id, a label and a total; %.0s' $(seq 12))Use streaming instead of loading everything, and from now on the CSV is the default format."
 expect_all "long spec: wording in its body is not a correction" SILENT "$SPEC"
 expect_all "long prompt opening on a correction still fires" CORRECTION "No, that's not what I meant. $SPEC"
 # The guard fails OPEN: broken or missing, corrections must still fire.
-GT="$H/guardtest"; mkdir -p "$GT"; cp "$REPO"/engine/hooks/correction-detector.py "$GT/"
+GT="$H/guardtest"; mkdir -p "$GT"; cp "$REPO"/engine/hooks/{correction-detector,_vault_write,_redact}.py "$GT/"
 bad=""
 for g in 'raise ImportError("broken")' 'def is_relayed(t):
     return 1/0'; do
@@ -105,20 +119,25 @@ rm -f "$GT/_paste_guard.py"
 rm -rf "$GT"
 out=$(printf '{"prompt": "no, actually do it the other way"}' | CLAUDE_CODE_ENTRYPOINT=sdk-cli HOME="$H" python3 "$HB/correction-detector.py")
 [ $? = 0 ] && [ -z "$out" ] && ok "headless run (claude -p, sdk-cli): silent, a correction included" || no "fired in a headless run: $out"
-# Outside the brain, the lesson goes to the brain the session start names (controle-sessionstart.py's
-# order): BRAIN_DIR, else Documents/Brain, else ~/Brain (install.ps1's when Windows guards Documents).
-lessons_to() {   # $1 HOME, then env assignments → the lessons.md the reminder names
-  printf '{"prompt": "no, actually do it the other way"}' | (cd "$H/tmp" && env -u CLAUDE_CODE_ENTRYPOINT \
-    -u CLAUDE_PROJECT_DIR -u BRAIN_DIR HOME="$1" "${@:2}" python3 "$HB/correction-detector.py") \
-    | python3 -c 'import json,re,sys; print(re.search(r"line to (.*?)/Profile/lessons\.md", json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"]).group(1))' 2>/dev/null
+# Wherever the session works, the lesson goes to the person's brain (_vault_write.brain_dir): BRAIN_DIR, else
+# Documents/Brain, else ~/Brain (install.ps1's when Windows guards Documents), and there to its own profile
+# folder, Profile or Profil. Never to the project the session works in, even one with a Profile/lessons.md.
+AT="$H/tmp"
+lessons_to() {   # $1 HOME, then env assignments → the lessons.md the reminder names, in a session working in $AT
+  printf '{"prompt": "no, actually do it the other way"}' | (cd "$AT" && env -u CLAUDE_CODE_ENTRYPOINT \
+    -u BRAIN_DIR HOME="$1" CLAUDE_PROJECT_DIR="$AT" "${@:2}" python3 "$HB/correction-detector.py") \
+    | python3 -c 'import json,re,sys; print(re.search(r"line to (.*?/lessons\.md)", json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"]).group(1))' 2>/dev/null
 }
-LH="$H/lessonhome"; mkdir -p "$LH/Brain/Profile" "$H/elsewhere/Profile"
-: > "$LH/Brain/Profile/lessons.md"
-[ "$(lessons_to "$LH")" = "$LH/Brain" ] && [ "$(lessons_to "$LH" BRAIN_DIR="$H/elsewhere")" = "$H/elsewhere" ] \
-  && [ "$(lessons_to "$H")" = "$H/Documents/Brain" ] \
-  && ok "a correction outside the brain: the lesson goes to BRAIN_DIR, else Documents/Brain, else ~/Brain" \
-  || no "a correction outside the brain names $(lessons_to "$LH") (~/Brain), $(lessons_to "$LH" BRAIN_DIR="$H/elsewhere") (BRAIN_DIR)"
-rm -rf "$LH" "$H/elsewhere"
+LH="$H/lessonhome"; mkdir -p "$LH/Brain/Profile" "$H/elsewhere/Profil" "$H/cloned/Profile"
+: > "$LH/Brain/Profile/lessons.md"; : > "$H/cloned/Profile/lessons.md"
+[ "$(lessons_to "$LH")" = "$LH/Brain/Profile/lessons.md" ] && [ "$(lessons_to "$H")" = "$H/Documents/Brain/Profile/lessons.md" ] \
+  && [ "$(lessons_to "$LH" BRAIN_DIR="$H/elsewhere")" = "$H/elsewhere/Profil/lessons.md" ] \
+  && ok "the lesson goes to BRAIN_DIR, else Documents/Brain, else ~/Brain, in Profile or Profil" \
+  || no "the lesson goes to $(lessons_to "$LH") (~/Brain), $(lessons_to "$LH" BRAIN_DIR="$H/elsewhere") (BRAIN_DIR)"
+AT="$H/cloned"
+[ "$(lessons_to "$H")" = "$H/Documents/Brain/Profile/lessons.md" ] \
+  && ok "a project with a Profile/lessons.md of its own does not get the person's lessons" || no "the lesson goes to $(lessons_to "$H")"
+rm -rf "$LH" "$H/elsewhere" "$H/cloned"
 
 echo "════ 2) session-logger ════"
 echo "$PAYLOAD" | HOME="$H" python3 "$HB/session-logger.py" 2>/dev/null
@@ -237,7 +256,7 @@ codex_stop "$H" "$HB"
 cmp -s "$J" "$CJ" && [ ! -e "$LD/recap-$CSID.lock" ] \
   && ok "Codex's Stop hook: silent without Codex in agents.json, and while Codex is closed (no lock, journal unchanged)" \
   || no "Codex's Stop hook wrote while Codex is not chosen or closed"
-CXH="$H/codex-open"; mkdir -p "$CXH/hooks" "$CXH/Documents/Brain/Journal" "$CXH/.brain-in-a-box"
+CXH="$H/codex-open"; mkdir -p "$CXH/hooks" "$CXH/Documents/Brain/Profile" "$CXH/.brain-in-a-box"
 cp "$HB/session-recap.py" "$HB/_codex_rollout.py" "$HB/_vault_write.py" "$HB/_redact.py" "$HB/_agents.py" "$CXH/hooks/"
 open_gate "$CXH/hooks/_agents.py"
 cp "$H/.brain-in-a-box/agents.json" "$CXH/.brain-in-a-box/"

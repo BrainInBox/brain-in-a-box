@@ -757,7 +757,8 @@ class Night(StubCase):
         les = read(self.vault, "Profile/lessons.md")
         head = "## %s\n" % (today - timedelta(days=40)).isoformat()
         write(self.vault, "Profile/lessons.md", les.replace(
-            head, head + "- **[question]** est-ce que le bouton bleu marche aussi sur mobile ?\n"))
+            head, head + "- **[mails]** -> règle : signer avec le prénom seulement (quand : à un client)\n"
+                         "- **[question]** est-ce que le bouton bleu marche aussi sur mobile ?\n"))
         write(self.vault, "Projets/idees.md", "# Idées\n\nUne idée pour plus tard, écrite en français.\n\n"
                                               "Garder zz-unusual-shape-canari-42 et la copie de /Users/jo.doe/x.\n")
         write(self.vault, "Clients/acme.md", "# ACME\n\nContrat confidentiel canari-client, à ne jamais envoyer.\n")
@@ -825,7 +826,8 @@ ANSWER = {"suspect": False, "constats": [
     {"type": "contradiction", "a": "@E:Projects/agent.md|merge", "b": "@E:Decisions/2026-10-10-merge-delegue.md|merge",
      "citation_a": "Règle : l'agent ne merge jamais.", "citation_b": "L'agent merge les PR dont la CI est verte.",
      "actuel": "b", "confiance": "haute", "explication": "Une règle dit jamais, la décision récente dit oui."},
-], "lecons": [{"id": "@L:bouton bleu", "verdict": "bruit", "doublon_de": "aucun", "confiance": "haute"}]}
+], "lecons": [{"id": "@L:bouton bleu", "verdict": "bruit", "doublon_de": "aucun", "confiance": "haute"},
+              {"id": "@L:signer avec", "verdict": "doublon", "doublon_de": "@L:bouton bleu", "confiance": "haute"}]}
 
 
 class ClaudeAloneSkips(Night):
@@ -907,6 +909,7 @@ class GoodNight(Night):
                       "verte ». Si c'est réglé", agent[at + 1])
 
         self.assertNotIn("bouton bleu", read(self.vault, "Profile/lessons.md"))
+        self.assertIn("signer avec le prénom", read(self.vault, "Profile/lessons.md"), "not the same words: it stays")
         ecartees = read(self.vault, "Profile/Archive/lessons-ecartees.md")
         self.assertIn("## Écartées le %s (bruit)" % date.today().isoformat(), ecartees)
         self.assertIn("bouton bleu marche aussi sur mobile", ecartees)

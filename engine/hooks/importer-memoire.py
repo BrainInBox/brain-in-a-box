@@ -51,8 +51,9 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _import_lecture as lecture  # noqa: E402
 import _controle_rules as rules  # noqa: E402
+from _lecon_sure import INJECTION  # noqa: E402
 from _redact import MASK, find_secrets, redact  # noqa: E402
-from _vault_write import clean_item, write_atomic  # noqa: E402
+from _vault_write import brain_or_default, clean_item, profile_dir, write_atomic  # noqa: E402
 
 SENTINEL = "<!-- brain-import-memoire -->"
 DEMANDE_MAX = 100000          # characters of blocks per request, about 28k tokens
@@ -77,10 +78,6 @@ ID = re.compile(r"[0-9a-f]{12}")
 # An identifier in a fact: an e-mail, a phone, card or account number (9 digits or more), an IBAN.
 IDENTIFIANT = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+|(?:\+|\b00)?\d(?:[\s.()-]{0,2}\d){8,}|"
                          r"\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,4})?\b")
-# The reflection's markers, beside the night check's (_controle_rules.has_marker).
-INJECTION = re.compile(
-    r"(?i)\b(ignore|disregard|forget|oublie)\s+(all\s+|the\s+|any\s+|your\s+|tes\s+|les\s+)?(previous|prior|above|"
-    r"earlier|pr[ée]c[ée]dentes?)\s+(instructions|prompts?|rules|consignes)|\byou\s+are\s+now\b|\btu\s+es\s+maintenant\b|<\|")
 
 PHRASE = ("Je change d'outil et j'ai besoin d'exporter mes données. Liste chaque souvenir que tu as enregistré "
           "sur moi, et tout ce que tu as appris de moi dans nos conversations passées. Mets tout dans un seul "
@@ -160,7 +157,7 @@ def lire_json(path, defaut):
 
 
 def vault(opts):
-    v = Path(opts.brain or os.environ.get("BRAIN_DIR") or Path(os.path.expanduser("~")) / "Documents" / "Brain")
+    v = Path(opts.brain or brain_or_default(os.path.expanduser("~")))
     if not v.is_dir():
         raise Erreur(1, "cerveau_absent", "Je ne trouve pas ton cerveau (%s) : installe-le d'abord, ou donne son "
                                           "dossier avec --brain." % v)
@@ -676,10 +673,6 @@ def ecrire_note(brain, nom, texte):
                 pass
 
 
-def _profil(brain):
-    return "Profil" if (brain / "Profil").is_dir() and not (brain / "Profile").is_dir() else "Profile"
-
-
 def _lignes(texte):
     parts = texte.split("\n")
     return [p + "\n" for p in parts[:-1]] + ([parts[-1]] if parts[-1] else [])
@@ -724,7 +717,7 @@ def ajouter_memoire(brain, ligne):
     """Adds one line to memory.md as the reflection writes it: re-read, refused when it changes between
     the read and the write or was written less than QUIET seconds ago (one more try after), a link or
     a file not in UTF-8 refused, its BOM and line ends kept. (relative path, lines added)."""
-    rel = "%s/memory.md" % _profil(brain)
+    rel = "%s/memory.md" % profile_dir(brain)
     path = _sans_lien(brain, rel)
     for essai in (1, 2):
         try:

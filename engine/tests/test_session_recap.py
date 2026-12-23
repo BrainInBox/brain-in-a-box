@@ -201,17 +201,19 @@ class Codex(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="biab-recap-codex-"))
         self.home, self.codex_home = self.root / "home", self.root / "home" / ".codex"
-        self.journals, self.locks = self.root / "Journal", self.root / "locks"
+        brain, self.locks = self.root / "Brain", self.root / "locks"
+        self.journals = brain / "Journal"
+        (brain / "Profile").mkdir(parents=True)
         self.home.mkdir()
         day = time.strftime("%Y-%m-%d")
         self.journal = self.journals / f"{day}.md"
         self.day = day
         saved = dict(os.environ)
         self.addCleanup(lambda: (os.environ.clear(), os.environ.update(saved)))
-        os.environ.update(HOME=str(self.home), USERPROFILE=str(self.home))
-        for p in (mock.patch.object(rc, "JOURNAL_DIR", self.journals), mock.patch.object(rc, "LOCK_DIR", self.locks)):
-            p.start()
-            self.addCleanup(p.stop)
+        os.environ.update(HOME=str(self.home), USERPROFILE=str(self.home), BRAIN_DIR=str(brain))
+        p = mock.patch.object(rc, "LOCK_DIR", self.locks)
+        p.start()
+        self.addCleanup(p.stop)
 
     def tearDown(self):
         shutil.rmtree(self.root, ignore_errors=True)
@@ -366,8 +368,46 @@ class Codex(unittest.TestCase):
                                    capture_output=True, timeout=60)
                 self.assertIn("LOADED " + loaded, p.stdout.decode("utf-8", "replace"),
                               p.stderr.decode("utf-8", "replace")[-800:])
-                journal = self.home / "Documents" / "Brain" / "Journal" / f"{self.day}.md"
-                self.assertIn("sid:`%s`" % rc.shown_id(sid, agent), journal.read_text(encoding="utf-8"))
+                self.assertIn("sid:`%s`" % rc.shown_id(sid, agent), self.journal.read_text(encoding="utf-8"))
+
+
+class Brain(unittest.TestCase):
+    """Where a session is written: the brain every hook finds (_vault_write.brain_dir), never one made up."""
+
+    def test_the_brain_where_it_is_or_nothing(self):
+        root = Path(tempfile.mkdtemp(prefix="biab-recap-brain-"))
+        self.addCleanup(shutil.rmtree, str(root), True)
+        home, project = root / "home", root / "a cloned project"
+        (project / "Profile").mkdir(parents=True)
+        home.mkdir()
+        tx = root / "claude.jsonl"
+        tx.write_text(json.dumps({"type": "assistant", "timestamp": DAY + "T10:00:00Z", "message": {"content": [
+            {"type": "tool_use", "name": "Read", "input": {}}] * 3}}) + "\n", encoding="utf-8")
+        saved = dict(os.environ)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(saved)))
+        os.environ.update(HOME=str(home), USERPROFILE=str(home), CLAUDE_PROJECT_DIR=str(project))
+        os.environ.pop("BRAIN_DIR", None)
+
+        def stop(sid):
+            with mock.patch.object(sys, "argv", ["session-recap.py"]), contextlib.suppress(SystemExit), \
+                    mock.patch.object(rc, "LOCK_DIR", root / "locks"), \
+                    mock.patch.object(sys, "stdin", io.StringIO(json.dumps(
+                        {"session_id": sid, "cwd": "/w/proj", "transcript_path": str(tx)}))):
+                rc.main()
+            return sorted(str(p.relative_to(root)) for p in root.rglob("*.md"))
+
+        day = time.strftime("%Y-%m-%d") + ".md"
+        self.assertEqual(stop("none-0001"), [], "no brain: none is made, the project is not taken for it")
+        (home / "Documents" / "Brain").mkdir(parents=True)   # notes from before the kit: no profile folder
+        self.assertEqual(stop("bare-0002"), [os.path.join("home", "Documents", "Brain", "Journal", day)])
+        (home / "Brain" / "Profil").mkdir(parents=True)   # ~/Brain, and an older brain's folder name
+        self.assertIn(os.path.join("home", "Brain", "Journal", day), stop("home-0003"))
+        (root / "chosen" / "Profile").mkdir(parents=True)
+        os.environ["BRAIN_DIR"] = str(root / "chosen")
+        self.assertIn(os.path.join("chosen", "Journal", day), stop("env-0004"))
+        (home / "Notes" / "Profile").mkdir(parents=True)
+        os.environ["BRAIN_DIR"] = "~/Notes"   # as it is written in a settings file, where no shell opens it
+        self.assertIn(os.path.join("home", "Notes", "Journal", day), stop("tilde-0005"))
 
 
 def rc_sentinel():

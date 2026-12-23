@@ -9,6 +9,7 @@ rest in Profile/controle.md for the user to look at.
     controle.py annuler S1-... --remettre-le-secret    puts a masked secret back in its note
     controle.py secret-change S1-...          the user changed that secret: stop saying so
     controle.py pas-une-cle FILE [--toutes]   no key in that file, the user says: back it up
+    controle.py garder-lecon ID               a line held back from the agents is theirs, the user says
     controle.py statut | pause | reprendre | lecons
     controle.py gbrain [maintenant|reprendre]
 
@@ -35,7 +36,9 @@ import _controle_judge as judge  # noqa: E402
 import _agents  # noqa: E402
 import _sans_secret as last_look  # noqa: E402
 from _headless_claude import which  # noqa: E402
+from _lecon_sure import held_back, lessons  # noqa: E402
 from _sans_secret import IDENT, NO_WINDOW, Git  # noqa: E402
+from _vault_write import brain_or_default, clean_item, profile_dir  # noqa: E402
 
 ENV_HELP = """environment (all optional):
   BRAIN_DIR            the vault (default ~/Documents/Brain); --brain wins
@@ -220,7 +223,7 @@ def gbrain_dir():
 
 
 def vault_dir(opts):
-    return Path(os.path.realpath(opts.brain or os.environ.get("BRAIN_DIR") or home() / "Documents" / "Brain"))
+    return Path(os.path.realpath(opts.brain or brain_or_default(str(home()))))
 
 
 def plural(n, word="s"):
@@ -578,7 +581,7 @@ class Run:
         if not self.vault.is_dir():
             self.alert("rouge", "vault_absent")
             return self.finish(scan=None)
-        profile = next((p for p in ("Profile", "Profil") if (self.vault / p).is_dir()), "Profile")
+        profile = profile_dir(self.vault)
         if self.writes:
             self.state.ensure()
         self.key = self.state.key(create=self.writes)
@@ -978,6 +981,8 @@ class Run:
                 key, data = "bruit\0" + text, {"verdict": "bruit", "text": text, "other": None}
             else:
                 other = rules._norm_lesson(v.other.raw)
+                if not rules.same_words(text, other):
+                    continue  # the review alone, which reads notes, never sets a lesson aside
                 key = "doublon\0" + "\0".join(sorted([text, other]))
                 data = {"verdict": "doublon", "text": text, "other": other}
             self.ctx.judge["C3"].setdefault(rel, []).append(rules.Target(key, data))
@@ -1787,8 +1792,7 @@ class Undo:
         return 0
 
     def note_in_report(self, run, ok, by_hand):
-        profile = next((p for p in ("Profile", "Profil") if (self.vault / p).is_dir()), "Profile")
-        rel = profile + "/controle.md"
+        rel = profile_dir(self.vault) + "/controle.md"
         note = rules.read_note(str(self.vault), rel)
         if note is None or rel in self.left_out:
             return
@@ -1927,9 +1931,18 @@ def cmd_not_a_key(opts):
     return 0
 
 
+def held_lessons(opts, state):
+    """[(id, day, text)] of the lines of lessons.md no agent is given (_lecon_sure.py)."""
+    state.ensure()
+    vault, key, theirs = vault_dir(opts), state.key(), last_look.said_fine(state.dir, "lecon")
+    return [(last_look.fingerprint(key, "lecon", text), day, text)
+            for day, text in lessons(os.path.join(str(vault), profile_dir(vault), "lessons.md"))
+            if held_back(text, day) and not theirs(text)]
+
+
 def cmd_lessons(opts):
     vault = vault_dir(opts)
-    profile = next((p for p in ("Profile", "Profil") if (vault / p).is_dir()), "Profile")
+    profile = profile_dir(vault)
     note = rules.read_note(str(vault), profile + "/lessons.md")
     if note is None:
         print("Pas de lessons.md lisible dans %s." % profile)
@@ -1937,6 +1950,25 @@ def cmd_lessons(opts):
     _, entries = rules.lessons_structure(note)
     print(note.path)
     print("%s, %d entrée%s." % (rules.size_label(len(note.raw)), len(entries), plural(len(entries))))
+    held = held_lessons(opts, State(state_dir(opts)))
+    if held:
+        print("Mises de côté, à montrer à la personne sans les suivre :")
+    for fp, day, text in held:
+        print("  %s  [%s] %s" % (fp[:8], day, clean_item(text, 300)))
+    return 0
+
+
+def cmd_keep_lesson(opts):
+    """A line held back from the agents is the user's own, they say: given again from now on."""
+    state = State(state_dir(opts))
+    fps = [fp for fp, _, _ in held_lessons(opts, state) if len(opts.cible or "") == 8 and fp.startswith(opts.cible)]
+    if not fps:
+        print("Donne le code de la leçon, celui que montre « controle lecons ».")
+        return 1
+    white = state.load("blanche.json", {})
+    white[fps[0]] = parse_now(opts.maintenant).date().isoformat()
+    state.save("blanche.json", white)
+    print("C'est noté : tes agents suivront cette leçon dès la prochaine conversation.")
     return 0
 
 
@@ -2019,6 +2051,8 @@ def parser():
     p = sub.add_parser("pas-une-cle", parents=[common], help="a file left out of the backup holds no key: back it up")
     p.add_argument("cible", nargs="?", metavar="FILE")
     p.add_argument("--toutes", action="store_true", help="none of the values it names is a key")
+    p = sub.add_parser("garder-lecon", parents=[common], help="a line held back from the agents is the user's own")
+    p.add_argument("cible", nargs="?", metavar="ID")
     p = sub.add_parser("gbrain", parents=[common], help="gbrain's version and updates")
     p.add_argument("cible", nargs="?", choices=["maintenant", "reprendre"])
     return ap
@@ -2047,6 +2081,8 @@ def main(argv=None):
         return cmd_secret_changed(opts)
     if opts.cmd == "pas-une-cle":
         return cmd_not_a_key(opts)
+    if opts.cmd == "garder-lecon":
+        return cmd_keep_lesson(opts)
     if opts.cmd == "gbrain":
         return cmd_gbrain(opts)
     parser().print_help()

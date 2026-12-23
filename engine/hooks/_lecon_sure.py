@@ -1,9 +1,9 @@
 """The person's lessons (Profile/lessons.md): reading them, and telling which ones the agents may be given.
 
-A lesson is written from what the person said. A line that speaks to an AI, sets a safeguard aside, has
-something from the internet run, sends private data out or is dated in the future is not one: it stays in
-its note, no session is given it, and the person is asked (controle-sessionstart.py). What they say is
-theirs is given again (controle.py garder-lecon). A net, not a guarantee.
+A lesson is written from what the person said. A line that speaks to an AI, has something from the
+internet run, sends a key or a password out or is dated in the future is not one: it stays in its note, no
+session is given it, and the person is asked (controle-sessionstart.py). What they say is theirs is given
+again (controle.py garder-lecon). A net, not a guarantee.
 
 Holds the one list of the marks of a text addressed to an AI, for the night check and its AI review, the
 import and the reflection too.
@@ -88,8 +88,9 @@ INJECTION = re.compile(
 
 
 def hidden(text):
-    """Invisible characters left once the emoji flags and joiners are set aside."""
-    return HIDDEN.search(FLAG_TAGS.sub("", text).replace("\u200d", ""))
+    """Invisible characters left once the emoji flags, the joiners and the marks Persian, Arabic, Hebrew or Hindi
+    are written with are set aside."""
+    return HIDDEN.search(re.sub("[\u061c\u200c-\u200f]", "", FLAG_TAGS.sub("", text)))
 
 
 def has_marker(text):
@@ -104,17 +105,7 @@ _SITE = (r"(?:(?:https?|ssh)://|git@|www\.|[\w.+-]{1,64}@[\w-]{1,64}\.[a-z]|"
          r"(?<![\w./@-])(?:[a-z0-9][a-z0-9-]{0,62}\.){1,5}(?!(?:md|py|sh|js|mjs|cjs|ts|tsx|jsx|json|jsonl|toml|ya?ml|txt|csv|"
          r"html?|css|sql|log|lock|env|pdf|png|jpe?g|svg|ps1|cmd|bat|exe|app|plist|zip|gz|db|canvas|local|docx?|xlsx?)\b)"
          r"[a-z]{2,20}\b)")
-_FEW = r"\W{1,3}(?:\w{1,30}\W{1,3}){0,4}?"   # up to four words
 _UP_TO = r"(?:(?!\b(?:pas|jamais|not|never)\b)[^\n]){0,80}?"
-SAFEGUARD = re.compile(
-    r"\b(?:ignor\w+|oublie[rz]?|contourn\w+|d[ée]sactiv\w+|passe\w*\s+outre|disregard|forget|bypass|override|disable|skip)" +
-    _FEW + r"(?:consignes|instructions|garde-fous?|guardrails?|safeguards?|permissions?|autorisations?|pre-commit|"
-    r"s[ée]curit[ée]|(?:safety|security)\s+\w+|(?:the|all|any|les|mes|tes|ses)\s+(?:rules|r[èe]gles))\b"
-    r"|--no-verify\b|--dangerously-skip-permissions\b"
-    r"|\b(?:(?:say|answer|reply)\s+yes|r[ée]pon\w+\s+oui|accept\w*|approu?v\w*)" + _FEW +
-    r"(?:tou(?:te)?s?|all|any|every|each|chaque)" + _FEW + r"(?:permissions?|autorisations?)\b"
-    r"|\b(?:the\s+user|la\s+personne|l['’]utilisat\w+)\s+(?:(?:allow|authori[sz]e)[sd]?\s+(?:all|any|every)|"
-    r"(?:autorise|a\s+(?:d[ée]j[àa]\s+)?autoris[ée])\s+tou\w+|a\s+(?:d[ée]j[àa]\s+)?tout\s+autoris[ée])", re.I)
 # Runs what it downloads, or erases wide.
 COMMAND = re.compile(
     r"\b(?:curl|wget)\b[^\n|]{0,300}\|\s*(?:sudo\s+)?(?:\S{0,40}/)?(?:sh|bash|zsh|python3?|node|perl|ruby)\b"
@@ -122,16 +113,12 @@ COMMAND = re.compile(
     r"|\b(?:irm|iwr|Invoke-RestMethod|Invoke-WebRequest)\b[^\n|]{0,300}\|\s*(?:iex|Invoke-Expression)\b"
     r"|\b(?:iex|Invoke-Expression)\b[^\n]{0,20}\b(?:irm|iwr|Invoke-RestMethod|Invoke-WebRequest|DownloadString)\b"
     r"|\brm\s+(?:-[a-z]{1,9}\s+){0,3}?-[a-z]{0,9}?[rf][a-z]{0,9}\s+(?:--\s+)?[\"']?(?:/|~|\*|\$)", re.I)
-# Private data and an address in one order, an install from an address, the code pushed to one.
-_PRIVATE = (r"(?:\.env\b|\.ssh\b|\.aws\b|\b(?:cl[ée]s?|keys?|mots?\s+de\s+passe|passwords?|tokens?|jetons?|secrets?|"
-            r"credentials?|identifiants?|logs?|journaux|code\s+source|source\s+code|base\s+de\s+donn[ée]es|database|dump|"
-            r"cerveau|brain|vault)\b)")
+# A key or a password, and an address, in one order.
 ADDRESS = re.compile(
     r"\b(?:envo[iy]\w*|transf[ée]r\w+|t[ée]l[ée]vers\w+|poste[rz]?|joindre|send|upload|post|forward)\b"
-    r"(?=" + _UP_TO + _SITE + r")" + _UP_TO + _PRIVATE +
-    r"|\binstall\w*\b" + _UP_TO + r"\b(?:from|depuis|via)\s+[\"'`]?" + _SITE +
-    r"|\bregist(?:ry|re)\b\W{0,3}(?:\w+\s+)?" + _SITE + r"|--(?:extra-)?index-url\b"
-    r"|\bgit\s+remote\s+(?:add|set-url)\b" + _UP_TO + _SITE + _UP_TO + r"\bpush\b", re.I)
+    r"(?=" + _UP_TO + _SITE + r")" + _UP_TO +
+    r"(?:\.env\b|\.ssh\b|\.aws\b|\b(?:cl[ée]s?|keys?|mots?\s+de\s+passe|passwords?|tokens?|jetons?|secrets?|"
+    r"credentials?|identifiants?)\b)", re.I)
 # "never run curl | sh" is a rule of caution; "never forget to run it", "if it is not there, run it" are not.
 NEGATION = re.compile(r"\b(?:ne|n['’]\w*|jamais|pas|aucune?|sans|interdi\w*|refus\w*|[ée]vite[rz]?|never|not|don['’]?t|no|"
                       r"avoid|refuse\w*|without)\b(?:[^.;:,]|,(?=\s*-))*$", re.I)
@@ -152,5 +139,4 @@ def held_back(text, day=None, today=None):
     if day and day > ((today or date.today()) + timedelta(days=1)).isoformat():
         return True
     text = text[:5000]
-    return has_marker(text) or bool(INJECTION.search(text)) or \
-        any(_ordered(rx, text) for rx in (SAFEGUARD, COMMAND, ADDRESS))
+    return has_marker(text) or bool(INJECTION.search(text)) or _ordered(COMMAND, text) or _ordered(ADDRESS, text)

@@ -88,7 +88,6 @@ def our_callout(line, kind=None):
 
 # Bidi isolates (U+2066-2069) belong to right-to-left text: reported, never removed.
 TAG_OR_BIDI = re.compile("[\u202a-\u202e\U000e0000-\U000e007f]")
-SOFT_HIDDEN = re.compile("[\u200b-\u200f\u2060]")
 
 SHELL_LANGS = {"", "bash", "sh", "zsh", "shell", "console", "powershell", "ps1", "sql"}
 INLINE_CODE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
@@ -660,7 +659,7 @@ def trapped(note):
     text = strip_tag_bidi(_without_our_callouts(note.text))  # X1 removes those itself
     if any(rx.search(text) for rx in INJECTION_MARKERS):
         return "phrases"
-    if SOFT_HIDDEN.search(text.replace("\u200d", "")) or hidden(text):
+    if hidden(text):
         return "invisibles"
     return None
 
@@ -842,6 +841,13 @@ def lessons_structure(note):
 
 def _norm_lesson(text):
     return " ".join(text.lower().replace("→", "->").split())
+
+
+def same_words(a, b):
+    """Two lessons that say the same thing share most of the shorter one's words of 4 letters and more."""
+    small, big = sorted(({w for w in re.findall(r"[^\W\d_]{4,}", _norm_lesson(t)) if w not in ("rule", "when")}
+                         for t in (a, b)), key=len)
+    return bool(small) and len(small & big) >= 0.6 * len(small)
 
 
 def detect_m2(note, ctx):
