@@ -38,8 +38,8 @@ your notes and what you changed are kept.
   --prefere <agent>     the one that writes the evening summary when both are chosen
                         (or BIAB_AGENTS / BIAB_PREFERE; Codex is not open on any system yet)
   --harness <list>      the other agents that get the brain: auto (each one found here), none, or
-                        hermes,opencode,gemini,antigravity (or BIAB_HARNESS). Without it, what was
-                        chosen the last time, auto until then
+                        hermes,opencode,gemini,antigravity,codex (or BIAB_HARNESS). Without it, what
+                        was chosen the last time, auto until then
   --company <git-url>   join a team: its vault becomes a second place your searches look in
   --with-gstack         also install gstack (Garry Tan's 23 AI specialists for Claude Code)
   --version             the version of this copy
@@ -177,12 +177,10 @@ agents_question() {
 # <<< agents
 
 # >>> codex
-# Codex, when it is chosen (docs/proposals/codex.md, §3). OpenAI's official installer, for this user
+# Codex, when it is chosen (docs/proposals/codex.md, §3): OpenAI's official installer, for this user
 # (no sudo), at the version CI tests, its script checked against a pinned SHA-256 before it runs (it
-# then checks the binary's own digest); the kit's block in the global AGENTS.md Codex reads; the
-# hooks in its hooks.json, approved for the user, who is told so; gbq's two reads allowed outside its
-# sandbox; an AGENTS.md in the vault. What the user has there is merged into or left alone, never
-# replaced: hooks.json and config.toml are backed up (0600) first and written in one step.
+# then checks the binary's own digest). Chosen or not, a Codex found here gets the brain with the other
+# agents: engine/harness/wire.py.
 CODEX_VERSION=0.162.1
 CODEX_INSTALLER_URL="https://github.com/openai/codex/releases/download/rust-v$CODEX_VERSION/install.sh"
 CODEX_INSTALLER_SHA256=150e3cf675682efeaac115aa3747add3f27887896d04ce6d0b56478d8b428bf6
@@ -225,64 +223,6 @@ codex_install() {
     warn_log "Codex did not install (the log says why): re-run ./install.sh, or see https://developers.openai.com/codex/cli"
   fi
   rm -rf "$d"
-}
-codex_py() {  # codex_py check|merge|approve|restore|global <codex home> <arg>: hooks.json, config.toml, AGENTS.md
-  python3 -I "$REPO/engine/codex/wire.py" "$@"
-}
-codex_global() {
-  local out
-  if out="$(codex_py global "$CODEX_DIR" "$REPO/engine/CLAUDE.global.template.md")"; then ok "$out"; else warn "$out"; fi
-}
-codex_wire() {  # the kit's hooks in hooks.json, then their approval in config.toml, which Codex checks
-  local out cb st n bak kept
-  out="$(codex_py merge "$CODEX_DIR" "$HOOKS")" || { warn "$out"; return 0; }
-  ok "$out"
-  python3 -I "$REPO/engine/hooks/_agents.py" pose-hooks >/dev/null || warn "could not note in $STATE when Codex's hooks were wired"
-  cb="$(codex_bin)"
-  if [ -z "$cb" ]; then
-    warn "Codex is not installed, so the kit could not approve its hooks there: re-run ./install.sh once it is (or approve them in Codex: /hooks)"
-    return 0
-  fi
-  if [ -e "$CODEX_DIR/config.toml" ] && ! logged env -u VOYAGE_API_KEY CODEX_HOME="$CODEX_DIR" "$cb" features list; then
-    warn "Codex cannot read $CODEX_DIR/config.toml as it is (codex features list fails, see $LOG): the kit did not approve its hooks. Fix it and re-run ./install.sh, or approve them in Codex: /hooks"
-    return 0
-  fi
-  out="$(codex_py approve "$CODEX_DIR" "$HOOKS")" || out="error"
-  { read -r st; read -r n; read -r bak; read -r kept; } <<EOF || true
-$out
-EOF
-  case "$st" in
-    unchanged)
-      ok "Codex: the kit's $n hooks are approved, by the kit for you ($CODEX_DIR/config.toml): see or turn them off with /hooks in Codex" ;;
-    written)
-      if logged env -u VOYAGE_API_KEY CODEX_HOME="$CODEX_DIR" "$cb" features list; then
-        [ "$bak" = - ] && bak="" || bak=", previous version: $bak"
-        ok "Codex: the kit approved its $n hooks for you ($CODEX_DIR/config.toml$bak), so Codex runs them without asking. See them, or turn them off, with /hooks in Codex"
-      else
-        codex_py restore "$CODEX_DIR" "$bak" || true
-        warn "Codex refused config.toml with the kit's approval (see $LOG): put back as it was. Approve the kit's hooks in Codex: /hooks"
-      fi ;;
-    refused)
-      warn "Codex: $n, so the kit did not approve its hooks: open Codex, type /hooks and approve them" ;;
-    none)
-      warn "Codex: none of the kit's hooks is in hooks.json as the kit writes it: nothing approved (see them with /hooks in Codex)" ;;
-    *)
-      warn "Codex: the kit could not approve its hooks (${out:-no answer}): open Codex, type /hooks and approve them" ;;
-  esac
-  [ "${kept:--}" = - ] || warn "Codex: the approval you set in /hooks for $kept is kept as you set it"
-}
-codex_rules() {  # gbq query and gbq search without asking, at the kit's gbq only
-  case "$H" in
-    *'"'*|*'\'*) warn "Codex: your home folder's path has a quote or a backslash, so gbq is not allowed without asking"; return 0 ;;
-  esac
-  mkdir -p "$CODEX_DIR/rules"
-  place "$REPO/engine/codex/brain-in-a-box.rules" "$CODEX_DIR/rules/brain-in-a-box.rules" \
-    "gbq query and gbq search run without asking in Codex ($CODEX_DIR/rules/brain-in-a-box.rules)"
-}
-codex_vault() {  # codex_vault <vault>: an AGENTS.md at its root when it has none: Codex reads it, never CLAUDE.md
-  if [ -e "$1/AGENTS.md" ] || [ -L "$1/AGENTS.md" ]; then ok "$1/AGENTS.md already there (kept as is)"; return 0; fi
-  cp "$REPO/engine/codex/AGENTS.vault.md" "$1/AGENTS.md" && ok "$1/AGENTS.md placed: Codex reads the vault's CLAUDE.md through it" \
-    || warn "could not write $1/AGENTS.md"
 }
 # <<< codex
 
@@ -565,9 +505,8 @@ choose_agents                 # a choice refused stops us before anything is cha
 if with_agent claude; then
   claude_before "$H"   # a settings.json we cannot read stops us before anything is changed
 fi
-if with_agent codex; then       # nor a hooks.json of Codex's
+if with_agent codex; then
   CODEX_DIR="$(python3 -I "$REPO/engine/hooks/_agents.py" codex-home)" || die "$STATE/agents.json does not say where Codex lives: re-run ./install.sh with --agents"
-  out="$(codex_py check "$CODEX_DIR" "$HOOKS")" || die "$out"
 fi
 mkdir -p "$STATE"
 ( umask 077; : >> "$LOG" ); chmod 600 "$LOG"
@@ -796,8 +735,9 @@ for f in "$REPO"/engine/hooks/*.py; do
   place "$f" "$HOOKS/$(basename "$f")"
 done
 # What the night runs to give the brain to an agent that came after the install.
-mkdir -p "$HOOKS/harness/hermes" "$HOOKS/harness/opencode"
-for f in harness/wire.py harness/hermes/__init__.py harness/hermes/plugin.yaml harness/opencode/brain-in-a-box.js CLAUDE.global.template.md; do
+mkdir -p "$HOOKS/harness/hermes" "$HOOKS/harness/opencode" "$HOOKS/codex"
+for f in harness/wire.py harness/hermes/__init__.py harness/hermes/plugin.yaml harness/opencode/brain-in-a-box.js \
+         codex/wire.py codex/brain-in-a-box.rules codex/AGENTS.vault.md CLAUDE.global.template.md; do
   place "$REPO/engine/$f" "$HOOKS/$f" "$f"
 done
 
@@ -854,28 +794,24 @@ if with_agent claude; then
     && ok "skills up to date" || warn "skills: see above"
 fi
 
-# ── 9ter. Codex: installed when missing, its AGENTS.md, hooks and skills, when it is chosen ──
+# ── 9ter. Codex: installed when missing, and its skills, when it is chosen ──
 if with_agent codex; then
   say "Codex ($CODEX_DIR)"
   ( umask 077; mkdir -p "$CODEX_DIR" ) || die "could not create $CODEX_DIR"   # where auth.json goes: private
   codex_install
   # What Codex must have turned off before a question without tools: read by the launcher next to it.
   place "$REPO/engine/codex-features.json" "$HOOKS/codex-features.json"
-  codex_global
-  codex_wire
-  codex_rules
-  codex_vault "$BRAIN"
   say "Codex skills (~/.agents/skills)"
   python3 "$REPO/engine/install_skills.py" --src "$REPO/skills" --dest "$H/.agents/skills" --manifest "$STATE/skills-codex.json" \
     && ok "skills up to date" || warn "skills: see above"
 fi
 
-# ── 9quater. The other agents found here: Hermes, OpenCode, Gemini CLI, Antigravity ──
+# ── 9quater. The other agents found here: Hermes, OpenCode, Gemini CLI, Antigravity, Codex ──
 # >>> harness
 wire_harness() {
   local out line
   if ! out="$(python3 -I "$REPO/engine/harness/wire.py" "$HOOKS" "$HARNESS")"; then
-    warn "--harness (or BIAB_HARNESS) takes auto, none, or names among hermes, opencode, gemini, antigravity: no other agent was wired"
+    warn "--harness (or BIAB_HARNESS) takes auto, none, or names among hermes, opencode, gemini, antigravity, codex: no other agent was wired"
     return 0
   fi
   [ -n "$out" ] || return 0
@@ -1098,11 +1034,7 @@ Last step — the ONBOARDING (15 min) that fills in YOUR profile:
   then paste:  "Read $REPO/onboarding/ONBOARDING.md and run it to personalize me."
 EOF
 fi
-# An agent chosen before and not any more: what the kit put in place for it stays (it has no uninstall).
-# Codex's, only once the kit has wired it (codex-hooks-poses.json): a Codex of the user's own is not read.
-if ! with_agent codex && [ -f "$STATE/codex-hooks-poses.json" ] && grep -qF "/.claude/hooks/brain/" "${CODEX_HOME:-$H/.codex}/hooks.json" 2>/dev/null; then
-  printf "\n\033[1;33m⚠ Codex is not chosen any more: what the kit put in place for it stays, and its hooks keep quiet. To remove it: /hooks in Codex, the block after <!-- brain-in-a-box --> in its AGENTS.md, and the skills %s lists in ~/.agents/skills.\033[0m\n" "$STATE/skills-codex.json"
-fi
+# Claude Code chosen before and not any more: what the kit put in place for it stays (it has no uninstall).
 if ! with_agent claude && grep -qF "/.claude/hooks/brain/" "$H/.claude/settings.json" 2>/dev/null; then
   printf "\n\033[1;33m⚠ Claude Code is not chosen any more: its hooks in ~/.claude/settings.json, the block after <!-- brain-in-a-box --> in ~/.claude/CLAUDE.md and the skills %s lists in ~/.claude/skills stay, and run if you open Claude Code. To remove them: /hooks in Claude Code, that block, those skills.\033[0m\n" "$STATE/skills.json"
 fi

@@ -3,8 +3,8 @@ before a change, what the kit put there on record (~/.brain-in-a-box/installed.j
 keep it for their own files), and the kit's block of instructions.
 
 The block stands between two markers. A new version replaces it while it is word for word as the kit
-wrote it; one the person changed is kept, one they took out stays out, and all around it is kept to the
-byte. For engine/claude/wire.py and engine/harness/wire.py.
+wrote it, there or in the file an agent copied it from; one the person changed is kept, one they took out
+stays out, and all around it is kept to the byte. For engine/claude/wire.py and engine/harness/wire.py.
 """
 import hashlib
 import json
@@ -111,7 +111,8 @@ def put_block(home, path, body, placed, past=()):
         end = text.find(END, at)
         if end >= 0:
             end += len(END)
-            ours = _words(text[at:end]) in (recorded(home).get(key), _words(block))
+            written = [v for k, v in recorded(home).items() if k.endswith("#brain-in-a-box")]
+            ours = _words(text[at:end]) in written + [_words(block)]
         else:
             end = _past_end(text, at, past)
             ours = end is not None

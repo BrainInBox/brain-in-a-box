@@ -77,6 +77,12 @@ def typed(text, windows=os.name == "nt"):
     return text.replace("~/.local/bin/", "") if windows else text
 
 
+def in_full(text, home):
+    """A typed() text for Codex, gbq by its whole path: the one way Codex runs it without asking there
+    (engine/codex/brain-in-a-box.rules). On Windows typed() has left none to change."""
+    return text.replace("~/.local/bin/gbq", shlex.quote(os.path.join(home, ".local", "bin", "gbq")))
+
+
 def recent(then, now, seconds):
     """Whether then is less than seconds ago. A date to come (the clock was changed) is not."""
     return isinstance(then, (int, float)) and 0 <= now - then < seconds

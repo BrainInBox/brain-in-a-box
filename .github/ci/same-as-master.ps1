@@ -1,11 +1,11 @@
 # Claude alone, install.ps1 says and does what master's does. Both re-run over the install in place,
 # master's first, then this one's: on screen the same lines, in install.log the same commands, on disk
 # the same files, but for the kit's copies of the sources this change touches (each run puts its own
-# version back) and their hashes in installed.json. This one's run leaves everything as it found it. The user's own Codex (~\.codex, made
-# before the first install) is untouched, and nothing goes into ~\.agents. What the change adds (a source
-# or a skill master has not) is the one more thing on screen: the lines that name it, each one there;
-# its files, left by master's run, stay as this one put them. A skill master has too and this change
-# edits: its files differ, and the skills' manifest.
+# version back) and their hashes in installed.json. This one's run leaves everything as it found it, the
+# user's own Codex included (~\.codex, which the first install gave the brain), and nothing goes into
+# ~\.agents. What the change adds (a source or a skill master has not) is the one more thing on screen: the
+# lines that name it, each one there; its files, left by master's run, stay as this one put them. A skill
+# master has too and this change edits: its files differ, and the skills' manifest.
 # Used by test.yml (job windows), without agents.json and with Claude chosen, from the repository's root:
 #   & .github/ci/same-as-master.ps1
 $ErrorActionPreference = "Stop"
@@ -67,6 +67,12 @@ foreach ($f in @(Get-ChildItem "$Mine\engine\hooks" -Filter *.py -File) + @($nig
     if (-not (Test-Path -LiteralPath $theirs)) { $added += $copy }
     elseif ((Get-FileHash $theirs).Hash -ne (Get-FileHash $f.FullName).Hash) { $touched += $copy }
 }
+# What the night runs for the agents that come later: the same, among what master copies there.
+$forTheNight = [regex]::Match((Get-Content -Raw "$T\master\install.ps1"), 'foreach \(\$n in "harness\\wire\.py"[^)]*\)').Value
+foreach ($m1 in [regex]::Matches($forTheNight, '"([^"]+)"')) {
+    $n = $m1.Groups[1].Value
+    if ((Get-FileHash "$T\master\engine\$n").Hash -ne (Get-FileHash "$Mine\engine\$n").Hash) { $touched += "$H\.claude\hooks\brain\$n" }
+}
 $newSkills = @(Get-ChildItem "$Mine\skills" -Directory | Where-Object { -not (Test-Path -LiteralPath "$T\master\skills\$($_.Name)") } | ForEach-Object { $_.Name })
 # Master's skills name the kit's programs by their path, this change's by their name alone, which PowerShell
 # runs (_kit.py, typed): those that name one differ too, until master does it.
@@ -85,9 +91,11 @@ Write-Host "the kit's copies this change touches: $($touched -join ', '); adds: 
 $proofLines = @(if (-not (Get-Content -Raw "$T\master\install.ps1").Contains("engine\bin\brain-verify")) {
     '^=== Preuve : la memoire repond ===$', '^\s*\[OK\] la memoire repond : '
 })
-# The user's own Codex, seen and not wired: two lines, until master has them.
-$seenLines = @(if (-not (Get-Content -Raw "$T\master\engine\hooks\_agents.py").Contains("PAS_ENCORE")) {
-    '^=== Ton cerveau dans les autres agents trouves ici ===$', '^\s*\[!\]\s+.*\bCodex\b.* : vu ici, pas branche : le kit ne sait pas encore le faire$'
+# The user's own Codex: what is said of it, until master wires it too. A master that names the agents it
+# cannot wire has the title already.
+$codexLines = @(if (-not (Select-String -Path "$T\master\engine\harness\wire.py" -SimpleMatch 'def codex(' -Quiet)) {
+    if (-not (Get-Content -Raw "$T\master\engine\hooks\_agents.py").Contains("PAS_ENCORE")) { '^=== Ton cerveau dans les autres agents trouves ici ===$' }
+    '^\s*\[OK\] Codex : recoit deja ton cerveau$', '^\s*\[OK\] Chaque agent qui recoit ton cerveau recoit '
 })
 # What Claude Code may read without asking: a line, until master gives it.
 $readLines = @(if (-not (Select-String -LiteralPath "$T\master\engine\claude\wire.py" -SimpleMatch '"reads"' -Quiet -ErrorAction SilentlyContinue)) {
@@ -96,7 +104,7 @@ $readLines = @(if (-not (Select-String -LiteralPath "$T\master\engine\claude\wir
 $skillLines = @(foreach ($n in $newSkills) { '^\s*(installed|up to date) +' + [regex]::Escape($n) + '\s*$' })
 $addedLines = @(foreach ($n in @($added | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Where-Object { -not $_.StartsWith("_") -and (Test-Path -LiteralPath "$H\.local\bin\$_.cmd") })) {
     '^\s*\[OK\] ' + [regex]::Escape($n) + ' installe \('
-}) + $skillLines + $proofLines + $seenLines + $readLines
+}) + $skillLines + $proofLines + $codexLines + $readLines
 # What master's own merge of settings.json printed under the [OK] that says it: one line, gone with it.
 $goneLines = @(if ((Get-Content -Raw "$T\master\install.ps1").Contains('print("ok settings.json (unchanged)")')) { '^ok settings\.json( \(unchanged\))?$' })
 # Until master leaves them out too, its run wires again the two hooks nothing reads, and this one's takes them
@@ -105,8 +113,9 @@ $unwired = (Get-Content -Raw "$T\master\install.ps1").Contains('"session-logger.
 # Say puts a blank line before a title. Master backs up every file it replaces and says so ; this change, only
 # those the person had adapted: none here. How to open Obsidian is said otherwise, until master says it so. What
 # brain_search says of its own index is not the installer's, nor whether test.yml's stand-in for Voyage still runs.
+# The agents seen but not wired are not the same ones, as long as Codex is among master's.
 $other = '^\d+ fichier\(s\) remplace\(s\) par leur nouvelle version|^L''ancienne version de chacun est dans ' +
-  '|^(\[brain_search\] index|\{"status": "ok", "count")|la recherche par le sens est en panne'
+  '|^(\[brain_search\] index|\{"status": "ok", "count")|la recherche par le sens est en panne| : vu ici, pas branche : '
 $lines = { param($s) @($s.Replace("ouvre-le, ton cerveau y est. Sinon : ", "ouvre-le, ") -replace ' \(version d''avant : [^)]*\)', '' -split "`r?`n" | Where-Object { $_.Trim() -and $_ -notmatch $other }) }
 $bLines = & $lines $b.Out
 foreach ($p in $addedLines) {
@@ -154,8 +163,6 @@ foreach ($a in @($added) + @($newSkills | ForEach-Object { "$H\.claude\skills\$_
     if (-not $b.Snap.Contains($a) -or $m.Snap[$a] -cne $b.Snap[$a]) { throw "Claude alone: $a is not in place, or master's run changed it" }
 }
 Write-Host "Claude alone: the same lines on screen but the $($addedLines.Count) naming what it adds, the same $($calls.Count) commands in install.log, the same $($b.Snap.Count) files but the $($touched.Count) touched"
-$now = @(Get-ChildItem "$H\.codex" -Recurse -File -Force | ForEach-Object { "$($_.FullName) $((Get-FileHash $_.FullName).Hash)" } | Sort-Object)
-if (($now -join "`n") -cne ((Get-Content "$env:RUNNER_TEMP\user-codex.txt") -join "`n")) { throw "Claude alone wrote into the user's own ~\.codex" }
 if (Test-Path -LiteralPath "$H\.agents") { throw "Claude alone wrote ~\.agents" }
 # These two runs' backups go: later steps count the ones they expect.
 Get-ChildItem -LiteralPath "$H\.brain-in-a-box\backups" -Directory -ErrorAction SilentlyContinue | Where-Object { $backups -notcontains $_.FullName } |

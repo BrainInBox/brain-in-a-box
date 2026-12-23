@@ -830,7 +830,7 @@ HOME="$T" bash "$T/nightly/gbrain-nightly.sh" 2>/dev/null   # zsh: section 9
 echo "════ 10) gbq + brain_search ════"
 # gbq through its launcher, on this machine; every breakdown of gbrain's: engine/tests/test_gbq.py.
 # Bun reads a bunfig.toml (its preload runs first), a .env and a tsconfig.json where it starts, and Codex
-# runs gbq query and gbq search outside its sandbox from a session's folder: they start gbrain from /.
+# runs gbq query outside its sandbox from a session's folder: gbq's reads start gbrain from /.
 # With the real Bun: the linux and windows jobs of test.yml.
 GQ="$H/gbq-home"; GS="$H/gbq-session"; mkdir -p "$GQ/.bun/bin" "$GQ/.brain-search" "$GQ/.gbrain" "$GQ/Documents/Brain" "$GS"; echo "{}" > "$GQ/.gbrain/config.json"
 cp "$REPO/engine/search/gbq.py" "$REPO/engine/search/brain_search.py" "$GQ/.brain-search/"
@@ -1273,11 +1273,11 @@ mkdir -p "$LH/Applications"; : > "$LH/Applications/Obsidian-1.14.4.AppImage"
 out=$(YES=1 lx linux_obsidian); [ -z "$(lxcalls)" ] && echo "$out" | grep -q "OK Obsidian already installed" \
   && ok "linux Obsidian: an AppImage in ~/Applications counts as installed" || no "linux Obsidian: existing AppImage not seen: $out"
 
-echo "════ 15bis) install.sh and Codex: its installer, AGENTS.md, hooks.json and their approval, gbq's rules, the question ════"
+echo "════ 15bis) install.sh and Codex: its installer, the question ════"
 # install.sh's Codex functions, in a home of their own, against stand-ins for curl and for Codex
-# itself (whose installer they get from the stand-in curl). The real Codex runs them in test.yml
-# (codex-mock): this checks what is written, and that nothing of the user's is lost.
-CX="$(cd "$H" && pwd -P)/codex-test"; CXB="$CX/bin"; CXH="$CX/home"; CD="$CXH/.codex"; HK="$CXH/.claude/hooks/brain"
+# itself (whose installer they get from the stand-in curl). What the kit puts in Codex's files is
+# engine/harness/wire.py's: test_harness.py, test_codex_wire.py, and the real Codex (codex-mock).
+CX="$(cd "$H" && pwd -P)/codex-test"; CXB="$CX/bin"; CXH="$CX/home"; CD="$CXH/.codex"
 mkdir -p "$CXB"
 eval "$(sed -n '/^# >>> codex$/,/^# <<< codex$/p' "$REPO/install.sh")"
 cat > "$CXB/curl" <<STUB
@@ -1292,32 +1292,20 @@ env > "$CX/installer-env"
 mkdir -p "\$HOME/.local/bin"
 cat > "\$HOME/.local/bin/codex" <<'CODEX'
 #!/bin/sh
-echo "codex \$* CODEX_HOME=\$CODEX_HOME" >> "$CX/calls"
-case "\$1" in
-  --version) echo "codex-cli \${FAKE_CODEX_VERSION:-0.162.1}";;
-  features) exit "\${FAKE_FEATURES_RC:-0}";;
-esac
+[ "\$1" != --version ] || echo "codex-cli \${FAKE_CODEX_VERSION:-0.162.1}"
 CODEX
 chmod +x "\$HOME/.local/bin/codex"
 echo "==> PATH was added to \$HOME/.profile"
 STUB
 chmod +x "$CXB"/*
-cxhome(){ rm -rf "$CXH" "$CX/calls" "$CX/installer-env"; mkdir -p "$CD" "$HK" "$CXH/.brain-in-a-box"; }
-# cx <function> [args]: one of install.sh's Codex functions, stdin not a terminal; the installer as given.
-cx(){ ( H="$CXH" HOME="$CXH" U=tester LOG="$CX/install.log" ORIG_PATH="/usr/bin:/bin" CODEX_DIR="${CXDIR:-$CD}" HOOKS="$HK" \
-        STATE="$CXH/.brain-in-a-box" MANIFEST="$CX/installed.json" PENDING="$CX/pending" BACKUP="$CX/backup" BACKED_UP=0 \
-        KEPT="" PATH="$CXB:$LX/sys" CODEX_INSTALLER_SHA256="${CXSHA:-$CODEX_INSTALLER_SHA256}"
+cxhome(){ rm -rf "$CXH" "$CX/calls" "$CX/installer-env"; mkdir -p "$CD"; }
+# cx <function>: one of install.sh's Codex functions, stdin not a terminal; the installer as given.
+cx(){ ( H="$CXH" HOME="$CXH" LOG="$CX/install.log" ORIG_PATH="/usr/bin:/bin" CODEX_DIR="$CD" PATH="$CXB:$LX/sys" \
+        CODEX_INSTALLER_SHA256="${CXSHA:-$CODEX_INSTALLER_SHA256}"
         export VOYAGE_API_KEY=canari-voyage
         ok(){ echo "OK $*"; }; warn(){ echo "WARN $*"; }; die(){ echo "DIED $*"; exit 1; }
         "$@" ) < /dev/null 2>&1; }
 cxcalls(){ cat "$CX/calls" 2>/dev/null; rm -f "$CX/calls"; }
-CMD(){ printf '%s/%s --agent codex' "$HK" "$1"; }
-# The trust hash of one of the kit's hooks, built by hand: Codex's normalized hook (event, then one
-# handler: async, command, timeout, type), keys sorted, no spaces, sha256.
-trust(){ printf '{"event_name":"%s","hooks":[{"async":false,"command":"%s","timeout":30,"type":"command"}]}' "$1" "$(CMD "$2")" \
-         | sha256 | sed 's/^/sha256:/'; }
-tables(){ grep -c '^\[hooks\.state\.' "$CD/config.toml" 2>/dev/null || echo 0; }
-baks(){ find "$CD" -maxdepth 1 -name "$1.bak-*" | wc -l | tr -d ' '; }
 
 # Its installer: the pinned one only, never run when it does not match, with the right environment.
 cxhome; printf 'touch "%s/ran"\n' "$CX" > "$CX/installer"
@@ -1343,186 +1331,6 @@ echo "$out" | grep -qx "OK Codex already installed ($CODEX_VERSION)" && ! echo "
 out=$(FAKE_CODEX_VERSION=0.150.0 cx codex_install)
 echo "$out" | grep -q "WARN Codex 0.150.0 .* is older than the kit needs ($CODEX_VERSION or newer)" \
   && ok "codex: an older Codex is said, not replaced" || no "codex: older Codex not said: $out"
-
-# hooks.json: one that does not parse stops the install at preflight, untouched; otherwise merged.
-cxhome; printf '{"hooks": {,}}\n' > "$CD/hooks.json"; cp "$CD/hooks.json" "$CX/ref"
-out=$(cx codex_py check "$CD" "$HK"); rc=$?
-[ "$rc" = 1 ] && echo "$out" | grep -q "$CD/hooks.json is not valid JSON (line 1, column" && cmp -s "$CX/ref" "$CD/hooks.json" \
-  && ok "codex hooks.json: one that does not parse is left untouched, said with its line" || no "codex hooks.json: broken file mishandled: $out"
-printf '{"x": 1, "hooks": {"Stop": [{"matcher": "", "hooks": [{"type": "command", "command": "/x/mine.sh"}]}],
- "PreToolUse": [{"hooks": [{"type": "command", "command": "/x/pre.sh"}]}]}}\n' > "$CD/hooks.json"; chmod 644 "$CD/hooks.json"
-cp "$CD/hooks.json" "$CX/ref"
-out=$(cx codex_py merge "$CD" "$HK"); bak=$(find "$CD" -maxdepth 1 -name 'hooks.json.bak-*')
-[ "$(baks hooks.json)" = 1 ] && cmp -s "$CX/ref" "$bak" && [ "$(mode "$bak")" = 600 ] && [ "$(mode "$CD/hooks.json")" = 644 ] \
-  && echo "$out" | grep -q "the kit's hooks added (previous version: ~/.codex/hooks.json.bak-" \
-  && python3 - "$CD/hooks.json" "$HK" <<'PY' && ok "codex hooks.json: the user's hooks and keys kept, the kit's in a group of its own at the end (--agent codex, 30 s), previous version in 0600" || no "codex hooks.json: merge wrong: $out"
-import json, sys
-d, hk = json.load(open(sys.argv[1], encoding="utf-8")), sys.argv[2]
-mine = lambda n: {"type": "command", "command": "%s/%s --agent codex" % (hk, n), "timeout": 30}
-assert d["x"] == 1 and d["hooks"]["PreToolUse"] == [{"hooks": [{"type": "command", "command": "/x/pre.sh"}]}]
-assert d["hooks"]["Stop"] == [{"matcher": "", "hooks": [{"type": "command", "command": "/x/mine.sh"}]},
-                              {"hooks": [mine("session-logger.py"), mine("session-indexer.py"), mine("session-recap.py")]}]
-assert d["hooks"]["UserPromptSubmit"] == [{"hooks": [mine("correction-detector.py")]}], "the Bibo app looks for this name"
-assert d["hooks"]["SessionStart"] == [{"hooks": [mine("gbrain-update-check.py"), mine("controle-sessionstart.py")]}]
-PY
-cp "$CD/hooks.json" "$CX/ref"; out=$(cx codex_py merge "$CD" "$HK")
-cmp -s "$CX/ref" "$CD/hooks.json" && [ "$(baks hooks.json)" = 1 ] && echo "$out" | grep -q "the kit's hooks already there" \
-  && ok "codex hooks.json: a re-run writes nothing" || no "codex hooks.json: needless rewrite: $out"
-python3 - "$CD/hooks.json" <<'PY'
-import json, sys
-d = json.load(open(sys.argv[1], encoding="utf-8"))
-d["hooks"]["Stop"][1]["hooks"][0]["command"] = "python3 " + d["hooks"]["Stop"][1]["hooks"][0]["command"]   # the user's change
-del d["hooks"]["Stop"][1]["hooks"][2]                                                                    # and one removed
-json.dump(d, open(sys.argv[1], "w", encoding="utf-8"))
-PY
-cx codex_py merge "$CD" "$HK" >/dev/null
-python3 - "$CD/hooks.json" "$HK" <<'PY' && ok "codex hooks.json: an entry of the kit's the user changed is kept, a missing one comes back in the kit's group" || no "codex hooks.json: user's change lost or duplicated"
-import json, sys
-d, hk = json.load(open(sys.argv[1], encoding="utf-8")), sys.argv[2]
-cmds = [h["command"] for h in d["hooks"]["Stop"][1]["hooks"]]
-assert cmds == ["python3 %s/session-logger.py --agent codex" % hk, "%s/session-indexer.py --agent codex" % hk,
-                "%s/session-recap.py --agent codex" % hk], cmds
-assert len(d["hooks"]["Stop"]) == 2
-PY
-
-# Their approval: tables [hooks.state."<hooks.json>:<event>:<group>:<entry>"] added to config.toml,
-# with the hash Codex computes; never over hooks of another form; a table there is never rewritten.
-cxhome; cx codex_py merge "$CD" "$HK" >/dev/null
-out=$(cx codex_py approve "$CD" "$HK")
-python3 - "$CD/config.toml" "$CD/hooks.json" "$(trust user_prompt_submit correction-detector.py)" "$(trust stop session-logger.py)" \
-  "$(trust stop session-recap.py)" "$(trust session_start controle-sessionstart.py)" <<'PY' \
-  && [ "$(printf '%s' "$out" | head -1)" = written ] && [ "$(printf '%s' "$out" | sed -n 2,3p | tr '\n' ' ')" = "6 - " ] \
-  && [ "$(mode "$CD/config.toml")" = 600 ] \
-  && ok "codex approval: a new config.toml (0600) holds one table per hook of the kit's, at its place, with Codex's hash" || no "codex approval: tables wrong: $out"
-import re, sys
-text, hj = open(sys.argv[1], encoding="utf-8").read(), sys.argv[2]
-got = dict(re.findall(r'\[hooks\.state\."([^"]+)"\]\ntrusted_hash = "([^"]+)"\n', text))
-assert len(got) == 6, got
-assert got[hj + ":user_prompt_submit:0:0"] == sys.argv[3]
-assert got[hj + ":stop:0:0"] == sys.argv[4] and got[hj + ":stop:0:2"] == sys.argv[5]
-assert got[hj + ":session_start:0:1"] == sys.argv[6]
-assert text.startswith("# brain-in-a-box: the kit's Codex hooks, approved for you by install.sh (see or turn them off with /hooks)\n")
-PY
-cp "$CD/config.toml" "$CX/ref"; out=$(cx codex_py approve "$CD" "$HK")
-cmp -s "$CX/ref" "$CD/config.toml" && [ "$(baks config.toml)" = 0 ] && [ "$(printf '%s' "$out" | head -2 | tr '\n' ' ')" = "unchanged 6 " ] \
-  && ok "codex approval: a re-run writes nothing" || no "codex approval: re-run rewrote: $out"
-# A config.toml of the user's: kept byte for byte above the kit's tables, backed up first (0600).
-cxhome; cx codex_py merge "$CD" "$HK" >/dev/null
-printf 'model = "gpt-x"\n[sandbox_workspace_write]\nnetwork_access = false\n[features]\nhooks = true\nnote = """\n[hooks]\n"""' > "$CD/config.toml"
-chmod 644 "$CD/config.toml"; cp "$CD/config.toml" "$CX/ref"
-out=$(cx codex_py approve "$CD" "$HK"); bak=$(printf '%s' "$out" | sed -n 3p)
-[ "$(printf '%s' "$out" | head -1)" = written ] && cmp -s "$CX/ref" "$bak" && [ "$(mode "$bak")" = 600 ] && [ "$(mode "$CD/config.toml")" = 644 ] \
-  && [ "$(head -c "$(wc -c < "$CX/ref")" "$CD/config.toml")" = "$(cat "$CX/ref")" ] && [ "$(tables)" = 6 ] \
-  && ok "codex approval: the user's config.toml (features.hooks, a [hooks] inside a string) kept as is above the tables, its mode kept, the previous version in 0600" \
-  || no "codex approval: user's config.toml damaged: $out"
-bad=""
-while IFS='|' read -r why toml; do
-  cxhome; cx codex_py merge "$CD" "$HK" >/dev/null; printf "$toml" > "$CD/config.toml"; cp "$CD/config.toml" "$CX/ref"
-  out=$(cx codex_py approve "$CD" "$HK")
-  { [ "$(printf '%s' "$out" | head -1)" = refused ] && cmp -s "$CX/ref" "$CD/config.toml" && [ "$(baks config.toml)" = 0 ]; } || bad="$bad | $why: $out"
-done <<'CASES'
-a [hooks] table|[hooks]\n
-a [hooks.state] table|[hooks.state]\n
-an array of hooks tables|[[hooks.x]]\n
-a table quoted another way|[hooks.state.'k']\ntrusted_hash = "x"\n
-a header with a comment|[hooks.state."k"] # mine\n
-dotted keys at the top|hooks.state."a".trusted_hash = "sha256:00"\n
-a quoted dotted key|"hooks".state = {}\n
-an inline table at the top|hooks = { state = {} }\n
-a string left open|x = """\nnever closed\n
-CASES
-[ -z "$bad" ] && ok "codex approval: hooks in another form (table, dotted or inline key, other quoting), or a string left open: refused, the file untouched" \
-  || no "codex approval: refused form written anyway:$bad"
-# A table of the kit's keys already there with something else (the user turned a hook off with
-# /hooks, or a newer Codex approved it its own way): never rewritten, said.
-cxhome; cx codex_py merge "$CD" "$HK" >/dev/null
-printf '[hooks.state."%s:stop:0:1"]\ntrusted_hash = "sha256:%064d"\nenabled = false\n' "$CD/hooks.json" 0 > "$CD/config.toml"
-cp "$CD/config.toml" "$CX/ref"; out=$(cx codex_py approve "$CD" "$HK")
-[ "$(printf '%s' "$out" | head -2 | tr '\n' ' ')" = "written 5 " ] && [ "$(printf '%s' "$out" | sed -n 4p)" = session-indexer.py ] \
-  && [ "$(head -c "$(wc -c < "$CX/ref")" "$CD/config.toml")" = "$(cat "$CX/ref")" ] && [ "$(tables)" = 6 ] \
-  && ok "codex approval: a hook the user set in /hooks is left as set, the other five approved" || no "codex approval: the user's setting rewritten: $out"
-# The same, turned off in /hooks, then moved by a hook of the user's put before it: Codex knows a hook by
-# its place, a table at the new one would turn it back on. None is added, and it is said.
-cxhome; cx codex_py merge "$CD" "$HK" >/dev/null; cx codex_py approve "$CD" "$HK" >/dev/null
-python3 - "$CD" <<'PY' || no "codex approval: the moved hook's bench did not set up"
-import json, os, sys
-hj, ct = os.path.join(sys.argv[1], "hooks.json"), os.path.join(sys.argv[1], "config.toml")
-d = json.load(open(hj, encoding="utf-8"))
-d["hooks"]["UserPromptSubmit"].insert(0, {"hooks": [{"type": "command", "command": "mine.sh"}]})
-json.dump(d, open(hj, "w", encoding="utf-8"))
-t = open(ct, encoding="utf-8").read()
-head = "[hooks.state.%s]\n" % json.dumps(hj + ":user_prompt_submit:0:0")
-at = t.index("\n", t.index(head) + len(head)) + 1
-open(ct, "w", encoding="utf-8").write(t[:at] + "enabled = false\n" + t[at:])
-PY
-cp "$CD/config.toml" "$CX/ref"; out=$(cx codex_py approve "$CD" "$HK")
-[ "$(printf '%s' "$out" | head -2 | tr '\n' ' ')" = "unchanged 5 " ] && [ "$(printf '%s' "$out" | sed -n 4p)" = correction-detector.py ] \
-  && cmp -s "$CX/ref" "$CD/config.toml" \
-  && ok "codex approval: a hook turned off in /hooks, then moved by one of the user's, stays off: no table at its new place, said" \
-  || no "codex approval: a moved hook turned back on: $out"
-# CODEX_HOME through a link: Codex names hooks.json by the path it is given when CODEX_HOME is unset,
-# by its real path when it is set; both are approved.
-cxhome; rm -rf "$CD"; mkdir -p "$CX/real-codex"; rm -rf "$CX/real-codex"/*; ln -s "$CX/real-codex" "$CD"
-cx codex_py merge "$CD" "$HK" >/dev/null; cx codex_py approve "$CD" "$HK" >/dev/null
-real=$(cd "$CX/real-codex" && pwd -P)
-[ "$(grep -c "^\[hooks\.state\.\"$CD/hooks.json:" "$CD/config.toml")" = 6 ] && [ "$(grep -c "^\[hooks\.state\.\"$real/hooks.json:" "$CD/config.toml")" = 6 ] \
-  && [ -L "$CD" ] && ok "codex approval: CODEX_HOME through a link: approved under both paths" || no "codex approval: linked CODEX_HOME: $(tables) tables"
-rm -f "$CD"
-# Codex checks the file once written: refused, it is put back as it was; never written over a file it cannot read.
-cxhome; CXSHA=$(sha256 "$CX/installer.ok") cx codex_install >/dev/null; cxcalls >/dev/null
-printf 'model = "gpt-x"\n' > "$CD/config.toml"; cp "$CD/config.toml" "$CX/ref"
-out=$(cx codex_wire); c=$(cxcalls)
-echo "$out" | grep -q "OK Codex: the kit approved its 6 hooks for you ($CD/config.toml, previous version: $CD/config.toml.bak-" \
-  && echo "$out" | grep -q "so Codex runs them without asking. See them, or turn them off, with /hooks in Codex" \
-  && [ "$(echo "$c" | grep -c "^codex features list CODEX_HOME=$CD$")" = 2 ] && [ "$(tables)" = 6 ] \
-  && [ -n "$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import _agents; print(_agents._pose(sys.argv[2]) or "")' "$REPO/engine/hooks" "$CXH")" ] \
-  && ok "codex wire: hooks merged, the install noted, approved, Codex checked config.toml before and after, and the user is told so" \
-  || no "codex wire: approval not said or not checked: $out | $c"
-cxhome; CXSHA=$(sha256 "$CX/installer.ok") cx codex_install >/dev/null; printf 'model = "gpt-x"\n' > "$CD/config.toml"; cp "$CD/config.toml" "$CX/ref"
-printf '#!/bin/sh\necho "codex $* CODEX_HOME=$CODEX_HOME" >> "%s/calls"\ncase "$1" in features) [ -e "%s/after" ] && exit 1; touch "%s/after";; esac\n' "$CX" "$CX" "$CX" > "$CXH/.local/bin/codex"
-rm -f "$CX/after"; out=$(cx codex_wire)
-cmp -s "$CX/ref" "$CD/config.toml" && echo "$out" | grep -q "WARN Codex refused config.toml with the kit's approval (see $CX/install.log): put back as it was" \
-  && ok "codex wire: a config.toml Codex refuses once approved is put back byte for byte, and said" || no "codex wire: not restored: $out"
-rm -f "$CD/config.toml"; touch "$CX/after"; out=$(cx codex_wire)
-[ ! -e "$CD/config.toml" ] && echo "$out" | grep -q "put back as it was" && ok "codex wire: no config.toml before: none after a refusal" || no "codex wire: refused new config.toml left: $out"
-printf 'model = \n' > "$CD/config.toml"; cp "$CD/config.toml" "$CX/ref"; touch "$CX/after"; n=$(baks config.toml); out=$(cx codex_wire)
-cmp -s "$CX/ref" "$CD/config.toml" && [ "$(baks config.toml)" = "$n" ] && echo "$out" | grep -q "WARN Codex cannot read $CD/config.toml as it is" \
-  && ok "codex wire: a config.toml Codex already cannot read is never written to" || no "codex wire: wrote over an unreadable config.toml: $out"
-cxhome; out=$(cx codex_wire)
-[ -s "$CD/hooks.json" ] && [ ! -e "$CD/config.toml" ] && echo "$out" | grep -q "WARN Codex is not installed, so the kit could not approve its hooks there" \
-  && ok "codex wire: without Codex, hooks.json written, nothing approved, and said" || no "codex wire: no-Codex path: $out"
-
-# The global AGENTS.md: the kit's block once, after the user's text; in AGENTS.override.md when that
-# is the one Codex reads.
-cxhome; printf 'My own rules.\n' > "$CD/AGENTS.md"
-out=$(cx codex_global); out2=$(cx codex_global)
-python3 - "$CD/AGENTS.md" "$REPO/engine/CLAUDE.global.template.md" <<'PY' && echo "$out" | grep -q "OK ~/.codex/AGENTS.md: the kit's block appended (your content kept)" \
-  && echo "$out2" | grep -q "already has the kit's block" \
-  && ok "codex AGENTS.md: the user's text kept, the kit's block once, with what Codex needs to know of CLAUDE.md" || no "codex AGENTS.md: $out | $out2"
-import sys
-text, tpl = open(sys.argv[1], encoding="utf-8").read(), open(sys.argv[2], encoding="utf-8").read()
-assert text.startswith("My own rules.\n\n<!-- brain-in-a-box -->\n" + tpl + "\nCodex does not load `CLAUDE.md` files."), text[:120]
-assert text.count("<!-- brain-in-a-box -->") == 1
-PY
-cxhome; printf '  \n' > "$CD/AGENTS.override.md"; cx codex_global >/dev/null
-grep -q "brain-in-a-box" "$CD/AGENTS.md" && [ "$(cat "$CD/AGENTS.override.md")" = "  " ] \
-  && ok "codex AGENTS.md: an AGENTS.override.md with no text is not the one Codex reads: AGENTS.md gets the block" || no "codex AGENTS.md: blank override mishandled"
-cxhome; printf 'Override.\n' > "$CD/AGENTS.override.md"; out=$(cx codex_global)
-grep -q "brain-in-a-box" "$CD/AGENTS.override.md" && [ ! -e "$CD/AGENTS.md" ] && echo "$out" | grep -q "Codex reads this file instead of AGENTS.md" \
-  && ok "codex AGENTS.md: an AGENTS.override.md with text is the one Codex reads: the block goes there, and that is said" || no "codex AGENTS.md: override not used: $out"
-
-# gbq's two reads allowed at the kit's gbq only; the vault's AGENTS.md placed only when missing.
-cxhome; out=$(cx codex_rules)
-[ "$(mode "$CD/rules/brain-in-a-box.rules")" = 644 ] && grep -qxF "host_executable(name=\"gbq\", paths=[\"$CXH/.local/bin/gbq\"])" "$CD/rules/brain-in-a-box.rules" \
-  && [ "$(grep -c '^prefix_rule' "$CD/rules/brain-in-a-box.rules")" = 2 ] && grep -qxF 'prefix_rule(pattern=["gbq", "query"], decision="allow")' "$CD/rules/brain-in-a-box.rules" \
-  && grep -qxF 'prefix_rule(pattern=["gbq", "search"], decision="allow")' "$CD/rules/brain-in-a-box.rules" && [ ! -e "$CD/rules/default.rules" ] \
-  && ok "codex rules: a file of the kit's own beside Codex's default.rules: gbq query and gbq search, at ~/.local/bin/gbq only (644)" || no "codex rules: $out"
-out=$( (H="$CX/my \"home"; ok(){ echo "OK $*"; }; warn(){ echo "WARN $*"; }; CODEX_DIR="$CD"; codex_rules) )
-echo "$out" | grep -q "WARN Codex: your home folder's path has a quote" && ok "codex rules: a home path with a quote gets no rule" || no "codex rules: quoted home: $out"
-mkdir -p "$CX/vault"; rm -f "$CX/vault/AGENTS.md"; out=$(cx codex_vault "$CX/vault")
-cmp -s "$REPO/engine/codex/AGENTS.vault.md" "$CX/vault/AGENTS.md" && grep -q "CLAUDE.md" "$CX/vault/AGENTS.md" \
-  && printf 'mine\n' > "$CX/vault/AGENTS.md" && out=$(cx codex_vault "$CX/vault") && [ "$(cat "$CX/vault/AGENTS.md")" = mine ] \
-  && echo "$out" | grep -q "already there (kept as is)" && ok "codex vault: AGENTS.md placed when missing, the user's kept" || no "codex vault: $out"
 
 # The question: a new install at a terminal, nothing chosen, where Codex can be chosen.
 QK="$CX/kit"; mkdir -p "$QK/engine/hooks"
@@ -1858,8 +1666,9 @@ chmod 666 "$IX/home/.brain-in-a-box/agents.json"; ixtree > "$IX/tree-shared"; ix
   || no "e2e: agents.json writable by others mishandled (rc $rc): $(tail -3 "$IX/out")"
 
 # Codex open (a copy of the kit): Codex alone wires nothing of Claude's and never installs it, and
-# wires Codex; both keep Claude's install exactly as the default does, plus Codex's files.
-codexfiles(){ grep -E '^(\.codex/|\.agents/skills/|\.local/bin/codex |Documents/Brain/AGENTS\.md |\.brain-in-a-box/(codex-hooks-poses|skills-codex)\.json |\.claude/hooks/brain/codex-features\.json )' "$@"; }
+# gives Codex the brain; both keep Claude's install exactly as the default does, plus Codex's files.
+codexfiles(){ grep -E '^(\.codex/|\.agents/skills/|\.local/bin/codex |Documents/Brain/AGENTS\.md |\.brain-in-a-box/(harness|skills-codex)\.json |\.claude/hooks/brain/codex-features\.json )' "$@"; }
+SAYCODEX="✓ Codex: your brain is wired there, its hook approved for you; /hooks in Codex to see it or turn it off ("
 ix "$IX/kit-codex" --agents codex --with-gstack; rc=$?
 ixtree > "$IX/tree-codex"; ixout > "$IX/out-codex"; ixcalls > "$IX/calls-codex"
 bad=""
@@ -1875,36 +1684,33 @@ grep -q "gstack is made for Claude Code, which is not chosen here: skipped" "$IX
   || no "e2e codex open: Codex alone touched Claude:$bad"
 bad=""
 [ "$(grep -c '^curl .*/openai/codex/releases/download/rust-v0.162.1/install.sh$' "$IX/calls-codex")" = 1 ] && [ -x "$IX/home/.local/bin/codex" ] || bad="$bad installer"
-[ "$(grep -c '^codex features list$' "$IX/calls-codex")" = 1 ] || bad="$bad features-list:$(grep -c '^codex ' "$IX/calls-codex")"
+# Codex reads its settings before the kit adds to them, and after.
+[ "$(grep -c '^codex features list$' "$IX/calls-codex")" = 2 ] || bad="$bad features-list:$(grep -c '^codex ' "$IX/calls-codex")"
 python3 - "$IX/home" <<'PY' || bad="$bad files"
 import json, os, re, sys
 h = sys.argv[1]
 c = os.path.join(h, ".codex")
-d = json.load(open(os.path.join(c, "hooks.json"), encoding="utf-8"))
-cmds = sorted(x["command"] for g in d["hooks"].values() for grp in g for x in grp["hooks"])
-assert cmds == sorted("%s/.claude/hooks/brain/%s.py --agent codex" % (h, n) for n in (
-    "correction-detector", "session-logger", "session-indexer", "session-recap", "gbrain-update-check", "controle-sessionstart")), cmds
-keys = re.findall(r'^\[hooks\.state\."([^"]+)"\]$', open(os.path.join(c, "config.toml"), encoding="utf-8").read(), re.M)
-assert len([k for k in keys if k.startswith(os.path.join(c, "hooks.json:"))]) == 6, keys
+hook = {"type": "command", "command": "%s/.claude/hooks/brain/agent-bridge.py --agent codex" % h, "timeout": 30}
+assert json.load(open(os.path.join(c, "hooks.json"), encoding="utf-8")) == {"hooks": {"SessionStart": [{"hooks": [hook]}]}}
+keys = set(re.findall(r'^\[hooks\.state\."([^"]+)"\]$', open(os.path.join(c, "config.toml"), encoding="utf-8").read(), re.M))
+assert keys == {os.path.join(p, "hooks.json:session_start:0:0") for p in (c, os.path.realpath(c))}, keys
 assert open(os.path.join(c, "AGENTS.md"), encoding="utf-8").read().count("<!-- brain-in-a-box -->") == 1
-assert "host_executable" in open(os.path.join(c, "rules", "brain-in-a-box.rules"), encoding="utf-8").read()
+assert '"%s/.local/bin/gbq"' % h in open(os.path.join(c, "rules", "brain-in-a-box.rules"), encoding="utf-8").read()
 assert os.path.isfile(os.path.join(h, ".agents", "skills", "brain-boost", "SKILL.md"))
 assert "CLAUDE.md" in open(os.path.join(h, "Documents", "Brain", "AGENTS.md"), encoding="utf-8").read()
-assert os.path.isfile(os.path.join(h, ".brain-in-a-box", "codex-hooks-poses.json"))
 PY
 git -C "$IX/home/Documents/Brain" ls-files --error-unmatch AGENTS.md >/dev/null 2>&1 || bad="$bad vault-AGENTS.md-not-committed"
 # The launcher, as installed, finds the list of what Codex must have turned off (without it, Codex is paused).
 cmp -s "$IX/home/.claude/hooks/brain/codex-features.json" "$IX/kit-codex/engine/codex-features.json" \
   && python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import _headless_codex as c; assert len(c.load_features()) > 50' \
      "$IX/home/.claude/hooks/brain" || bad="$bad codex-features.json"
-grep -qF "✓ Codex: the kit approved its 6 hooks for you ($IX/home/.codex/config.toml), so Codex runs them without asking. See them, or turn them off, with /hooks in Codex" "$IX/out-codex" || bad="$bad approval-not-said"
+grep -qF "  $SAYCODEX~/.codex/config.toml, ~/.codex/hooks.json, " "$IX/out-codex" || bad="$bad approval-not-said"
 grep -qxF "  codex login" "$IX/out-codex" && grep -qxF "  cd $IX/home/Documents/Brain && codex" "$IX/out-codex" || bad="$bad codex-text"
-[ -z "$bad" ] && ok "e2e codex open: Codex alone: Codex from its pinned installer, hooks.json, the approval said and checked by Codex, AGENTS.md, gbq's rules, skills, the vault's AGENTS.md (committed), the launcher's list of features, codex login" \
+[ -z "$bad" ] && ok "e2e codex open: Codex alone: Codex from its pinned installer, the kit's one hook, its approval said and checked by Codex, AGENTS.md, gbq's rule, skills, the vault's AGENTS.md (committed), the launcher's list of features, codex login" \
   || no "e2e codex open: Codex alone not wired:$bad"
 ixtree > "$IX/tree-codex1"; rm -f "$IX/calls"; ixrun "$IX/kit-codex"; rc=$?
-[ "$rc" = 0 ] && diff <(grep -v '^\.brain-in-a-box/codex-hooks-poses\.json ' "$IX/tree-codex1") <(ixtree | grep -v '^\.brain-in-a-box/codex-hooks-poses\.json ') >/dev/null \
-  && ixout | grep -qF "✓ ~/.codex/hooks.json: the kit's hooks already there" && ixout | grep -qF "✓ Codex: the kit's 6 hooks are approved, by the kit for you" \
-  && ! ixcalls | grep -q '^curl ' \
+[ "$rc" = 0 ] && ixtree | cmp -s - "$IX/tree-codex1" && ixout | grep -qxF "  ✓ Codex: already gets your brain" \
+  && ! ixcalls | grep -qE '^(curl |codex features )' \
   && ok "e2e codex open: a re-run with the choice made before: nothing rewritten, nothing downloaded, no backup" || no "e2e codex open: Codex re-run not idempotent (rc $rc): $(diff "$IX/tree-codex1" <(ixtree) | head -5)"
 ix "$IX/kit-codex" --agents claude,codex --prefere codex; rc=$?
 nogate "$IX/tree-default" > "$IX/tree-default-ng"; ixtree | nogate > "$IX/tree-both"
@@ -1916,75 +1722,79 @@ added "$IX/tree-default-ng" "$IX/tree-both" > "$IX/added-both"
   && ixout | grep -qF "✓ AI agents: Claude Code and Codex (preferred: Codex), recorded in" && ixout | grep -qxF "  cd $IX/home/Documents/Brain && codex" \
   && ok "e2e codex open: both, Codex preferred: Claude's install byte for byte as the default's, plus agents.json and Codex's files only" \
   || no "e2e codex open: both differs from the default: $(grep -v '^\.brain-in-a-box/agents\.json ' "$IX/added-both" | codexfiles -v) / $(gone "$IX/tree-default-ng" "$IX/tree-both")"
-# Both, then Claude alone, then both again: Codex's files stay as they were, it is said, and the way back writes nothing new.
-ixtree | codexfiles | grep -v '^\.brain-in-a-box/codex-hooks-poses' > "$IX/codex-both"
+# Both, then Claude alone, then both again: Codex still gets the brain, as any agent found here, and its files stay as they were.
+ixtree | codexfiles > "$IX/codex-both"
 ixrun "$IX/kit-codex" --agents claude; rc=$?
-ixtree | codexfiles | grep -v '^\.brain-in-a-box/codex-hooks-poses' | cmp -s - "$IX/codex-both" && [ "$rc" = 0 ] \
+ixtree | codexfiles | cmp -s - "$IX/codex-both" && [ "$rc" = 0 ] \
   && [ "$(ajson)" = "agents=claude date=$TODAY pose_par=install.sh prefere=claude version=1" ] \
-  && ixout | grep -qF "⚠ Codex is not chosen any more: what the kit put in place for it stays, and its hooks keep quiet." \
-  && ! ixout | grep -qE 'codex login|&& codex$' \
-  && ok "e2e codex open: both then Claude alone: Codex's files untouched, and how to remove them said" || no "e2e codex open: removing Codex touched its files (rc $rc)"
+  && ixout | grep -qxF "  ✓ Codex: already gets your brain" && ! ixout | grep -qE 'codex login|&& codex$' \
+  && ok "e2e codex open: both then Claude alone: Codex still gets the brain, its files untouched" || no "e2e codex open: no longer choosing Codex touched its files (rc $rc)"
 ixrun "$IX/kit-codex" --agents claude,codex; rc=$?
-ixtree | codexfiles | grep -v '^\.brain-in-a-box/codex-hooks-poses' | cmp -s - "$IX/codex-both" && [ "$rc" = 0 ] \
-  && [ -z "$(find "$IX/home/.codex" -name '*.bak-*')" ] && ! ixout | grep -q "not chosen any more" \
-  && ok "e2e codex open: and both again: Codex's files as they were, no backup made, nothing said removed" || no "e2e codex open: both again rewrote Codex's files (rc $rc)"
+ixtree | codexfiles | cmp -s - "$IX/codex-both" && [ "$rc" = 0 ] && [ -z "$(find "$IX/home/.codex" -name '*.bak-*')" ] \
+  && ok "e2e codex open: and both again: Codex's files as they were, no backup made" || no "e2e codex open: both again rewrote Codex's files (rc $rc)"
 ix "$IX/kit-codex" --agents codex; ixrun "$IX/kit-codex" --agents claude,codex --prefere claude; rc1=$?; ixout > "$IX/out-added"
 ixrun "$IX/kit-codex" --agents codex; rc=$?
 [ "$rc1" = 0 ] && ! grep -q "not chosen any more" "$IX/out-added" && [ "$rc" = 0 ] \
   && ixout | grep -qF "⚠ Claude Code is not chosen any more: its hooks in ~/.claude/settings.json" && [ -s "$IX/home/.claude/settings.json" ] \
   && ok "e2e codex open: Claude added, then removed: its files stay, said" || no "e2e codex open: removing Claude not said (rc $rc1/$rc)"
 
-# Codex chosen over a config.toml of the user's with hooks in a form the kit does not add to: the
-# install goes on to the end, says how to approve them, and the file is left as it was.
-ixhome; mkdir -p "$IX/home/.codex"; printf 'model = "gpt-x"\n[hooks]\n' > "$IX/home/.codex/config.toml"; cp "$IX/home/.codex/config.toml" "$IX/ref"
-ixrun "$IX/kit-codex" --agents codex; rc=$?
-[ "$rc" = 0 ] && cmp -s "$IX/ref" "$IX/home/.codex/config.toml" && ixout | grep -qF "⚠ Codex: ~/.codex/config.toml has a [hooks…] table of another form, so the kit did not approve its hooks: open Codex, type /hooks and approve them" \
-  && ixout | grep -q "brain-in-a-box installed" \
-  && ok "e2e codex open: a config.toml the kit will not add to: left as it was, the install goes on and says to approve with /hooks" \
-  || no "e2e codex open: a refused config.toml stopped the install or was changed (rc $rc): $(ixout | tail -3)"
-
-# A hooks.json of Codex's that does not parse stops the install at preflight: left as it was, nothing
-# installed (the choice alone is recorded, as for any choice).
-ixhome; mkdir -p "$IX/home/.codex"; printf '{"hooks": {,}}\n' > "$IX/home/.codex/hooks.json"; ixtree > "$IX/tree-hj"
-ixrun "$IX/kit-codex" --agents codex; rc=$?
-[ "$rc" != 0 ] && grep -qF "$IX/home/.codex/hooks.json is not valid JSON (line 1, column" "$IX/out" \
-  && ixtree | grep -v '^\.brain-in-a-box/agents\.json ' | cmp -s - "$IX/tree-hj" && [ ! -e "$IX/home/.brain-in-a-box/install.log" ] \
-  && [ -z "$(ixcalls)" ] \
-  && ok "e2e codex open: a hooks.json that does not parse stops the install at preflight: left as it was, nothing installed" \
-  || no "e2e codex open: a broken hooks.json passed the preflight (rc $rc): $(ixout | tail -3)"
-
-# Claude alone with a Codex of the user's own: nothing of ~/.codex read into the output, nothing written there,
-# even when its hooks.json names one of the kit's hooks (wired by hand): only a Codex the kit wired is
-# told it is not chosen any more. Closed, it is said to be seen and not wired, and that is all.
-ixhome; mkdir -p "$IX/home/.codex/sessions/2026/10/16" "$IX/home/.agents"
-printf 'model = "gpt-x"\n[hooks]\n' > "$IX/home/.codex/config.toml"; printf 'Mine.\n' > "$IX/home/.codex/AGENTS.md"
-printf '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "/x/mine.sh"}, {"type": "command", "command": "%s/.claude/hooks/brain/session-logger.py"}]}]}}\n' \
-  "$IX/home" > "$IX/home/.codex/hooks.json"
-printf '{}\n' > "$IX/home/.codex/sessions/2026/10/16/rollout-x.jsonl"
-ixtree | grep -E '^\.(codex|agents)/' > "$IX/codex-mine"
-printf '▶ Your brain in the other agents found here\n  ⚠ Codex: seen here, not wired: the kit cannot do it yet\n' > "$IX/codex-seen"
+# A file of Codex's in a form the kit adds nothing to: left as it was, said, and the install goes on to its end.
 bad=""
+while IFS='|' read -r name text said; do
+  ixhome; mkdir -p "$IX/home/.codex"; printf '%s\n' "$text" > "$IX/home/.codex/$name"; cp "$IX/home/.codex/$name" "$IX/ref"
+  ixrun "$IX/kit-codex" --agents codex; rc=$?
+  { [ "$rc" = 0 ] && [ "$(ls -A "$IX/home/.codex")" = "$name" ] && cmp -s "$IX/ref" "$IX/home/.codex/$name" \
+    && ixout | grep -qxF "  ⚠ Codex: $said" && ixout | grep -q "brain-in-a-box installed"; } || bad="$bad | $name (rc $rc): $(ixout | grep ' Codex: ')"
+done <<'CASES'
+config.toml|hooks = { state = {} }|not wired: the kit cannot add its approval to ~/.codex/config.toml as it is. Nothing was changed
+hooks.json|{"hooks": {,}}|~/.codex/hooks.json is not plain JSON, left untouched: the brain is not wired there
+CASES
+[ -z "$bad" ] && ok "e2e codex open: a config.toml or a hooks.json the kit cannot add to: left as it was, said, and the install goes on" \
+  || no "e2e codex open: a file of Codex's the kit cannot add to was changed, or stopped the install:$bad"
+
+# Claude alone, and a Codex of the user's own: it gets the brain as any agent found here, whether Codex can be
+# chosen or not. What the user had there is kept, the rest is the default's install; --harness none leaves it alone.
+ixmine(){ ixhome; mkdir -p "$IX/home/.codex/sessions/2026/10/16" "$IX/home/.agents"
+  printf 'model = "gpt-x"   # mine\n[hooks]\n' > "$IX/home/.codex/config.toml"; printf 'Mine.\n' > "$IX/home/.codex/AGENTS.md"
+  printf '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "/x/mine.sh"}]}]}}\n' > "$IX/home/.codex/hooks.json"
+  printf '{}\n' > "$IX/home/.codex/sessions/2026/10/16/rollout-x.jsonl"; }
+bad=""
+SAYAROUND="▶ Your brain in the other agents found here
+  ✓ Each agent that gets your brain is sent your rules, your latest lessons and the names of your latest notes: the company that runs its model reads them too. A note whose name starts with _ is left out"
 for kit in "$KIT" "$IX/kit-codex"; do
+  k=$(basename "$kit"); ixmine; ixrun "$kit"; rc=$?
+  ixtree > "$IX/tree-own"; ixout | sed "s#$IX/kit-codex#$IX/kit#g" > "$IX/out-own"; more=$(added "$IX/out-default" "$IX/out-own")
+  { [ "$rc" = 0 ] && [ -z "$(gone "$IX/out-default" "$IX/out-own")" ] && [ "$(echo "$more" | grep -cF "  $SAYCODEX")" = 1 ] \
+    && [ "$(echo "$more" | grep -vF "  $SAYCODEX")" = "$SAYAROUND" ]; } || bad="$bad $k-said(rc $rc)[$more]"
+  python3 - "$IX/home/.codex" <<'PY' && [ -z "$(ls -A "$IX/home/.agents")" ] || bad="$bad $k-files"
+import json, os, sys
+c = sys.argv[1]
+read = lambda *p: open(os.path.join(c, *p), encoding="utf-8").read()
+assert read("config.toml").startswith('model = "gpt-x"   # mine\n[hooks]\n')
+assert read("AGENTS.md").startswith("Mine.\n") and read("AGENTS.md").count("<!-- brain-in-a-box -->") == 1
+hooks = json.loads(read("hooks.json"))["hooks"]
+assert hooks["Stop"] == [{"hooks": [{"type": "command", "command": "/x/mine.sh"}]}]
+assert ["agent-bridge.py" in h["command"] for g in hooks["SessionStart"] for h in g["hooks"]] == [True]
+assert read("sessions", "2026", "10", "16", "rollout-x.jsonl") == "{}\n"
+PY
   ixrun "$kit"; rc=$?
-  added "$IX/out-default" <(ixout | sed "s#$IX/kit-codex#$IX/kit#g") | cmp -s - "$([ "$kit" = "$KIT" ] && echo "$IX/codex-seen" || echo /dev/null)" || bad="$bad said-$(basename "$kit")"
-  ixtree | grep -E '^\.(codex|agents)/' | cmp -s - "$IX/codex-mine" && [ "$rc" = 0 ] && [ -z "$(gone "$IX/out-default" <(ixout | sed "s#$IX/kit-codex#$IX/kit#g"))" ] \
-    && [ ! -e "$IX/home/.agents/skills" ] && [ ! -e "$IX/home/.brain-in-a-box/codex-hooks-poses.json" ] || bad="$bad $(basename "$kit")"
-  rm -rf "$IX/home/.brain-in-a-box" "$IX/home/.claude" "$IX/home/Documents" "$IX/home/Library" "$IX/home/.local" "$IX/home/.config" \
-         "$IX/calls" "$IX/crontab"
+  [ "$rc" = 0 ] && ixtree | cmp -s - "$IX/tree-own" && ixout | grep -qxF "  ✓ Codex: already gets your brain" || bad="$bad $k-re-run(rc $rc)"
 done
-[ -z "$bad" ] && ok "e2e: Claude alone, a Codex of the user's own beside it (closed or open): ~/.codex untouched, the output the default's, but the line saying it is not wired where it is closed" \
-  || no "e2e: Claude alone touched the user's own Codex:$bad"
+[ -z "$bad" ] && ok "e2e: Claude alone, a Codex of the user's own beside it (closed or open): it gets the brain, what was there is kept, the rest is the default's; a re-run changes nothing" \
+  || no "e2e: Claude alone, the user's own Codex:$bad"
+ixmine; ixtree | grep -E '^\.(codex|agents)/' > "$IX/codex-mine"; ixrun "$KIT" --harness none; rc=$?
+[ "$rc" = 0 ] && ixtree | grep -E '^\.(codex|agents)/' | cmp -s - "$IX/codex-mine" && ixout | grep -qF "  ✓ Codex: not wired, as you chose. To wire: " \
+  && ok "e2e: --harness none: the user's own Codex untouched, and how to give it the brain later" || no "e2e: --harness none touched the user's Codex (rc $rc): $(ixout | grep Codex)"
 
 # Claude alone, install.sh says and does what master's does: master's, then this one's, each in a new
-# home beside a Codex of the user's own (its hooks.json naming one of the kit's hooks, wired by hand),
-# then master's and this one's again over that install; without a choice, then with --agents claude.
+# home, then master's and this one's again over that install; without a choice, then with --agents claude.
 # The same lines on screen, the same calls, the same commands in install.log, the same files but the
 # kit's copies of the sources this change touches (a new home also gets the vault's skeleton and the
 # global CLAUDE.md: those it touches too) and installed.json; this one's re-run leaves the
-# install as it found it; ~/.codex untouched, no ~/.agents. What the change adds (a source, a launcher,
-# a skill master has not) is the one more thing: the lines that name it, its files, the skills'
-# manifest; each of those lines must be there. A skill master has too and this change edits: its
-# files differ, and the skills' manifest. kit.json names the copy that ran. Master is origin/master, which test.yml fetches;
+# install as it found it. What the change adds (a source, a launcher, a skill master has not) is the one
+# more thing: the lines that name it, its files, the skills' manifest; each of those lines must be there.
+# A skill master has too and this change edits: its files differ, and the skills' manifest. kit.json names
+# the copy that ran. Master is origin/master, which test.yml fetches;
 # .github/ci/same-as-master.ps1 is install.ps1's.
 MK="$IX/master-kit"; rm -rf "$MK"; mkdir -p "$MK"
 if git -C "$REPO" rev-parse -q --verify origin/master >/dev/null 2>&1 \
@@ -1998,8 +1808,10 @@ if git -C "$REPO" rev-parse -q --verify origin/master >/dev/null 2>&1 \
   [ -e "$MK/engine/claude/wire.py" ] || skel=$(printf '%s\n.claude/CLAUDE.md\n' "$skel")   # the block's end marker, until master writes it
   grep -qs shlex "$MK/engine/claude/wire.py" || skel=$(printf '%s\n.claude/settings.json\n' "$skel")   # its hooks' matcher, until then
   # What the night runs for the agents that come later: what differs, and all of it until master copies it.
-  night=$(git -C "$REPO" diff --name-only origin/master -- engine/harness engine/CLAUDE.global.template.md)
+  nx="engine/codex/wire.py engine/codex/brain-in-a-box.rules engine/codex/AGENTS.vault.md"
+  night=$(git -C "$REPO" diff --name-only origin/master -- engine/harness engine/CLAUDE.global.template.md $nx)
   grep -q 'HOOKS/harness' "$MK/install.sh" || night=$(git -C "$REPO" ls-files engine/harness engine/CLAUDE.global.template.md)
+  grep -q 'HOOKS/codex"' "$MK/install.sh" || night=$(printf '%s\n' "$night" $nx)
   skel=$(printf '%s\n' "$skel" "$(printf '%s\n' "$night" | sed 's#^engine/#.claude/hooks/brain/#')")
   # What it adds: the line install.sh prints for each new copy, install_skills.py's for a new skill.
   added=$(git -C "$REPO" diff --diff-filter=A --name-only origin/master -- engine/hooks engine/bin skills)
@@ -2013,9 +1825,9 @@ if git -C "$REPO" rev-parse -q --verify origin/master >/dev/null 2>&1 \
   for n in $added_skills; do printf '^  (installed|up to date) +%s$\n' "$(smesc "$n")" >> "$IX/sm-added"; done
   # gbq's Python, until master's install.sh puts it there.
   grep -q 'engine/search' "$MK/install.sh" || printf '^  ✓ (brain_search|gbq)\\.py$\n' >> "$IX/sm-added"
-  # The night's copies, and the user's Codex seen but not wired, until master says them.
+  # The night's copies, until master says them.
   grep -q 'HOOKS/harness' "$MK/install.sh" || printf '^  ✓ (harness/.*|CLAUDE\\.global\\.template\\.md)$\n' >> "$IX/sm-added"
-  grep -q PAS_ENCORE "$MK/engine/hooks/_agents.py" || sed 's/^/^/; s/$/$/' "$IX/codex-seen" >> "$IX/sm-added"
+  grep -q 'HOOKS/codex"' "$MK/install.sh" || for n in $nx; do printf '^  ✓ %s$\n' "$(smesc "${n#engine/}")" >> "$IX/sm-added"; done
   # What Claude Code may read without asking, until master gives it.
   grep -qs '"reads"' "$MK/engine/claude/wire.py" || printf '^  ✓ Claude Code reads and searches your notes without asking.*$\n' >> "$IX/sm-added"
   smmine(){ if [ -s "$IX/sm-added" ]; then grep -Ev -f "$IX/sm-added" "$1"; else cat "$1"; fi; }
@@ -2035,14 +1847,12 @@ if git -C "$REPO" rev-parse -q --verify origin/master >/dev/null 2>&1 \
     rm -f "$IX/calls"; ixrun "$kit" "$@"; echo "$?" > "$IX/sm-$name.rc"
     ixout | smnorm > "$IX/sm-$name.out"; ixcalls | smnorm > "$IX/sm-$name.calls"; ixtree > "$IX/sm-$name.tree"
     tail -c +"$from" "$log" 2>/dev/null | sed -E 's/^\[[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\] //' | grep '^\$ ' | smnorm > "$IX/sm-$name.log"; }
-  smcodex(){ mkdir -p "$IX/home/.codex"; printf 'Mine.\n' > "$IX/home/.codex/AGENTS.md"
-    printf '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "%s/.claude/hooks/brain/session-logger.py"}]}]}}\n' "$IX/home" > "$IX/home/.codex/hooks.json"; }
   bad=""
   for choice in none claude; do
     args=(); [ "$choice" = claude ] && args=(--agents claude)
-    ixhome; smcodex; ixtree | grep -E '^\.(codex|agents)/' > "$IX/sm-codex"
+    ixhome
     smrun m "$MK" ${args[@]+"${args[@]}"}
-    ixhome; smcodex
+    ixhome
     smrun b "$KIT" ${args[@]+"${args[@]}"}
     smrun m2 "$MK" ${args[@]+"${args[@]}"}
     smrun b2 "$KIT" ${args[@]+"${args[@]}"}
@@ -2072,9 +1882,8 @@ if git -C "$REPO" rev-parse -q --verify origin/master >/dev/null 2>&1 \
     [ -n "$added_skills$edited_skills" ] && want=$(printf '%s\n.brain-in-a-box/skills.json\n' "$want" | sort -u)
     want=$(printf '%s\n.brain-in-a-box/kit.json\n' "$want" | sed '/^$/d' | sort -u)
     [ "$apart" = "$want" ] || bad="$bad $choice:files[$(echo $apart)]not[$(echo $want)]"
-    ixtree | grep -E '^\.(codex|agents)/' | cmp -s - "$IX/sm-codex" || bad="$bad $choice:user-codex"
   done
-  [ -z "$bad" ] && ok "e2e: Claude alone, install.sh says, runs and installs what master's does (new and re-run, no choice and --agents claude), but the copies this change touches or adds ($(echo $want)), and the $(grep -c . "$IX/sm-added") line(s) naming what it adds; the user's Codex untouched" \
+  [ -z "$bad" ] && ok "e2e: Claude alone, install.sh says, runs and installs what master's does (new and re-run, no choice and --agents claude), but the copies this change touches or adds ($(echo $want)), and the $(grep -c . "$IX/sm-added") line(s) naming what it adds" \
     || no "e2e: Claude alone differs from master's install.sh:$bad"
 elif [ "${GITHUB_ACTIONS:-}" = true ]; then
   no "e2e: no origin/master to compare Claude alone with (test.yml fetches it before this file)"

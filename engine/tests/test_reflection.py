@@ -1880,7 +1880,7 @@ class Engines(EngineRun):
 
 class CodexSessions(EngineRun):
     """The day's Codex sessions (_codex_rollout.py), made from step 0's real captures, read only when
-    agents.json lists Codex, under their whole id."""
+    agents.json lists Codex or Codex is given the brain, under their whole id."""
     A, B = "01a14053-0452-7e81-b849-c24c767660d7", "01a14053-9c1e-7d20-a4b1-5f0e2d3c4b5a"   # the same minute
     ADDED = ("AGENTS-MARKER", "<environment_context>", "<skills_instructions>", "<multi_agent", "You are Codex")
 
@@ -1971,6 +1971,30 @@ class CodexSessions(EngineRun):
                 self.assertNotIn("codex", with_codex.lower())
                 self.assertEqual((st, out), (st2, out2))
                 self.assertIsNone(self.codex_runs())
+
+    def test_claude_sums_up_codexs_day_once_codex_is_given_the_brain(self):
+        self.session(self.A)
+        kit, config = self.home / ".brain-in-a-box", self.codex_home / "config.toml"
+        kit.mkdir()
+        (kit / "harness.json").write_text(json.dumps({"wired": {"codex": {"home": str(self.codex_home)}}}), encoding="utf-8")
+        hook = {"type": "command", "command": "/x/agent-bridge.py --agent codex"}
+        (self.codex_home / "hooks.json").write_text(
+            json.dumps({"hooks": {"SessionStart": [{"hooks": [hook]}]}}), encoding="utf-8")
+        off = '[hooks.state."/x/hooks.json:session_start:0:0"]\nenabled = false\n'
+        for listed, settings, read in ((None, "", True), (["claude"], "", True), (None, off, False)):
+            with self.subTest(listed=listed, settings=settings):
+                config.write_text(settings, encoding="utf-8")
+                if listed:
+                    self.choose(listed)
+                with mock.patch.object(hc, "run", wraps=hc.run) as launcher:
+                    st, _ = self.reflect_with()
+                self.assertEqual(set(st), {"last_ok", "failing_since", "last_error"}, "Claude writes the day, as before")
+                sent = launcher.call_args.args[0]
+                self.assertEqual(f"[session codex {self.A} · " in sent, read)
+                self.assertEqual('Claude Code sessions (label "claude") and Codex sessions (label "codex"), and' in sent, read)
+                self.assertIn("ship it", sent, "and Claude's")
+                self.assertIsNone(self.codex_runs(), "Codex is read, not asked")
+                (kit / "agents.json").unlink(missing_ok=True)
 
     def test_claude_alone_never_loads_the_reader(self):
         """In a fresh Python, the reflection's dry run: without agents.json, or with Claude alone,

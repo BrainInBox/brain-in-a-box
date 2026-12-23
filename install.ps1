@@ -25,10 +25,10 @@
   y est deja, ou qu'il est neuf et que l'acces controle aux dossiers de Windows protege Documents.
   L'IA branchee : -Agents (claude, codex ou claude,codex) et -Prefere, sinon BIAB_AGENTS et
   BIAB_PREFERE (irm | iex ne passe aucun parametre), sinon le choix d'avant
-  (~\.brain-in-a-box\agents.json), sinon Claude seul. Codex n'est encore ouvert sur aucun systeme ;
-  quand il est choisi, engine\codex\wire.py fusionne ses fichiers (hooks.json, config.toml, AGENTS.md).
-  Les autres agents trouves ici (Hermes, OpenCode, Gemini CLI, Antigravity) recoivent aussi le cerveau :
-  -Harness ou BIAB_HARNESS : auto, none, ou hermes,opencode,gemini,antigravity (sinon le choix d'avant, sinon auto).
+  (~\.brain-in-a-box\agents.json), sinon Claude seul. Codex n'y est encore ouvert sur aucun systeme.
+  Les autres agents trouves ici (Hermes, OpenCode, Gemini CLI, Antigravity, Codex) recoivent aussi le cerveau :
+  -Harness ou BIAB_HARNESS : auto, none, ou hermes,opencode,gemini,antigravity,codex (sinon le choix d'avant,
+  sinon auto).
 
 .EXAMPLE
   # Rien a installer avant : Win+R (ou PowerShell, ou l'invite de commandes), colle, Entree
@@ -575,11 +575,8 @@ function Get-BunVersion([string]$Bun) {
 # >>> codex
 # Codex, quand il est choisi (docs/proposals/codex.md, section 3), comme dans install.sh : l'installeur
 # officiel d'OpenAI pour cet utilisateur, a la version que la CI teste, son script compare a une
-# empreinte SHA-256 epinglee avant de tourner (il verifie ensuite celle de l'archive) ; le bloc du kit
-# dans l'AGENTS.md global que Codex lit ; les hooks dans son hooks.json, approuves pour l'utilisateur,
-# qui le lit a l'ecran ; aucune regle gbq (Codex demande avant chaque gbq) ; un AGENTS.md dans le
-# vault. engine\codex\wire.py fait les fusions, pour install.sh aussi : ce que l'utilisateur a la
-# est fusionne ou laisse, jamais remplace (hooks.json et config.toml sauvegardes d'abord).
+# empreinte SHA-256 epinglee avant de tourner (il verifie ensuite celle de l'archive). Choisi ou non, un
+# Codex trouve ici recoit le cerveau avec les autres agents : engine\harness\wire.py.
 # Les chemins donnes a un programme passent par Join-Path : ces fonctions tournent aussi, contre des
 # doublures, sous pwsh sur Mac et Linux (.github/ci/install-ps1-codex.ps1).
 $CODEX_VERSION = "0.162.1"
@@ -662,9 +659,9 @@ function Install-Codex {
     } finally { Remove-Item -LiteralPath $d -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
-# engine\codex\wire.py, celui d'install.sh, en francais et pour Windows ; sa sortie lue en UTF-8 (un
-# chemin peut avoir des accents). Ses lignes ; son code dans $script:WireCode.
-function Invoke-Wire([string[]]$WireArgs, [string]$Of = "codex") {   # engine\codex\wire.py, ou celui de $Of
+# Le wire.py de $Of (engine\claude\wire.py), celui d'install.sh, en francais et pour Windows ; sa sortie lue
+# en UTF-8 (un chemin peut avoir des accents). Ses lignes ; son code dans $script:WireCode.
+function Invoke-Wire([string[]]$WireArgs, [string]$Of) {
     $prev = $null
     try { $prev = [Console]::OutputEncoding; [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
     try {
@@ -682,74 +679,6 @@ function Get-CodexHome {
     finally { if ($prev) { try { [Console]::OutputEncoding = $prev } catch {} } }
     if ($rc -ne 0) { return "" }
     return "$($o | Select-Object -Last 1)".Trim()
-}
-
-# codex, dans le CODEX_HOME choisi, sa sortie dans le journal ; son code de sortie.
-function Invoke-Codex([string]$Exe, [string[]]$CodexArgs) {
-    $prev = $env:CODEX_HOME
-    $env:CODEX_HOME = $CodexDir
-    try { return (Invoke-Logged $Exe $CodexArgs) }
-    finally { if ($null -eq $prev) { Remove-Item Env:CODEX_HOME -ErrorAction SilentlyContinue } else { $env:CODEX_HOME = $prev } }
-}
-
-function Codex-Global {
-    $r = Invoke-Wire @("global", $CodexDir, (Join-Path $REPO (Join-Path "engine" "CLAUDE.global.template.md")))
-    if ($script:WireCode -eq 0) { Ok ($r -join " ") } else { Warn ($r -join " ") }
-}
-
-# Les hooks du kit dans hooks.json, puis leur approbation dans config.toml, que Codex verifie avant et apres.
-function Wire-Codex {
-    $r = Invoke-Wire @("merge", $CodexDir, $HOOKS)
-    if ($script:WireCode -ne 0) { Warn ($r -join " "); return }
-    Ok ($r -join " ")
-    $null = Invoke-Native { & $Py -I (Join-Path $REPO (Join-Path "engine" (Join-Path "hooks" "_agents.py"))) pose-hooks }
-    if ($LASTEXITCODE -ne 0) { Warn "impossible de noter dans $(Join-Path $H '.brain-in-a-box') quand les hooks de Codex ont ete branches" }
-    $cb = Find-Codex
-    if (-not $cb) {
-        Warn "Codex n'est pas installe : le kit n'a pas pu y approuver ses hooks. Relance la meme commande une fois Codex installe (ou approuve-les dans Codex : /hooks)"
-        return
-    }
-    $ct = Join-Path $CodexDir "config.toml"
-    if ((Test-Path -LiteralPath $ct) -and (Invoke-Codex $cb @("features", "list")) -ne 0) {
-        Warn "Codex ne sait pas lire $ct tel quel (codex features list echoue, voir $LOG) : le kit n'a pas approuve ses hooks. Corrige-le et relance la meme commande, ou approuve-les dans Codex : /hooks"
-        return
-    }
-    $r = Invoke-Wire @("approve", $CodexDir, $HOOKS)
-    $st, $n, $bak, $kept = "error", ($r -join " "), "-", "-"
-    if ($script:WireCode -eq 0 -and $r.Count -eq 4) { $st, $n, $bak, $kept = $r }
-    switch ($st) {
-        "unchanged" { Ok "Codex : les $n hooks du kit sont approuves, par le kit pour toi ($ct) : vois-les ou coupe-les avec /hooks dans Codex" }
-        "written" {
-            if ((Invoke-Codex $cb @("features", "list")) -eq 0) {
-                $was = if ($bak -ne "-") { ", version precedente : $bak" } else { "" }
-                Ok "Codex : le kit a approuve ses $n hooks pour toi ($ct$was), Codex les lance donc sans demander. Vois-les, ou coupe-les, avec /hooks dans Codex"
-            } else {
-                $null = Invoke-Wire @("restore", $CodexDir, $bak)
-                Warn "Codex refuse config.toml avec l'approbation du kit (voir $LOG) : remis tel quel. Approuve les hooks du kit dans Codex : /hooks"
-            }
-        }
-        "refused" { Warn "Codex : $n, donc le kit n'a pas approuve ses hooks : ouvre Codex, tape /hooks et approuve-les" }
-        "none" { Warn "Codex : aucun hook du kit n'est dans hooks.json tel que le kit l'ecrit : rien d'approuve (vois-les avec /hooks dans Codex)" }
-        default { Warn "Codex : le kit n'a pas pu approuver ses hooks ($n) : ouvre Codex, tape /hooks et approuve-les" }
-    }
-    if ($kept -ne "-") { Warn "Codex : l'approbation que tu as reglee dans /hooks pour $kept est gardee telle quelle" }
-}
-
-# Aucune regle gbq sous Windows : Codex demande avant chaque gbq. gbq y est gbq.cmd, et cmd.exe relit
-# ses arguments : le "&" de gbq query 'x&calc' lancerait une seconde commande, hors du bac a sable de
-# Codex et sans demander (sous macOS et Linux, install.sh pose engine/codex/brain-in-a-box.rules).
-function Codex-Rules {
-    Ok "gbq dans Codex : Codex demande avant chaque gbq (sous Windows, gbq passe par cmd.exe, qui relit ses arguments : aucune regle ne le lance sans demander)"
-}
-
-# Un AGENTS.md a la racine du vault quand il n'en a pas : Codex le lit, jamais CLAUDE.md.
-function Codex-Vault([string]$Vault) {
-    $p = Join-Path $Vault "AGENTS.md"
-    if (Get-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue) { Ok "$p deja la (garde tel quel)"; return }
-    try {
-        Copy-Item -LiteralPath (Join-Path $REPO (Join-Path "engine" (Join-Path "codex" "AGENTS.vault.md"))) -Destination $p -ErrorAction Stop
-        Ok "$p pose : Codex y lit qu'il doit suivre le CLAUDE.md du vault"
-    } catch { Warn "impossible d'ecrire $p ($($_.Exception.Message))" }
 }
 
 # Une installation neuve devant une console, sans choix, demande : seulement la ou Codex peut etre
@@ -862,12 +791,9 @@ $agentsLabel = switch ("$ChosenAgents $PreferredAgent") {
 }
 if ($agentsSource -eq "choix" -and $agentsWritten -eq "oui") { Ok "agents IA : $agentsLabel, note dans $AgentsFile" }
 elseif ($agentsSource -ne "defaut") { Ok "agents IA : $agentsLabel, comme choisi avant ($AgentsFile)" }
-# Ni un hooks.json de Codex qu'on ne sait pas lire : arret ici, avant tout changement, comme install.sh.
 if ($WithCodex) {
     $CodexDir = Get-CodexHome
     if (-not $CodexDir) { Fail "$AgentsFile ne dit pas ou vit Codex : relance avec -Agents" -Arret "choix_ia" }
-    $r = Invoke-Wire @("check", $CodexDir, $HOOKS)
-    if ($script:WireCode -ne 0) { Fail ($r -join " ") -Arret "choix_ia" }
 }
 # <<< agents
 # Ce qu'une installation d'avant a mis en place dans Claude Code, lu avant tout changement : ce que tu en as
@@ -981,7 +907,8 @@ foreach ($f in @(Get-ChildItem -LiteralPath "$REPO\engine\hooks" -Filter *.py -F
     Place-File (Join-Path $HOOKS $f.Name) ([IO.File]::ReadAllBytes($f.FullName))
 }
 # Ce que la nuit relance pour donner le cerveau a un agent arrive apres l'installation.
-foreach ($n in "harness\wire.py", "harness\hermes\__init__.py", "harness\hermes\plugin.yaml", "harness\opencode\brain-in-a-box.js", "CLAUDE.global.template.md") {
+foreach ($n in "harness\wire.py", "harness\hermes\__init__.py", "harness\hermes\plugin.yaml", "harness\opencode\brain-in-a-box.js",
+               "codex\wire.py", "codex\AGENTS.vault.md", "CLAUDE.global.template.md") {
     New-Item -ItemType Directory -Path (Split-Path -Parent "$HOOKS\$n") -Force | Out-Null
     Place-File "$HOOKS\$n" ([IO.File]::ReadAllBytes("$REPO\engine\$n"))
 }
@@ -1062,7 +989,7 @@ Invoke-Native { & $Py -I "$REPO\engine\install_skills.py" --src "$REPO\skills" -
 if ($LASTEXITCODE -eq 0) { Ok "skills a jour" } else { Warn "skills : echec (code $LASTEXITCODE)" }
 }
 
-# 6ter. Codex, quand il est choisi : installe s'il manque, son AGENTS.md, ses hooks et ses skills.
+# 6ter. Codex, quand il est choisi : installe s'il manque, et ses skills.
 if ($WithCodex) {
     Say "Codex ($CodexDir)"
     New-Item -ItemType Directory -Path $CodexDir -Force | Out-Null   # la ou ira auth.json : dans ton profil
@@ -1070,15 +997,11 @@ if ($WithCodex) {
     # Ce que Codex doit avoir coupe avant une question sans outils : le lanceur le lit a cote de lui.
     Place-File "$HOOKS\codex-features.json" ([IO.File]::ReadAllBytes("$REPO\engine\codex-features.json"))
     Ok "codex-features.json"
-    Codex-Global
-    Wire-Codex
-    Codex-Rules
-    Codex-Vault $BrainDir
     Invoke-Native { & $Py -I "$REPO\engine\install_skills.py" --src "$REPO\skills" --dest "$H\.agents\skills" --manifest "$H\.brain-in-a-box\skills-codex.json" }
     if ($LASTEXITCODE -eq 0) { Ok "skills de Codex a jour ($H\.agents\skills)" } else { Warn "skills de Codex : echec (code $LASTEXITCODE)" }
 }
 
-# 6quater. Les autres agents trouves ici : Hermes, OpenCode, Gemini CLI, Antigravity (engine\harness\wire.py).
+# 6quater. Les autres agents trouves ici : Hermes, OpenCode, Gemini CLI, Antigravity, Codex (engine\harness\wire.py).
 function Wire-Harness {
     $which = if ($Harness) { $Harness } else { "$env:BIAB_HARNESS" }
     $rc = 2
@@ -1086,10 +1009,10 @@ function Wire-Harness {
         $said = @(if ($which) { $which })   # rien : le choix d'avant
         $prev = $null
         try { $prev = [Console]::OutputEncoding; [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
-        try { $o = @(Invoke-Native { & $Py -I "$REPO\engine\harness\wire.py" --ps1 $Py $HOOKS @said }); $rc = $LASTEXITCODE }
+        try { $o = @(Invoke-Native { & $Py -I (Join-Path $REPO (Join-Path "engine" (Join-Path "harness" "wire.py"))) --ps1 $Py $HOOKS @said }); $rc = $LASTEXITCODE }
         finally { if ($prev) { try { [Console]::OutputEncoding = $prev } catch {} } }
     }
-    if ($rc -eq 2) { Warn "-Harness (ou BIAB_HARNESS) prend auto, none, ou des noms parmi hermes, opencode, gemini, antigravity : aucun autre agent branche"; return }
+    if ($rc -eq 2) { Warn "-Harness (ou BIAB_HARNESS) prend auto, none, ou des noms parmi hermes, opencode, gemini, antigravity, codex : aucun autre agent branche"; return }
     if ($rc -ne 0) { Warn "les autres agents n'ont pas pu etre branches (code $rc)"; return }
     $o = @($o | Where-Object { "$_" -cmatch '^(ok|warn) ' })
     if (-not $o.Count) { return }
@@ -1434,20 +1357,7 @@ Write-Host "Memoire : gbq query `"...`", recherche $mem. Mise a jour de l'index 
 Write-Host "Controle de nuit : il corrige seul ce qui est sans risque (annulable), le reste est dans Profile\controle.md. Dans Claude : /controle." -ForegroundColor Cyan
 Write-Host "Journal d'installation : $LOG" -ForegroundColor Cyan
 Write-Host "Mise a jour : relance la meme commande d'installation." -ForegroundColor Cyan
-# Un agent choisi avant et plus maintenant : ce que le kit a pose pour lui reste (il n'a pas de desinstallation).
-# Celui de Codex, seulement une fois que le kit l'a branche (codex-hooks-poses.json) : un Codex a toi n'est pas
-# lu. Et sans jamais arreter la fin : un CODEX_HOME sur un lecteur absent, un hooks.json illisible.
-$codexWired = $false
-if (-not $WithCodex -and (Test-Path -LiteralPath (Join-Path $H (Join-Path ".brain-in-a-box" "codex-hooks-poses.json")) -PathType Leaf)) {
-    try {
-        $codexHooks = [IO.Path]::Combine($(if ($env:CODEX_HOME) { $env:CODEX_HOME } else { "$H\.codex" }), "hooks.json")
-        $codexWired = (Test-Path -LiteralPath $codexHooks -PathType Leaf) -and (Select-String -LiteralPath $codexHooks -SimpleMatch '\\.claude\\hooks\\brain\\' -Quiet)
-    } catch { $codexWired = $false }
-}
-if ($codexWired) {
-    Write-Host ""
-    Write-Host "Codex n'est plus choisi : ce que le kit a pose pour lui reste, et ses hooks se taisent. Pour le retirer : /hooks dans Codex, le bloc apres <!-- brain-in-a-box --> de son AGENTS.md, et les skills que liste $H\.brain-in-a-box\skills-codex.json dans $H\.agents\skills." -ForegroundColor Yellow
-}
+# Claude Code choisi avant et plus maintenant : ce que le kit a pose pour lui reste (il n'a pas de desinstallation).
 if (-not $WithClaude -and (Test-Path -LiteralPath "$H\.claude\settings.json" -PathType Leaf) -and (Select-String -LiteralPath "$H\.claude\settings.json" -SimpleMatch '\\.claude\\hooks\\brain\\' -Quiet)) {
     Write-Host ""
     Write-Host "Claude Code n'est plus choisi : ses hooks dans $H\.claude\settings.json, le bloc apres <!-- brain-in-a-box --> de $H\.claude\CLAUDE.md et les skills que liste $H\.brain-in-a-box\skills.json dans $H\.claude\skills restent, et tournent si tu ouvres Claude Code. Pour les retirer : /hooks dans Claude Code, ce bloc, ces skills." -ForegroundColor Yellow

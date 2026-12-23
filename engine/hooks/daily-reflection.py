@@ -13,7 +13,7 @@ Sources, all read-only:
   - Claude Code transcripts (~/.claude/projects/*/*.jsonl), sliced to the day,
     when Claude is one of the agents chosen (always without agents.json).
   - Codex sessions ($CODEX_HOME/sessions, read by _codex_rollout.py), sliced to
-    the day, when Codex is one of them (never without agents.json).
+    the day, when Codex is one of them or is given the brain (_agents.codex_lu()).
   - Hermes sessions (~/.hermes/state.db), when Hermes is installed.
   - What the person wrote to OpenCode, Gemini CLI and Antigravity, which
     agent-bridge.py keeps for SAID_DAYS days: for the journal only, but from OpenCode 1.
@@ -430,8 +430,8 @@ def forget_said():
 
 def codex_sessions(day, codex_home):
     """(sessions, compressed) as claude_sessions gives Claude's: the Codex sessions active on `day`
-    in agents.json's CODEX_HOME (_codex_rollout.py), and the compressed rollouts left unread. The
-    label holds the whole session id: Codex's are UUIDv7, whose first 8 characters are the minute.
+    in codex_home (_codex_rollout.py), and the compressed rollouts left unread. The label holds
+    the whole session id: Codex's are UUIDv7, whose first 8 characters are the minute.
     A session not typed in Codex's terminal or editor says its source in its label ("exec", "mcp":
     a program started it, and may have written its prompt); a sub-agent's, whose prompts another
     agent wrote, and Codex's internal runs are left out. Only an entry starts a line ("HH:MM user:"):
@@ -1133,7 +1133,7 @@ def build_prompt(day, slot, sessions, gitlog, journal="", memory="", soul="", ag
                  lessons=""):
     body = "\n---SESSION---\n".join(f"[session {label}]\n{text}" for label, text in sessions)
     kinds = ['Claude Code sessions (label "claude")'] if "claude" in agents or "codex" not in agents else []
-    if "codex" in agents:
+    if "codex" in agents or any(label.startswith("codex ") for label, _ in sessions):
         kinds.append('Codex sessions (label "codex")')
     if any(label.startswith("hermes") for label, _ in sessions):
         kinds.append('Hermes sessions (label "hermes")')
@@ -1433,7 +1433,9 @@ def reflect(day, slot, dry_run=False, command=None, codex_command=None, missed=F
     # the kit cannot trust): nothing is read, and the run fails below, said in memory.md.
     agents = headless.lire()
     chosen = agents[0].agents
-    codex, packed = codex_sessions(day, agents[0].codex_home) if "codex" in chosen else ([], [])
+    from _agents import codex_lu
+    codex_home = codex_lu(agents[0])
+    codex, packed = codex_sessions(day, codex_home) if codex_home else ([], [])
     found = (hermes_sessions(day) + (claude_sessions(day) if "claude" in chosen else []) + codex
              + bridge_sessions(day)) if chosen else []
     gitlog = git_digest(day, git_roots([cwd for _, _, cwd in found])) if chosen else ""
@@ -1458,7 +1460,7 @@ def reflect(day, slot, dry_run=False, command=None, codex_command=None, missed=F
         n_b = sum(1 for label, _ in masked if label.startswith(BRIDGED))
         n_c = len(masked) - n_h - n_x - n_b
         counts = f"{n_c} Claude session(s), " if "claude" in chosen or "codex" not in chosen else ""
-        counts += f"{n_x} Codex session(s), " if "codex" in chosen else ""
+        counts += f"{n_x} Codex session(s), " if codex_home else ""
         counts += f"{n_b} OpenCode, Gemini CLI or Antigravity session(s), " if n_b else ""
         print(f"{day} {slot}: {counts}{n_h} Hermes session(s), "
               f"{gitlog.count('### ')} repo(s) with commits, {n_masked} secret(s) masked, prompt {len(prompt)} chars")

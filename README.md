@@ -31,14 +31,16 @@ It installs the vault, Obsidian, GBrain, the nightly, and the hooks of Claude Co
 
 - **your brain is added to Obsidian's list of vaults**, never while Obsidian is running. A new Obsidian opens on
   it; one that has vaults already still opens on yours. A brain you take off that list stays off.
-- **the other agents found on the machine get the same brain**: Hermes, OpenCode, Gemini CLI and
-  Antigravity. Each one receives, at the start of a session, where the brain is, your rules, your latest lessons
+- **the other agents found on the machine get the same brain**: Hermes, OpenCode, Gemini CLI,
+  Antigravity and Codex. Each one receives, at the start of a session, where the brain is, your rules, your latest lessons
   and the names of your latest notes;
   what you correct goes to `lessons.md` and the session to `Journal/`. Their own settings are kept (a copy
   is made before a file is changed), and nothing is added to an agent that is not there. Orca runs these
   agents: it has nothing of its own to wire. `--harness none` wires none of them, `--harness hermes,gemini`
   only those (Windows: `-Harness`; both: `BIAB_HARNESS`); an agent that already gets your brain keeps it, and
-  the installer says how to take it out. Codex is not open yet.
+  the installer says how to take it out. Codex asks before it runs a hook it does not know: the kit approves
+  its own for you, and says so. Your journal is still written by Claude, not by Codex (`--agents codex` is not
+  open yet).
 - **the memory is asked for your latest notes**, and they must come back. When they do not, the installer's
   last lines say so, with the reason and the command to run again: `brain-verify`. It also says whether the
   search by meaning works, and what to do when it is down. Every night asks again: after two bad ones in a
@@ -177,12 +179,13 @@ Read [PHILOSOPHY.md](PHILOSOPHY.md): nine habits that turn Claude from an adviso
 ## Security / privacy
 - **Your vault, your index and your key are files on your computer.** What leaves it:
   - to the company behind each of your agents, what that agent reads: where your brain is, your rules, your latest lessons and **the names of your latest notes** at the start of every conversation, then the notes it opens. To keep a note or a folder off that list, start its name with `_` or `.`;
-  - to Claude, the day's conversations, your git commits and excerpts of your notes, for the journal and the night check. The passwords and keys the kit recognises are masked first;
+  - to Claude, the day's conversations (the ones you have in Codex too, once it gets your brain), your git commits and excerpts of your notes, for the journal and the night check. The passwords and keys the kit recognises are masked first;
   - to Voyage AI, with a Voyage key, the text of your notes (the company's too, in team mode) and of your searches, to compute embeddings: in its dashboard, set Organization → Terms of Service to "Opted Out" so it is not used for training. Installs from before 0.3 keep ZeroEntropy;
   - to the git `origin` of your vault, if you give it one, your notes.
 
   Nothing goes to the authors of this project: the kit only asks GitHub which versions are out.
 - **Claude Code reads and searches your notes without asking**, from any folder: the installer gives it that right in `~/.claude/settings.json`. Reading only: before it writes a note, it asks, and shows you the text. To take the right back, `/permissions` in Claude Code; it stays off until `./install.sh --agents claude`. Installed with the app, it comes with the next update.
+- **Codex runs the kit's hook without asking**, and on macOS and Linux searches your notes (`gbq query`) without asking: the installer approves that one hook for you in `~/.codex/config.toml`, and says so. `/hooks` in Codex shows it and turns it off; off, it stays off, and the evening no longer reads what you say there. Details in [SECURITY.md](SECURITY.md).
 - What you write to OpenCode, Gemini CLI and Antigravity is kept for seven days on this computer (`~/.brain-in-a-box/said`: outside the vault, readable by you only, passwords and keys masked). The reflection reads it in the evening, and so sends it to the AI that writes your journal, like your Claude Code conversations. It takes no rule from Gemini CLI, Antigravity and OpenCode 2, which do not tell what you typed from the text of a command, or from what a program sent. What you say in OpenCode to a model that runs at home is not kept, and the journal only notes that you talked, and in which folder. Such a model is known by its address: this computer, a private network or Tailscale.
 - Never a secret in the vault. The global `CLAUDE.md` directives tell your agents so, and the night check masks the passwords and keys it recognises before your notes are committed; any other text file with one in it stays out of the backup (Word, Excel and PDF files are not read). One that was already committed stays in git history, and wherever the vault was pushed: the report tells you to change it. Keep secrets in your password manager or Keychain and write down where they live, never the value.
 - The night check never pushes, never rewrites git history, never follows a link out of the vault, and never lets Claude write: Claude only points at quotes, the script checks them and writes fixed sentences.
@@ -210,7 +213,7 @@ Undo any part. Your vault (`Documents/Brain`) is never touched by these:
 
 | What | macOS (Linux: the same, except where said) | Windows (PowerShell) |
 |---|---|---|
-| The other agents | Hermes: `hermes plugins disable brain-in-a-box`. OpenCode: `rm ~/.config/opencode/plugins/brain-in-a-box.js`. Gemini CLI and Antigravity: delete the `brain-in-a-box` entries in `~/.gemini/settings.json` and `~/.gemini/config/hooks.json`. Then, so that they stop reading your notes, delete the block from `<!-- brain-in-a-box -->` to `<!-- /brain-in-a-box -->` in `~/.gemini/GEMINI.md` (Gemini CLI and Antigravity both read it) and in `~/.config/opencode/AGENTS.md` if you have one (without it, OpenCode reads `~/.claude/CLAUDE.md`, as Claude Code does). The installer does not put back what you removed | the same files, under your profile |
+| The other agents | Hermes: `hermes plugins disable brain-in-a-box`. OpenCode: `rm ~/.config/opencode/plugins/brain-in-a-box.js`. Gemini CLI and Antigravity: delete the `brain-in-a-box` entries in `~/.gemini/settings.json` and `~/.gemini/config/hooks.json`. Codex: turn the hook off with `/hooks`, or delete the `agent-bridge.py` entry in `~/.codex/hooks.json`, and delete `~/.codex/rules/brain-in-a-box.rules`. Then, so that they stop reading your notes, delete the block from `<!-- brain-in-a-box -->` to `<!-- /brain-in-a-box -->` in `~/.gemini/GEMINI.md` (Gemini CLI and Antigravity both read it), in `~/.codex/AGENTS.md` and in `~/.config/opencode/AGENTS.md` if you have one (without it, OpenCode reads `~/.claude/CLAUDE.md`, as Claude Code does). The installer does not put back what you removed | the same files, under your profile |
 | Hooks | `rm -rf ~/.claude/hooks/brain`, then remove their entries in `~/.claude/settings.json` | `Remove-Item -Recurse ~\.claude\hooks\brain`, same for `settings.json` |
 | One skill | `rm -rf ~/.claude/skills/<name>` | `Remove-Item -Recurse ~\.claude\skills\<name>` |
 | Scheduled jobs | `launchctl bootout gui/$(id -u)/com.$USER.gbrain-nightly; rm ~/Library/LaunchAgents/com.$USER.gbrain-nightly.plist` (same for `brain-reflection`, `gbrain-lint`). Linux: `systemctl --user disable --now gbrain-nightly.timer brain-reflection.timer gbrain-lint.timer`, or `crontab -e` and a `#` before each line of the `brain-in-a-box` block (deleted, it is written again by the next install) | `Unregister-ScheduledTask BrainNightly, BrainReflection -Confirm:$false` |

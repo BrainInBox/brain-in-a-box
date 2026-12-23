@@ -20,6 +20,7 @@ It replaces, where they stand, the launcher's own URL settings by the mock's, an
 `codex exec --help` and the other probes pass through unchanged.
 """
 import base64
+import contextlib
 import datetime
 import json
 import os
@@ -61,6 +62,10 @@ class Mock:
 
             def log_message(self, *a):
                 pass
+
+            def handle(self):
+                with contextlib.suppress(ConnectionError):  # Codex hung up: no trace in the log for it
+                    super().handle()
 
             def _rec(self, body):
                 auth = self.headers.get("Authorization", "")

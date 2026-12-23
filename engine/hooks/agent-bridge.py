@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""The kit's hooks for the agents that are neither Claude Code nor Codex: Hermes, OpenCode, Gemini CLI
-and Antigravity. Each has its own way to call a hook; this turns it into the kit's and back.
+"""The kit's hooks for the agents that are not Claude Code: Codex, Hermes, OpenCode, Gemini CLI and
+Antigravity. Each has its own way to call a hook; this turns it into the kit's and back.
 
-    agent-bridge.py --agent hermes|opencode|gemini|antigravity      (its JSON on stdin)
+    agent-bridge.py --agent codex|hermes|opencode|gemini|antigravity      (its JSON on stdin)
 
 What a session gets when it starts, from the same scripts as Claude Code's: where the brain is, the language to
 speak, the rules, the latest lessons, the names of the latest notes, how to search them and what to write down
@@ -10,11 +10,12 @@ speak, the rules, the latest lessons, the names of the latest notes, how to sear
 What the brain gets: one block per session in the day's journal (its first message, its folder), and, from
 OpenCode, Gemini CLI and Antigravity, the person's messages, kept a week for the evening's reflection. Gemini
 CLI and Antigravity send a command's text as if it had been typed, and OpenCode 2 a program's message: theirs
-are for the journal only.
+are for the journal only. Codex gives nothing here: one hook to approve, at the start, and none that could hold a
+message back. The evening reads the conversations it keeps (daily-reflection.py).
 
 Hermes and OpenCode are called by the kit's own plugins (engine/harness/), with
 {"session_id", "prompt", "cwd", "start"}, and get {"brain"}. OpenCode's adds "keep": whether
-this message may be kept (true), in the journal alone ("journal") or not at all. Gemini CLI and
+this message may be kept (true), in the journal alone ("journal") or not at all. Codex, Gemini CLI and
 Antigravity call it themselves (wired by engine/harness/wire.py) and get the answer their
 documentation asks for.
 
@@ -33,7 +34,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-NAMES = {"hermes": "hermes", "opencode": "opencode", "gemini": "gemini", "antigravity": "antigravity"}
+NAMES = {"codex": "codex", "hermes": "hermes", "opencode": "opencode", "gemini": "gemini", "antigravity": "antigravity"}
 HOOK_CONTEXT = re.compile(r"\A\s*<hook_context>.*?</hook_context>\s*", re.S)
 SID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 HOOK_TIMEOUT = 6
@@ -62,8 +63,13 @@ def hook(name, payload, cwd):
 
 
 def brain(agent, cwd, source="startup"):
-    """What Claude Code is told, with the search by its full path: on Windows, their shell is not Git Bash."""
-    gbq = os.path.join(os.path.expanduser("~"), ".local", "bin", "gbq.cmd" if os.name == "nt" else "gbq")
+    """What Claude Code is told, with the search by its full path: on Windows, their shell is not Git Bash. For
+    Codex, as in all it reads (_kit.in_full)."""
+    home = os.path.expanduser("~")
+    gbq = os.path.join(home, ".local", "bin", "gbq.cmd" if os.name == "nt" else "gbq")
+    if agent == "codex":
+        import _kit
+        gbq = _kit.in_full(_kit.typed("~/.local/bin/gbq"), home)
     text = hook("controle-sessionstart", {"source": source, "gbq": gbq, "brain_agent": agent}, cwd)
     if text:
         hook("gbrain-update-check", {}, cwd)
@@ -176,6 +182,21 @@ def plugin(agent, d):
     return {"brain": b}
 
 
+def codex(agent, d):
+    """The start of a conversation a person opens: the first line of its file says who did. "codex exec" is
+    a program's, and may keep no file at all. A resumed conversation has the brain already, a compacted
+    one has lost it."""
+    import _agents
+    path = text_of(d, "transcript_path")
+    if d.get("source") not in ("startup", "clear", "compact") or not path:
+        return {}
+    opened = _agents._source(path)
+    if opened is not _agents.PAS_ECRIT and opened not in _agents.SOURCES_TAPEES:
+        return {}
+    text = brain(agent, text_of(d, "cwd"), d["source"])
+    return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}} if text else {}
+
+
 def gemini(agent, d):
     event, cwd, text = text_of(d, "hook_event_name"), text_of(d, "cwd"), ""
     if event == "SessionStart":
@@ -213,7 +234,7 @@ def main(argv):
     d = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace") or "{}")
     if not isinstance(d, dict):
         return {}
-    return {"gemini": gemini, "antigravity": antigravity}.get(argv[1], plugin)(argv[1], d)
+    return {"codex": codex, "gemini": gemini, "antigravity": antigravity}.get(argv[1], plugin)(argv[1], d)
 
 
 if __name__ == "__main__":

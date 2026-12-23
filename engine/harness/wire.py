@@ -1,13 +1,13 @@
 """Wires the kit's hooks (engine/hooks/agent-bridge.py) into the other agents found on this machine:
-Hermes, OpenCode, Gemini CLI, Antigravity. For both installers, and for the night, which runs the copy
-kept beside the hooks: an agent that came after the install gets the brain too.
+Hermes, OpenCode, Gemini CLI, Antigravity, Codex. For both installers, and for the night, which runs the
+copy kept beside the hooks: an agent that came after the install gets the brain too.
 
     python3 -I engine/harness/wire.py <hooks folder> [<which>]
     python -I engine\\harness\\wire.py --ps1 <python.exe> <hooks folder> [<which>]
 
-<which>: "auto" (each one found), "none" (no more of them), or a list (hermes,opencode,gemini,antigravity).
+<which>: "auto" (each one found), "none" (no more of them), or a list (hermes,opencode,gemini,antigravity,codex).
 That choice is remembered: without <which>, it holds, and "auto" does until there is one. "new" is the
-night's: only the agents not wired yet, as the choice allows.
+night's: only the agents not wired yet, as the choice allows, and Codex's hook where another tool moved it.
 Prints one line per agent, "ok <text>" or "warn <text>", in English, in ASCII French with --ps1, those it
 does not wire included; nothing when no other agent is here. What it says of an agent comes from that
 agent's own settings (_agents.etat_hook()), not from what was wired once. Exit code 0, unless <which>
@@ -19,6 +19,7 @@ they take out after an install stays out (~/.brain-in-a-box/harness.json remembe
 naming the agent in <which> puts it back, and the choice holds for the others. Nothing is unplugged: an
 agent outside the choice that gets the brain already is named, with the way to take it out.
 """
+import importlib.util
 import json
 import os
 import shlex
@@ -32,7 +33,7 @@ sys.path.insert(0, os.path.join(UP, "hooks") if os.path.isdir(os.path.join(UP, "
 import _agents  # noqa: E402
 import _kit  # noqa: E402
 from _agents import LABEL  # noqa: E402
-from _files import START, keep, put_block, read, recorded, sha, write  # noqa: E402
+from _files import START, keep, put_block, read, record, recorded, sha, write  # noqa: E402
 from _headless_claude import which as find  # noqa: E402  (never from the current folder)
 
 H = os.path.expanduser("~")
@@ -40,12 +41,26 @@ STATE = os.path.join(H, ".brain-in-a-box", "harness.json")
 GEMINI_MD = os.path.join(H, ".gemini", "GEMINI.md")   # Gemini CLI and Antigravity both read it
 NAME = "brain-in-a-box"
 NAMES = [name for name, _, _ in _agents.HARNAIS]
+# What Codex is told on top of the kit's instructions: gbq where a note writes it another way (on Windows Codex asks
+# each time, whatever the way), and what it does not load by itself.
+GBQ_MD = ("Where a note or a skill writes `~/.local/bin/gbq`, use that full path too, alone on its line (no `~`, no pipe): "
+          "Codex runs it without asking.",
+          "Where a note or a skill writes `gbq` with a folder before it, leave the folder out.")
+CODEX_MD = """
+%s
+
+Codex does not load `CLAUDE.md` files. In a folder that has a `CLAUDE.md` and no `AGENTS.md` (the team brain \
+`~/Documents/BrainCo`, a project set up for Claude Code), read its `CLAUDE.md` before anything else and follow it.
+"""
 TEXT = {
     "wired": ("%s: gets your brain from its next session on (%s)", "%s : recoit ton cerveau des sa prochaine session (%s)"),
+    "codex": ("%s: your brain is wired there, its hook approved for you; /hooks in Codex to see it or turn it off (%s)",
+              "%s : ton cerveau y est branche, son hook approuve pour toi ; /hooks dans Codex pour le voir ou l'eteindre (%s)"),
     "there": ("%s: already gets your brain", "%s : recoit deja ton cerveau"),
+    "later": ("%s: will be brought up to date tonight", "%s : sera mis a jour cette nuit"),
     "still": ("%s: still gets your brain. To take it out: %s", "%s : recoit toujours ton cerveau. Pour le retirer : %s"),
     "file": ("delete %s", "supprime %s"),
-    "entries": ("delete the brain-in-a-box entries in %s", "supprime les entrees brain-in-a-box dans %s"),
+    "entries": ("delete the %s entries in %s", "supprime les entrees %s dans %s"),
     "and_block": (" and the brain-in-a-box block in %s", " et le bloc brain-in-a-box dans %s"),
     "shared": (" (%s reads it too)", " (%s le lit aussi)"),
     "removed": ("%s: no longer gets your brain. To put it back: %s", "%s : ne recoit plus ton cerveau. Pour le remettre : %s"),
@@ -58,6 +73,8 @@ TEXT = {
               "%s : tu as modifie le bloc du kit dans %s, garde tel quel ; la nouvelle version est dans .brain-in-a-box\\pending"),
     "json": ("%s: %s is not plain JSON, left untouched: the brain is not wired there",
              "%s : %s n'est pas du JSON simple, laisse tel quel : le cerveau n'y est pas branche"),
+    "trust": ("%s: not wired: the kit cannot add its approval to %s as it is. Nothing was changed",
+              "%s : pas branche : le kit ne peut pas ajouter son approbation a %s tel qu'il est. Rien n'a ete change"),
     "enable": ("%s: the plugin is there but not turned on. Run: hermes plugins enable %s",
                "%s : le plugin est pose mais pas active. Lance : hermes plugins enable %s"),
     "failed": ("%s: not wired (%s)", "%s : pas branche (%s)"),
@@ -69,11 +86,16 @@ TEXT = {
              "Chaque agent qui recoit ton cerveau recoit tes regles, tes dernieres lecons et les noms de tes dernieres notes : l'entreprise qui "
              "fait tourner son modele les lit donc aussi. Une note dont le nom commence par _ n'y est pas"),
 }
-FINE = ("wired", "there", "removed", "off", "own")   # printed "ok", how the others went "warn"
+FINE = ("wired", "there", "later", "removed", "off", "own")   # printed "ok", how the others went "warn"
 
 
 class Stop(Exception):
     """An agent left as it is; args: the key of TEXT and what goes in it."""
+
+
+def posh(words):
+    """A program and its arguments for PowerShell: between single quotes, of which it knows five."""
+    return "& " + " ".join("'%s'" % "".join(c * 2 if c in "'\u2018\u2019\u201a\u201b" else c for c in w) for w in words)
 
 
 class Wire:
@@ -89,7 +111,8 @@ class Wire:
         self.only = state["only"] if isinstance(state.get("only"), list) else None   # None: each one found
         # Where the kit's block goes: what each agent reads at every session besides its hooks.
         opencode = os.path.dirname(os.path.dirname(self.paths("opencode")[0]))
-        self.md = {"gemini": GEMINI_MD, "antigravity": GEMINI_MD, "opencode": os.path.join(opencode, "AGENTS.md")}
+        self.md = {"gemini": GEMINI_MD, "antigravity": GEMINI_MD, "opencode": os.path.join(opencode, "AGENTS.md"),
+                   "codex": self.codex_md()}
 
     def t(self, key, *args):
         return TEXT[key][1 if self.ps1 else 0] % args
@@ -107,22 +130,23 @@ class Wire:
 
     def command(self, agent):
         """The command line of a hook, for the shell its agent runs it through: sh, and on Windows
-        PowerShell for Gemini CLI, cmd.exe for Antigravity."""
+        PowerShell for Gemini CLI and Codex, cmd.exe for Antigravity."""
         words = [self.python, self.bridge]
         if not self.ps1:
+            if agent == "codex":   # approved to the letter, and the night's python3 may not be the day's
+                words = words[1:]
             return " ".join(shlex.quote(w) for w in words) + " --agent " + agent
-        if agent == "gemini":
-            return "& " + " ".join("'" + "".join(c * 2 if c in "'\u2018\u2019\u201a\u201b" else c for c in w) + "'"
-                                   for w in words) + " --agent " + agent
+        if agent in ("gemini", "codex"):
+            return posh(words) + " --agent " + agent
         # "call": a cmd.exe line that starts with a quote loses its first and last ones.
         quoted = any(" " in w for w in words)
         return ("call " if quoted else "") + " ".join('"%s"' % w if quoted else w for w in words) + " --agent " + agent
 
     # Each agent's method returns the files it wrote, as they are shown.
 
-    def block(self, path, again):
+    def block(self, path, again, change=str):
         """The kit's instructions in the file the agent reads at every session, for when no hook runs."""
-        body = _kit.typed(read(os.path.join(UP, "CLAUDE.global.template.md")).decode("utf-8"), self.ps1)
+        body = change(_kit.typed(read(os.path.join(UP, "CLAUDE.global.template.md")).decode("utf-8"), self.ps1))
         done = put_block(H, path, body, path + "#brain-in-a-box" in recorded(H) and not again)
         if done == "kept":
             raise Stop("block", shown(path))
@@ -231,6 +255,63 @@ class Wire:
                 h["command"] = cmd
         return self.merged("antigravity", os.path.join(H, ".gemini", "config", "hooks.json"), change) + self.block(GEMINI_MD, again)
 
+    # ── Codex ──
+    def codex_md(self):
+        """The instructions it reads at every session: AGENTS.override.md instead of the other one, when it has text."""
+        home = os.path.dirname(self.paths("codex")[0])
+        try:
+            if read(os.path.join(home, "AGENTS.override.md")).strip():
+                return os.path.join(home, "AGENTS.override.md")
+        except OSError:
+            pass
+        return os.path.join(home, "AGENTS.md")
+
+    def codex(self, again):
+        """Its hook, approved (engine/codex/wire.py); the leave to search with gbq; in the vault, a word that sends
+        Codex to its CLAUDE.md; the kit's instructions. The app (BIAB_APP) takes back all but an addition."""
+        spec = importlib.util.spec_from_file_location("codex_wire", os.path.join(UP, "codex", "wire.py"))
+        wire = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wire)
+        home, was, app = os.path.dirname(self.paths("codex")[0]), self.wired.get("codex", {}), self.env.get("BIAB_APP")
+        try:
+            done, self.wired["codex"] = wire.put(home, self.command("codex"), was if was.get("home") == home else {}, again, app)
+        except wire.Refused as e:
+            raise Stop(e.args[0], *map(shown, e.args[1:]))
+        done = [shown(p) for p in done]
+        if not self.ps1:   # on Windows gbq is a .cmd, and cmd.exe reads its arguments again: Codex asks each time
+            path = json.dumps(os.path.join(H, ".local", "bin", "gbq"), ensure_ascii=False)
+            rule = self.kit("brain-in-a-box.rules").replace('"@GBQ@"', path)
+            done += self.own(os.path.join(home, "rules", "brain-in-a-box.rules"), rule, again)
+        chosen = self.env.get("BRAIN_DIR", "").strip()
+        for vault in [chosen] if chosen else [os.path.join(H, "Documents", "Brain"), os.path.join(H, "Brain")]:
+            if os.path.isfile(os.path.join(vault, "CLAUDE.md")):
+                done += self.own(os.path.join(vault, "AGENTS.md"), self.kit("AGENTS.vault.md"), again)
+                break
+        if app and self.block_in("codex"):
+            return done
+        more = CODEX_MD % GBQ_MD[1 if self.ps1 else 0]
+        return done + self.block(self.md["codex"], again, lambda body: _kit.in_full(body, H) + more)
+
+    def kit(self, name):
+        return _kit.typed(read(os.path.join(UP, "codex", name)).decode("utf-8"), self.ps1)
+
+    @staticmethod
+    def own(path, text, again):
+        """A file of the kit's alone, kept up to date while it is as the kit left it: the person's otherwise."""
+        data, known = text.encode("utf-8"), recorded(H).get(path)
+        if os.path.exists(path):
+            old = read(path)
+            if sha(old) not in (known, sha(data)):
+                return []
+        elif known and not again:   # they took it out
+            return []
+        else:
+            old = None
+        if old != data:
+            write(path, data, 0o644)
+        record(H, {path: sha(data)})
+        return [shown(path)] if old != data else []
+
     @staticmethod
     def ours(h):
         return "agent-bridge.py" in str(h.get("command", ""))
@@ -257,8 +338,10 @@ class Wire:
         """What the person does to take the brain out of it."""
         if agent == "hermes":
             how = "hermes plugins disable " + NAME
+        elif agent == "opencode":
+            how = self.t("file", shown(self.paths(agent)[0]))
         else:
-            how = self.t("file" if agent == "opencode" else "entries", shown(self.paths(agent)[-1]))
+            how = self.t("entries", "agent-bridge.py" if agent == "codex" else NAME, shown(self.paths(agent)[0]))
         block = self.block_in(agent)
         return how + (self.t("and_block", block) if block else "")
 
@@ -294,8 +377,9 @@ class Wire:
         elif named and self.only is not None:   # putting back one they had taken out only adds to the choice
             self.only += [a for a in which if a not in self.only]
         asked = which if named else [a for a in found if self.chosen(a)]
-        if which == "new":
-            todo = [a for a in asked if a != "orca" and self.missing(a)]
+        if which == "new":   # Codex too: where another tool moved its hook, its next session would open on a question
+            todo = [a for a in found if (a in asked and a != "orca" if self.missing(a) else
+                                         a == "codex" and self.state(a) == "on")]
         else:   # outside the choice too, one that gets the brain is kept up to date
             todo = asked + [a for a in found if a not in asked and (not self.missing(a) or self.state(a) == "on")]
         lines, sent = [], False
@@ -303,22 +387,26 @@ class Wire:
             if agent == "orca":
                 lines.append("ok " + self.t("orca"))
                 continue
-            again, night = named and agent in asked, self.wired.get(agent, {}).get("night")
+            again, first = named and agent in asked, self.missing(agent)
+            night = self.wired.get(agent, {}).get("night")
             key, args = self.one(agent, again)
-            if which == "new" and key != "there":
+            if which == "new" and first and key != "there":
                 night = time.strftime("%Y-%m-%d")   # the morning tells the person, once
             if night and not again and not self.missing(agent):
                 self.wired[agent]["night"] = night
+            if which == "new" and key == "there":   # Codex, looked at every night
+                continue
             on = self.state(agent) == "on"
             if agent in asked or not on or key not in ("wired", "there"):
-                lines.append(("ok " if key in FINE else "warn ") + self.t(key, LABEL[agent], *args))
+                said = "codex" if (agent, key) == ("codex", "wired") else key
+                lines.append(("ok " if key in FINE else "warn ") + self.t(said, LABEL[agent], *args))
             if on and agent not in asked:
                 lines.append("ok " + self.t("still", LABEL[agent], self.way_out(agent)))
             sent = sent or on or key == "wired"
         if which != "new":
             left = [LABEL[a] for a in found if a not in todo and a != "orca" and not self.chosen(a)]
             told = [(LABEL[a], self.block_in(a)) for a in found if self.state(a) != "on"]
-            blind = [LABEL[a] for a in _agents.harnais(H, self.env, _agents.PAS_ENCORE) if a != "codex" or not _agents.ouvert(a)]
+            blind = [LABEL[a] for a in _agents.harnais(H, self.env, _agents.PAS_ENCORE)]
             lines += ["ok " + self.t("left", ", ".join(left), self.install("auto"))] if left else []
             lines += ["ok " + self.t("block_left", name, block) for name, block in told if block]
             lines += ["ok " + self.t("sent")] if sent else []

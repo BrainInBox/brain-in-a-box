@@ -1,289 +1,377 @@
-"""Tests of engine/codex/wire.py for install.ps1 (--ps1): the hooks in the form Codex runs on Windows,
-& '<python.exe>' '<hook>' --agent codex, approved under the command Codex runs there, its lines in
-French. install.sh's side (no --ps1) is test-hooks.sh's, section 15bis; install.ps1's functions are
-.github/ci/install-ps1-codex.ps1's. On Windows, the command is run the way Codex 0.162.1 runs a hook:
-the session's shell, -NoProfile -Command (step 0), with a path PowerShell would otherwise read.
+"""The kit's hook in Codex's own files (engine/codex/wire.py): what goes in hooks.json and config.toml, what
+never does. Codex is not run here: codex-mock is where the real one says what it makes of them.
 
     python3 -I -m unittest discover -s engine/tests -v
 """
-import hashlib
+import importlib.util
 import json
-import ntpath
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-WIRE = os.path.join(os.path.dirname(HERE), "codex", "wire.py")
-WINDOWS = os.name == "nt"
-HOOKS6 = {"UserPromptSubmit": ["correction-detector.py"], "Stop": ["session-logger.py", "session-indexer.py", "session-recap.py"],
-          "SessionStart": ["gbrain-update-check.py", "controle-sessionstart.py"]}
-LABEL = {"UserPromptSubmit": "user_prompt_submit", "Stop": "stop", "SessionStart": "session_start"}
+ENGINE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ENGINE, "hooks"))
+spec = importlib.util.spec_from_file_location("codex_wire", os.path.join(ENGINE, "codex", "wire.py"))
+wire = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(wire)
+
+CMD = "/h/.claude/hooks/brain/agent-bridge.py --agent codex"
+KIT = {"type": "command", "command": CMD, "timeout": 30}
+MINE = {"type": "command", "command": "echo '[é] }'"}
+OLD = ["session-logger.py", "session-indexer.py", "session-recap.py"]
+HOOKS = {
+    "indented": json.dumps({"hooks": {"Stop": [{"hooks": [MINE]}], "SessionStart": [{"matcher": "startup", "hooks": [MINE]}]}},
+                           indent=2, ensure_ascii=False) + "\n",
+    "another event, tabs, no end of line": json.dumps({"hooks": {"Stop": [{"hooks": [MINE]}]}, "note": "x"}, indent="\t"),
+    "one line": json.dumps({"hooks": {"SessionStart": [{"hooks": [MINE]}], "Stop": []}}),
+    "Windows' ends of line": '{\r\n  "hooks": {\r\n    "SessionStart": [\r\n    ]\r\n  }\r\n}\r\n',
+    "empty hooks": '{\n  "hooks": {}\n}\n',
+    "no hooks": "{}",
+}
+SETTINGS = {
+    "comments, no end of line": "# mine\nmodel = \"x\"   # é\n\n[features]\nhooks = true",
+    "Windows' ends of line": "model = 'x'\r\n[tui]\r\n",
+    "a value over several lines": 'notify = [\n  ["a", "]"],\n  ["b"]\n]\ntext = """\n[hooks]\nstate = "\\""\n"""\n',
+    "hooks of theirs, each its table": "[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = \"command\"\ncommand = \"x\"\n",
+    "hooks of theirs, in one": "[hooks]\nStop = [{ hooks = [{ type = \"command\", command = \"x\" }] }]\n",
+    "what Codex writes itself": '[hooks.state]\n\n[hooks.state."/x/hooks.json:stop:0:0"]\nenabled = false\ntrusted_hash = "sha256:0"\n',
+}
 
 
-def ps_quote(s):
-    return "'" + "".join(c * 2 if c in "'\u2018\u2019\u201a\u201b" else c for c in s) + "'"
-
-
-class Ps1Bench(unittest.TestCase):
+class Bench(unittest.TestCase):
     def setUp(self):
-        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="codex-wire-"))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.home = os.path.join(self.tmp, ".codex")
-        self.hooks = os.path.join(self.tmp, "O'Brien $HOME `x \u2019q\u2019 \u00e9", "hooks")
-        self.py = os.path.join(self.tmp, "Python 3.12", "python.exe")
-        os.makedirs(self.home)
+        self.home = os.path.realpath(tempfile.mkdtemp(prefix="codex-wire-"))
+        self.addCleanup(shutil.rmtree, self.home, True)
+        self.was = {}
+        p = mock.patch.object(wire, "find_codex", lambda: None)
+        p.start()
+        self.addCleanup(p.stop)
 
-    def wire(self, *args):
-        env = dict(os.environ, HOME=self.tmp, USERPROFILE=self.tmp)
-        p = subprocess.run([sys.executable, "-I", WIRE, "--ps1", self.py] + list(args), capture_output=True, env=env)
-        return p.returncode, p.stdout.decode("utf-8")
+    def path(self, name):
+        return os.path.join(self.home, name)
 
-    def command(self, name):
-        return "& %s %s --agent codex" % (ps_quote(self.py), ps_quote(ntpath.join(self.hooks, name)))
+    def have(self, hooks=None, settings=None):
+        for name, text in (("hooks.json", hooks), ("config.toml", settings)):
+            if text is not None:
+                with open(self.path(name), "wb") as f:
+                    f.write((text if isinstance(text, str) else json.dumps(text)).encode("utf-8"))
 
+    def text(self, name):
+        with open(self.path(name), "rb") as f:
+            return f.read().decode("utf-8")
 
-class Ps1(Ps1Bench):
-    def test_the_hooks_in_the_form_codex_runs_on_windows(self):
-        code, out = self.wire("merge", self.home, self.hooks)
-        self.assertEqual(code, 0, out)
-        self.assertRegex(out, r"^~[\\/]\.codex[\\/]hooks\.json : hooks du kit ajoutes\n$")
-        with open(os.path.join(self.home, "hooks.json"), encoding="utf-8") as f:
-            d = json.load(f)
-        for evt, names in HOOKS6.items():
-            self.assertEqual(d["hooks"][evt], [{"hooks": [{"type": "command", "command": self.command(n), "commandWindows": self.command(n),
-                                                           "timeout": 30} for n in names]}])
-        written = d["hooks"]["UserPromptSubmit"][0]["hooks"][0]["commandWindows"]
-        self.assertIn("O''Brien $HOME `x \u2019\u2019q\u2019\u2019 \u00e9", written, "every quote PowerShell reads as one, doubled")
+    def hooks(self):
+        return json.loads(self.text("hooks.json"))["hooks"]
 
-    def test_approved_under_the_command_codex_runs_there(self):
-        self.wire("merge", self.home, self.hooks)
-        code, out = self.wire("approve", self.home, self.hooks)
-        self.assertEqual((code, out.split("\n")[:2]), (0, ["written", "6"]), out)
-        with open(os.path.join(self.home, "config.toml"), encoding="utf-8") as f:
-            toml = f.read()
-        self.assertTrue(toml.startswith("# brain-in-a-box: the kit's Codex hooks, approved for you by install.ps1 "), toml[:120])
-        for evt, names in HOOKS6.items():
-            for i, n in enumerate(names):
-                ident = {"event_name": LABEL[evt], "hooks": [{"async": False, "command": self.command(n), "timeout": 30, "type": "command"}]}
-                digest = "sha256:" + hashlib.sha256(json.dumps(ident, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-                                                    .encode("utf-8")).hexdigest()
-                key = json.dumps(ntpath.join(self.home, "hooks.json") + ":%s:0:%d" % (LABEL[evt], i), ensure_ascii=False)
-                self.assertIn('[hooks.state.%s]\ntrusted_hash = "%s"\n' % (key, digest), toml)
+    def put(self, again=False, command=CMD, app=False):
+        wrote, self.was = wire.put(self.home, command, self.was, again, app)
+        return wrote
 
-    def test_an_entry_of_the_kit_s_the_user_changed_is_recognised_windows_style(self):
-        mine = {"type": "command", "command": "py C:\\X\\.CLAUDE\\Hooks\\Brain\\session-logger.py --agent codex"}
-        with open(os.path.join(self.home, "hooks.json"), "w", encoding="utf-8") as f:
-            json.dump({"hooks": {"Stop": [{"hooks": [mine]}]}}, f)
-        self.wire("merge", self.home, self.hooks)
-        with open(os.path.join(self.home, "hooks.json"), encoding="utf-8") as f:
-            stop = json.load(f)["hooks"]["Stop"]
-        self.assertEqual(stop, [{"hooks": [mine] + [{"type": "command", "command": self.command(n), "commandWindows": self.command(n),
-                                                     "timeout": 30} for n in ("session-indexer.py", "session-recap.py")]}])
+    def refused(self, why, **how):
+        before = {n: self.text(n) for n in os.listdir(self.home)}
+        with self.assertRaises(wire.Refused) as e:
+            self.put(**how)
+        self.assertEqual(e.exception.args[0], why)
+        self.assertEqual({n: self.text(n) for n in os.listdir(self.home)}, before)
 
-    def test_an_entry_that_names_the_hook_in_its_windows_command_only(self):
-        # Codex runs commandWindows (or command_windows) on Windows: the hook is there, never added twice.
-        for key in ("commandWindows", "command_windows"):
-            with self.subTest(key=key):
-                mine = {"type": "command", "command": "echo mine", key: "& py 'C:\\X\\.claude\\hooks\\brain\\session-logger.py' --agent codex"}
-                with open(os.path.join(self.home, "hooks.json"), "w", encoding="utf-8") as f:
-                    json.dump({"hooks": {"Stop": [{"hooks": [mine]}]}}, f)
-                self.wire("merge", self.home, self.hooks)
-                with open(os.path.join(self.home, "hooks.json"), encoding="utf-8") as f:
-                    stop = json.load(f)["hooks"]["Stop"]
-                self.assertEqual(stop, [{"hooks": [mine] + [{"type": "command", "command": self.command(n), "commandWindows": self.command(n),
-                                                             "timeout": 30} for n in ("session-indexer.py", "session-recap.py")]}])
+    def said(self, place):
+        """What config.toml decides for the hook at this place of SessionStart: (approved, off); None: nothing."""
+        rows, key = wire.lines(self.text("config.toml")), "%s:session_start:%s" % (self.path("hooks.json"), place)
+        if wire.table(rows, key) is None:
+            return None
+        return wire.says(rows, [key], 'trusted_hash = "%s"' % wire.trust(CMD)), wire.says(rows, [key], "enabled = false")
 
-    def test_the_kit_s_block_names_gbq_without_its_folder(self):
-        code, out = self.wire("global", self.home, os.path.join(os.path.dirname(HERE), "CLAUDE.global.template.md"))
-        self.assertEqual(code, 0, out)
-        with open(os.path.join(self.home, "AGENTS.md"), encoding="utf-8") as f:
-            text = f.read()
-        self.assertIn('`gbq query "<question>"`', text)
-        self.assertNotIn("~/.local/bin/", text)
-
-    def test_its_lines_in_french(self):
-        with open(os.path.join(self.home, "hooks.json"), "w", encoding="utf-8") as f:
-            f.write("{,}")
-        code, out = self.wire("check", self.home, self.hooks)
-        self.assertEqual(code, 1)
-        self.assertIn("n'est pas du JSON valide (ligne 1, colonne 2 : ", out)
-        self.assertIn("Laisse tel quel : corrige-le, puis relance la meme commande d'installation.", out)
-        self.assertNotIn("re-run ./install.sh", out)
+    def turn_off(self, place):   # as /hooks does
+        key = "%s:session_start:%s" % (self.path("hooks.json"), place)
+        self.have(settings=wire.with_table(self.text("config.toml"), key, wire.trust(CMD), True))
 
 
-def digest(label, command):
-    ident = {"event_name": label, "hooks": [{"async": False, "command": command, "timeout": 30, "type": "command"}]}
-    return "sha256:" + hashlib.sha256(json.dumps(ident, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-                                      .encode("utf-8")).hexdigest()
+class Added(Bench):
+    def only_added(self, old, new):
+        n = len(os.path.commonprefix([old, new]))
+        self.assertEqual(new[len(new) - len(old) + n:], old[n:])
+
+    def test_approved_and_the_rest_kept_to_the_byte(self):
+        for h, hooks in HOOKS.items():
+            for s, settings in SETTINGS.items():
+                with self.subTest(hooks=h, settings=s):
+                    self.was = {}
+                    self.have(hooks, settings)
+                    self.put()
+                    self.only_added(hooks, self.text("hooks.json"))
+                    self.only_added(settings, self.text("config.toml"))
+                    want = json.loads(hooks)
+                    start = want.setdefault("hooks", {}).setdefault("SessionStart", [])
+                    start.append({"hooks": [KIT]})
+                    self.assertEqual(json.loads(self.text("hooks.json")), want)
+                    self.assertEqual(self.said("%d:0" % (len(start) - 1)), (True, False))
+                    ends = self.text("config.toml").count("\r\n"), self.text("config.toml").count("\n")
+                    self.assertEqual(ends[0], ends[1] if "\r\n" in settings else 0)
+                    self.assertEqual(self.put(), [], "a second pass")
+
+    def test_where_codex_has_nothing_yet(self):
+        self.home = self.path("new")
+        self.assertEqual([os.path.basename(p) for p in self.put()], ["config.toml", "hooks.json"])
+        self.assertEqual((self.hooks(), self.said("0:0")), ({"SessionStart": [{"hooks": [KIT]}]}, (True, False)))
+        self.assertEqual(self.put(), [])
+
+    @unittest.skipIf(os.name == "nt", "no such modes there")
+    def test_a_copy_of_before_and_the_rights_of_each_file(self):
+        self.have(HOOKS["indented"])
+        os.chmod(self.path("hooks.json"), 0o644)
+        self.put()
+        copies = [n for n in os.listdir(self.home) if ".bak-" in n]
+        self.assertEqual([self.text(n) for n in copies], [HOOKS["indented"]])
+        modes = {n: os.stat(self.path(n)).st_mode & 0o777 for n in os.listdir(self.home)}
+        self.assertEqual(modes, {"hooks.json": 0o644, "config.toml": 0o600, copies[0]: 0o600})
+
+    def test_the_hash_is_the_one_codex_gives(self):   # hooks/list of 0.162.1 and 0.179.0
+        self.assertEqual(wire.trust("/Users/x/.claude/hooks/brain/agent-bridge.py --agent codex"), "sha256:c0bcf96dc465cf4447493f43e327bec40acf527fc74e6da0ff67a11b3e7247a3")
+
+    @unittest.skipIf(os.name == "nt", "a link asks for rights there")
+    def test_a_folder_behind_a_link_is_known_by_both_its_names(self):
+        os.mkdir(self.path("real"))
+        os.symlink(self.path("real"), self.path("link"))
+        real, self.home = self.path("real"), self.path("link")
+        self.put()
+        self.assertEqual(self.said("0:0"), (True, False))
+        self.home = real
+        self.assertEqual(self.said("0:0"), (True, False))
 
 
-class NewPython(Ps1Bench):
-    """Windows: another Python installed, the old one gone. The kit's hooks run with the Python of this
-    install, as Claude's in settings.json do, and their approval follows; what the user changed stays."""
+class Later(Bench):
+    """What has become of it since: its place, its approval, the person's say."""
 
     def setUp(self):
         super().setUp()
-        self.hooks = os.path.join(os.path.dirname(self.hooks), ".claude", "hooks", "brain")   # as install.ps1 has it
+        self.have({"hooks": {"SessionStart": [{"hooks": [MINE]}]}}, SETTINGS["what Codex writes itself"])
+        self.put()
 
-    def move(self):
-        self.old = self.py
-        self.py = os.path.join(self.tmp, "Python 3.13", "python.exe")
+    def move(self, group={"hooks": [MINE]}):
+        d = json.loads(self.text("hooks.json"))
+        d["hooks"]["SessionStart"].insert(0, group)
+        self.have(d)
 
-    def toml(self):
-        with open(os.path.join(self.home, "config.toml"), encoding="utf-8") as f:
-            return f.read()
-
-    def key(self, evt, i, group=0):
-        return json.dumps(ntpath.join(self.home, "hooks.json") + ":%s:%d:%d" % (LABEL[evt], group, i), ensure_ascii=False)
-
-    def test_the_kit_s_hooks_and_their_approval_move_to_the_new_python(self):
-        self.wire("merge", self.home, self.hooks)
-        self.wire("approve", self.home, self.hooks)
+    def test_moved_by_another_tool_it_is_approved_where_it_is(self):
         self.move()
-        code, out = self.wire("merge", self.home, self.hooks)
-        self.assertEqual(code, 0, out)
-        self.assertRegex(out, r"^~[\\/]\.codex[\\/]hooks\.json : les hooks du kit tournent maintenant avec .*Python 3\.13.*python\.exe "
-                              r"\(version precedente : ~[\\/]\.codex[\\/]hooks\.json\.bak-[0-9-]+\)\n$")
-        with open(os.path.join(self.home, "hooks.json"), encoding="utf-8") as f:
-            d = json.load(f)
-        for evt, names in HOOKS6.items():
-            self.assertEqual(d["hooks"][evt], [{"hooks": [{"type": "command", "command": self.command(n), "commandWindows": self.command(n),
-                                                           "timeout": 30} for n in names]}])
-        code, out = self.wire("approve", self.home, self.hooks)
-        self.assertEqual((code, out.split("\n")[:2], out.split("\n")[3]), (0, ["written", "6"], "-"), out)
-        toml = self.toml()
-        self.assertEqual(toml.count("[hooks.state."), 6, toml)
-        for evt, names in HOOKS6.items():
-            for i, n in enumerate(names):
-                self.assertIn('[hooks.state.%s]\ntrusted_hash = "%s"\n' % (self.key(evt, i), digest(LABEL[evt], self.command(n))), toml)
-                old = "& %s %s --agent codex" % (ps_quote(self.old), ps_quote(ntpath.join(self.hooks, n)))
-                self.assertNotIn(digest(LABEL[evt], old), toml)
-        self.assertEqual(self.wire("approve", self.home, self.hooks)[1].split("\n")[:2], ["unchanged", "6"])
+        before = self.text("hooks.json")
+        self.assertEqual([os.path.basename(p) for p in self.put()], ["config.toml"])
+        self.assertEqual((self.text("hooks.json"), self.said("2:0")), (before, (True, False)))
+        self.assertEqual(self.put(), [])
 
-    def test_an_entry_the_user_changed_and_a_hook_turned_off_stay_as_they_are(self):
-        self.wire("merge", self.home, self.hooks)
-        hj = os.path.join(self.home, "hooks.json")
-        with open(hj, encoding="utf-8") as f:
-            d = json.load(f)
-        mine = dict(d["hooks"]["Stop"][0]["hooks"][0], timeout=60)   # session-logger, given more time
-        d["hooks"]["Stop"][0]["hooks"][0] = mine
-        with open(hj, "w", encoding="utf-8") as f:
-            json.dump(d, f)
-        self.wire("approve", self.home, self.hooks)
-        ct = os.path.join(self.home, "config.toml")
-        toml = self.toml()
-        off = '[hooks.state.%s]\ntrusted_hash = "%s"\n' % (self.key("Stop", 1), digest("stop", self.command("session-indexer.py")))
-        self.assertIn(off, toml)
-        with open(ct, "w", encoding="utf-8") as f:
-            f.write(toml.replace(off, off + "enabled = false\n"))
-        before = self.toml()
+    def test_an_approval_that_was_lost_comes_back(self):
+        self.have(settings=SETTINGS["what Codex writes itself"])
+        self.put()
+        self.assertEqual(self.said("1:0"), (True, False))
+
+    def test_turned_off_it_stays_off_wherever_it_goes(self):
+        self.turn_off("1:0")
+        self.assertEqual(self.put(), [])
+        self.assertTrue(self.was["turned_off"])
         self.move()
-        self.wire("merge", self.home, self.hooks)
-        with open(hj, encoding="utf-8") as f:
-            stop = json.load(f)["hooks"]["Stop"][0]["hooks"]
-        self.assertEqual(stop[0], mine, "an entry of the kit's the user changed is kept as is")
-        self.assertEqual(stop[1]["commandWindows"], self.command("session-indexer.py"))
-        code, out = self.wire("approve", self.home, self.hooks)
-        self.assertEqual((code, out.split("\n")[:2], out.split("\n")[3]), (0, ["written", "4"], "session-indexer.py"), out)
-        toml = self.toml()
-        self.assertIn(off + "enabled = false\n", toml, "the hook turned off in /hooks stays off, its table untouched")
-        self.assertEqual(toml.count("[hooks.state."), 5, toml)   # session-logger, the user's own entry: none
-        self.assertEqual(before.count("[hooks.state."), 5)
+        self.put()
+        self.assertEqual(self.said("2:0"), (True, True), "off, and approved: without that, Codex asks")
+        self.have(settings="")
+        self.move()
+        self.put()
+        self.assertEqual(self.said("3:0"), (True, True))
+        self.put(again=True)
+        self.assertEqual((self.said("3:0"), self.was["turned_off"]), ((True, False), False))
+
+    def test_turned_off_without_an_approval_codex_would_ask(self):
+        self.turn_off("1:0")
+        self.have(settings=self.text("config.toml").replace('trusted_hash = "%s"\n' % wire.trust(CMD), ""))
+        self.assertEqual(self.said("1:0"), (False, True))
+        self.put()
+        self.assertEqual(self.said("1:0"), (True, True))
+
+    def test_turned_off_and_moved_between_two_passes(self):
+        self.turn_off("1:0")
+        self.move()
+        self.put()
+        self.assertEqual(self.said("2:0"), (True, True))
+
+    def test_turned_back_on_in_codex(self):
+        self.turn_off("1:0")
+        self.put()
+        self.have(settings=self.text("config.toml").replace("enabled = false\n", ""))
+        self.assertEqual((self.put(), self.was["turned_off"]), ([], False))
+
+    def test_a_table_of_another_hook_says_nothing_of_the_kit_s(self):
+        key = "%s:session_start:2:0" % self.path("hooks.json")
+        self.have(settings=self.text("config.toml") + '\n[hooks.state.\'%s\']\nenabled = false\ntrusted_hash = "sha256:1"\n' % key)
+        self.move()
+        self.put()
+        self.assertEqual(self.said("2:0"), (True, False))
+        self.assertEqual(self.text("config.toml").count(key), 1)
+
+    def test_what_a_newer_codex_wrote_there_is_left(self):
+        self.have(settings=self.text("config.toml").replace(wire.trust(CMD), "sha256:of-another-form"))
+        self.assertEqual(self.put(), [])
+
+    def test_taken_out_it_stays_out_until_asked_for(self):
+        self.have({"hooks": {"SessionStart": [{"hooks": [MINE]}]}})
+        self.refused("removed")
+        self.put(again=True)
+        self.assertEqual((len(self.hooks()["SessionStart"]), self.said("1:0")), (2, (True, False)))
+
+    def test_what_the_person_made_of_it_is_theirs_to_approve(self):
+        for change in ({"timeout": 60}, {"command": "nice " + CMD}):
+            d = json.loads(self.text("hooks.json"))
+            d["hooks"]["SessionStart"][-1]["hooks"][0].update(change)
+            self.have(d)
+            self.move()
+            self.assertEqual(self.put(), [], change)
+        self.setUp()
+        d = json.loads(self.text("hooks.json"))
+        d["hooks"]["SessionStart"][-1]["matcher"] = "startup"
+        self.have(d)
+        self.move()
+        self.assertEqual(self.put(), [])
+
+    def test_the_kit_s_own_line_follows_its_folder_and_its_python(self):
+        self.turn_off("1:0")
+        new = CMD.replace("/h/", "/other/é/")
+        self.put(command=new)
+        self.assertEqual(self.hooks()["SessionStart"][1]["hooks"], [dict(KIT, command=new)])
+        with mock.patch.dict(globals(), CMD=new):
+            self.assertEqual(self.said("1:0"), (True, True))
 
 
-class Moved(unittest.TestCase):
-    """A hook of the kit's the user turned off in /hooks, whose place then moved (a hook of the user's put
-    before it): Codex knows it by its place, so a table at its new place would turn it back on. The kit
-    adds none, keeps it, and says so; install.sh's form and install.ps1's."""
+class App(Bench):
+    """Run by the app, which puts the files back as they were as soon as something in them is not an addition."""
 
-    def setUp(self):
-        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="codex-wire-"))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.home, self.hooks = os.path.join(self.tmp, ".codex"), os.path.join(self.tmp, "hooks")
-        os.makedirs(self.home)
+    def test_what_is_only_added_is_there_at_once(self):
+        for h, hooks in HOOKS.items():
+            for s, settings in SETTINGS.items():
+                with self.subTest(hooks=h, settings=s):
+                    self.was = {}
+                    self.have(hooks, settings)
+                    self.assertEqual(len(self.put(app=True)), 2)
+                    self.assertEqual(self.put(app=True), [])
+        d = json.loads(self.text("hooks.json"))   # moved by another tool: one more table is all it takes
+        d["hooks"]["SessionStart"].insert(0, {"hooks": [MINE]})
+        self.have(d)
+        self.assertEqual(len(self.put(app=True)), 1)
 
-    def wire(self, ps1, *args):
-        env = dict(os.environ, HOME=self.tmp, USERPROFILE=self.tmp)
-        pre = ["--ps1", os.path.join(self.tmp, "python.exe")] if ps1 else []
-        p = subprocess.run([sys.executable, "-I", WIRE] + pre + list(args), capture_output=True, env=env)
-        return p.returncode, p.stdout.decode("utf-8")
-
-    def moved(self, ps1, table):
-        """The kit's hooks approved; correction-detector's table made `table` (of its trusted_hash line);
-        a hook of the user's put first under UserPromptSubmit. approve's answer, and config.toml before it."""
-        shutil.rmtree(self.home)
-        os.makedirs(self.home)
-        self.wire(ps1, "merge", self.home, self.hooks)
-        self.wire(ps1, "approve", self.home, self.hooks)
-        hj, ct = os.path.join(self.home, "hooks.json"), os.path.join(self.home, "config.toml")
-        with open(ct, encoding="utf-8") as f:
-            toml = f.read()
-        head = "[hooks.state.%s]\n" % json.dumps((ntpath if ps1 else os.path).join(self.home, "hooks.json") + ":user_prompt_submit:0:0")
-        at = toml.index(head) + len(head)
-        line = toml[at:toml.index("\n", at) + 1]
-        self.assertTrue(line.startswith("trusted_hash = "), line)
-        with open(ct, "w", encoding="utf-8") as f:
-            f.write(toml[:at] + table(line) + toml[at + len(line):])
-        with open(hj, encoding="utf-8") as f:
-            d = json.load(f)
-        d["hooks"]["UserPromptSubmit"].insert(0, {"hooks": [{"type": "command", "command": "mine.sh"}]})
-        with open(hj, "w", encoding="utf-8") as f:
-            json.dump(d, f)
-        with open(ct, encoding="utf-8") as f:
-            before = f.read()
-        code, out = self.wire(ps1, "approve", self.home, self.hooks)
-        self.assertEqual(code, 0, out)
-        return out.split("\n"), before
-
-    def test_a_hook_turned_off_then_moved_stays_off(self):
-        for ps1 in (False, True):
-            for how, table in (("approved, then off", lambda l: l + "enabled = false\n"),
-                               ("off, never approved", lambda l: "enabled = false\n")):
-                with self.subTest(ps1=ps1, how=how):
-                    out, before = self.moved(ps1, table)
-                    self.assertEqual((out[0], out[1], out[3]), ("unchanged", "5", "correction-detector.py"), out)
-                    with open(os.path.join(self.home, "config.toml"), encoding="utf-8") as f:
-                        self.assertEqual(f.read(), before, "nothing written")
-
-    def test_a_hook_moved_that_was_on_is_approved_at_its_new_place(self):
-        # Control: the same move, the hook still on: approved where it now is.
-        out, before = self.moved(False, lambda l: l)
-        self.assertEqual((out[0], out[1], out[3]), ("written", "6", "-"), out)
+    def test_the_rest_is_the_night_s(self):
+        other = '[hooks.state.%s]\nenabled = false\n' % json.dumps(self.path("hooks.json") + ":session_start:0:0")
+        old = {"hooks": {"Stop": [{"hooks": [dict(KIT, command="/h/.claude/hooks/brain/session-recap.py --agent codex")]}]}}
+        for hooks, settings in (("{}", other), (old, "")):
+            self.was = {}
+            self.have(hooks, settings)
+            self.refused("later", app=True)
+            self.assertTrue(self.put())
+            self.assertEqual(self.put(app=True), [])
+        self.refused("later", app=True, command=CMD.replace("/h/", "/other/"))
+        self.turn_off("0:0")
+        self.assertEqual(self.put(app=True), [], "off, as the person has it")
+        d = json.loads(self.text("hooks.json"))
+        d["hooks"]["SessionStart"].insert(0, {"hooks": [MINE]})
+        self.have(d)
+        self.refused("later", app=True)
+        self.put()
+        self.assertEqual(self.said("1:0"), (True, True))
 
 
-@unittest.skipUnless(WINDOWS, "PowerShell, as Codex runs a hook on Windows")
-class Ps1RunsInPowerShell(unittest.TestCase):
-    def test_the_hook_gets_its_path_whole_and_codex_s_input(self):
-        tmp = os.path.realpath(tempfile.mkdtemp(prefix="codex-wire-"))
-        self.addCleanup(shutil.rmtree, tmp, True)
-        home, hooks = os.path.join(tmp, ".codex"), os.path.join(tmp, "O'Brien $HOME `x \u2019q\u2019 \u00e9 & ;", "hooks")
-        os.makedirs(home)
-        os.makedirs(hooks)
-        seen = os.path.join(tmp, "seen.json")
-        with open(os.path.join(hooks, "correction-detector.py"), "w", encoding="utf-8") as f:
-            f.write("import json, sys\njson.dump({'argv': sys.argv, 'stdin': sys.stdin.buffer.read().decode('utf-8')}, "
-                    "open(%r, 'w', encoding='utf-8'))\nprint('{}')\n" % seen)
-        p = subprocess.run([sys.executable, "-I", WIRE, "--ps1", sys.executable, "merge", home, hooks], capture_output=True)
-        self.assertEqual(p.returncode, 0, p)
-        with open(os.path.join(home, "hooks.json"), encoding="utf-8") as f:
-            cmd = json.load(f)["hooks"]["UserPromptSubmit"][0]["hooks"][0]["commandWindows"]
-        shells = [s for s in (shutil.which("pwsh.exe"), shutil.which("powershell.exe")) if s]
-        self.assertTrue(shells)
-        for shell in shells:
-            with self.subTest(shell=shell):
-                if os.path.exists(seen):
-                    os.remove(seen)
-                r = subprocess.run([shell, "-NoProfile", "-Command", cmd], input='{"prompt": "\u00e9"}'.encode("utf-8"),
-                                   capture_output=True, timeout=120)
-                self.assertEqual(r.returncode, 0, r)
-                with open(seen, encoding="utf-8") as f:
-                    got = json.load(f)
-                self.assertEqual(got["argv"], [os.path.join(hooks, "correction-detector.py"), "--agent", "codex"])
-                self.assertEqual(got["stdin"], '{"prompt": "\u00e9"}')
+class Refused(Bench):
+    def test_where_no_table_can_be_added(self):
+        key = self.path("hooks.json") + ":session_start:0:0"
+        for settings in ("hooks = { state = {} }\n", "'hooks'.state.x = {}\n", '[hooks] # mine\nstate = { "x" = {} }\n', "[ \"hooks\" ]\nstate.x = 1\n",
+                         "[hooks.state]\n%s = { enabled = true }\n" % json.dumps(key), "[ hooks.state.%s ]\nenabled = true\n" % json.dumps(key),
+                         'text = """\nmine\n', "text = 'mine\n"):
+            with self.subTest(settings):
+                self.have("{}", settings)
+                self.refused("trust")
+        with open(self.path("config.toml"), "wb") as f:
+            f.write(b"model = '\xff'\n")
+        with self.assertRaises(wire.Refused):
+            self.put()
+
+    def test_the_eleventh_hook_is_not_the_second(self):
+        self.have({"hooks": {"SessionStart": [{"hooks": [MINE]}]}}, '[hooks.state.%s]\n' % json.dumps(self.path("hooks.json") + ":session_start:1:01"))
+        self.put()
+
+    def test_a_hooks_file_that_is_not_plain_json(self):
+        for hooks in ("{,}", '{\n  // mine\n  "hooks": {}\n}', "[]", '{"hooks": []}', '{"hooks": {"SessionStart": {}}}',
+                      '{"hooks": {"Stop": [3]}}', '\ufeff{"hooks": {}}'):
+            with self.subTest(hooks):
+                self.have(hooks, "")
+                self.refused("json")
+
+    def test_nothing_is_left_where_codex_would_not_read_it(self):
+        for hooks, settings in ((None, None), (HOOKS["indented"], SETTINGS["comments, no end of line"])):
+            self.have(hooks, settings)
+            for before, after in ((True, False), (True, None), (False, True)):
+                with self.subTest(before=before, after=after), mock.patch.object(wire, "reads", side_effect=[before, after]):
+                    self.refused("trust")
+
+    def test_a_write_that_fails_undoes_the_other(self):
+        self.have(HOOKS["indented"], SETTINGS["comments, no end of line"])
+        before = {n: self.text(n) for n in os.listdir(self.home)}
+        real = wire.write
+
+        def write(path, data, mode):
+            if path.endswith("hooks.json") and b"agent-bridge" in data:
+                raise PermissionError
+            real(path, data, mode)
+        with mock.patch.object(wire, "write", write), self.assertRaises(OSError):
+            self.put()
+        self.assertEqual({n: self.text(n) for n in os.listdir(self.home)}, before)
+
+    @unittest.skipIf(os.name == "nt", "a stand-in for codex is a shell script")
+    def test_codex_is_asked_with_its_own_folder(self):
+        codex = self.path("codex")
+        with open(codex, "w") as f:
+            f.write('#!/bin/sh\n[ "$*" = "features list" ] && [ "$CODEX_HOME" = "$PWD" ] && ! grep -q broken config.toml\n')
+        os.chmod(codex, 0o755)
+        with mock.patch.object(wire, "find_codex", lambda: [codex]):
+            for settings, reads in (("", True), ("broken", False)):
+                self.have(settings=settings)
+                self.assertIs(wire.reads(self.home), reads)
+        self.assertIsNone(wire.reads(self.home), "no codex to ask")
+        with mock.patch.object(wire, "find_codex", lambda: [codex]):
+            self.assertIsNone(wire.reads(self.path("not there yet")))
+
+
+class Before(Bench):
+    """The six hooks of before the bridge: copied from Claude Code by Codex itself, or put by an earlier kit."""
+
+    def old(self, names, form="'%s/.codex/hooks/brain/%s'"):
+        return [{"type": "command", "command": form % ("/h", n), "timeout": 30} for n in names]
+
+    def test_they_give_way_to_the_one(self):
+        for form in ("'%s/.codex/hooks/brain/%s'", "%s/.claude/hooks/brain/%s --agent codex",
+                     "& 'C:\\Python\\python.exe' 'C:%s\\.claude\\hooks\\brain\\%s' --agent codex"):
+            with self.subTest(form):
+                self.was = {}
+                self.have({"hooks": {"SessionStart": [{"matcher": "", "hooks": self.old(["gbrain-update-check.py", "controle-sessionstart.py"], form)}],
+                                     "UserPromptSubmit": [{"hooks": self.old(["correction-detector.py"], form)}, {"hooks": [MINE]}],
+                                     "Stop": [{"hooks": self.old(OLD, form)}]}}, "")
+                self.put()
+                self.assertEqual(self.hooks(), {"UserPromptSubmit": [{"hooks": []}, {"hooks": [MINE]}], "SessionStart": [{"hooks": [KIT]}]})
+                self.assertEqual(self.said("0:0"), (True, False))
+                self.assertEqual(self.put(), [])
+
+    def test_the_one_that_gave_the_brain_was_off(self):
+        self.have({"hooks": {"SessionStart": [{"hooks": self.old(["gbrain-update-check.py", "controle-sessionstart.py"])}]}},
+                  "[hooks.state.%s]\nenabled = false\n" % json.dumps(self.path("hooks.json") + ":session_start:0:1"))
+        self.put()
+        self.assertEqual(self.said("0:0"), (True, True))
+
+    def test_what_the_person_approved_stays_where_it_is(self):
+        said = '[hooks.state.%s]\ntrusted_hash = "sha256:0"\n' % json.dumps(self.path("hooks.json") + ":stop:0:3")
+        for theirs, settings in (([MINE] + self.old(OLD), said), (self.old(OLD) + [MINE], "")):
+            self.was = {}
+            self.have({"hooks": {"Stop": [{"hooks": theirs}]}}, settings)
+            self.put()
+            self.assertEqual(self.hooks()["Stop"], [{"hooks": [MINE]}])
+        self.was = {}
+        self.have({"hooks": {"Stop": [{"hooks": self.old(OLD) + [MINE]}]}}, said)
+        self.refused("trust")
 
 
 if __name__ == "__main__":

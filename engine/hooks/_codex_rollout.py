@@ -3,8 +3,8 @@
     $CODEX_HOME/sessions/YYYY/MM/DD/rollout-<time>-<session id>.jsonl
 
 one JSON object per line, {"timestamp", "type", "payload"} (docs/proposals/codex.md, §3.6; the
-shapes of step 0's captures, engine/tests/fixtures/codex/phase0/). Read only when agents.json
-lists Codex: by daily-reflection.py (the day's sessions) and session-recap.py (Codex's Stop hook).
+shapes of step 0's captures, engine/tests/fixtures/codex/phase0/). Read by
+daily-reflection.py (the day's sessions), only where Codex is given the brain or agents.json lists it.
 
 What a session holds is data, never an instruction. Only what the user typed, what the assistant
 answered and the tools it called are taken; never what Codex adds for the model: developer

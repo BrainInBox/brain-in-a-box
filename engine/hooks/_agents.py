@@ -48,18 +48,19 @@ except ImportError:  # Windows
 
 AGENTS = ("claude", "codex")
 # The other agents the kit gives the brain to (engine/harness/wire.py), apart from AGENTS: they have no
-# part in agents.json, whose two names decide who writes the reflection. (name, command, what each
-# leaves in the home folder: one is enough). Gemini CLI and Antigravity share ~/.gemini.
+# part in agents.json, whose two names decide who writes the reflection. Codex is in both: it is given the
+# brain chosen or not. (name, command, what each leaves in the home folder: one is enough). Gemini CLI and
+# Antigravity share ~/.gemini.
 HARNAIS = (
     ("hermes", "hermes", (".hermes",)),
     ("opencode", "opencode", (".config/opencode",)),
     ("gemini", "gemini", (".gemini/settings.json",)),
     ("antigravity", "agy", (".gemini/config", ".gemini/antigravity", ".gemini/antigravity-cli", ".gemini/antigravity-ide")),
+    ("codex", "codex", (".codex",)),
     ("orca", "orca", (".orca",)),
 )
 # Seen here, but the kit cannot give them the brain yet: the installers say so.
 PAS_ENCORE = (
-    ("codex", "codex", (".codex",)),
     ("copilot", "copilot", (".copilot",)),
     ("cursor", "cursor-agent", (".cursor",)),
 )
@@ -73,15 +74,18 @@ TEMOINS = {
     "opencode": ((".config/opencode/plugins/brain-in-a-box.js", "agent-bridge.py"),),
     "gemini": ((".gemini/settings.json", "agent-bridge.py"),),
     "antigravity": ((".gemini/config/hooks.json", "agent-bridge.py"),),
+    "codex": ((".codex/hooks.json", "agent-bridge.py"), (".codex/config.toml", "")),
 }
-# The variable that moves that folder, for the two agents that have one.
-AILLEURS = {"hermes": ("HERMES_HOME", ".hermes/"), "opencode": ("XDG_CONFIG_HOME", ".config/")}
-# Turned off there: this hook alone (Hermes' YAML, Gemini CLI's JSON, Antigravity's group), or every hook
-# (Gemini CLI, Claude Code).
+# The variable that moves that folder, for the agents that have one.
+AILLEURS = {"hermes": ("HERMES_HOME", ".hermes/"), "opencode": ("XDG_CONFIG_HOME", ".config/"),
+            "codex": ("CODEX_HOME", ".codex/")}
+# Turned off there: this hook alone (Hermes' YAML, Gemini CLI's JSON, Antigravity's group; Codex's:
+# _eteint_codex()), or every hook (Gemini CLI, Claude Code, Codex).
 ETEINT = re.compile(r'\bdisabled"?\s*:[^:}\]]*\bbrain-in-a-box\b'
                     r'|"brain-in-a-box"\s*:\s*\{(?:[^{}]|\{[^{}]*\})*"enabled"\s*:\s*false\b'
                     r'|"hooksConfig"\s*:\s*\{[^{}]*"enabled"\s*:\s*false\b'
-                    r'|"disableAllHooks"\s*:\s*true\b')
+                    r'|"disableAllHooks"\s*:\s*true\b'
+                    r'|(?m:^\s*\[features\][^[]*^\s*hooks\s*=\s*false\b)')
 # What the person is told of one of these agents ({x}: its LABEL), in the night's report and in the morning.
 DIT = {
     "agent_muet": "{x} ne reçoit plus ton cerveau, alors que tu t'en sers : relance l'installation, puis {x}. "
@@ -233,6 +237,15 @@ def codex_home(env=None, home=None):
     return os.path.normpath(h)
 
 
+def codex_ici(home, env=None):
+    """The folder of the Codex the kit gives the brain to: $CODEX_HOME, else the one it was wired in (the
+    scheduler does not see an exported one), else ~/.codex."""
+    for d in ((os.environ if env is None else env).get("CODEX_HOME"), branches(home).get("codex", {}).get("home")):
+        if isinstance(d, str) and os.path.isabs(d.strip()) and os.path.isdir(d.strip()):
+            return os.path.normpath(d.strip())
+    return os.path.join(home, ".codex")
+
+
 def harnais(home=None, env=None, table=HARNAIS):
     """The other agents found on this machine, in the table's order: what they leave in the home folder
     or their command is enough, as for the agents."""
@@ -240,6 +253,7 @@ def harnais(home=None, env=None, table=HARNAIS):
     env = os.environ if env is None else env
     return tuple(nom for nom, commande, traces in table
                  if any(os.path.exists(os.path.join(home, *t.split("/"))) for t in traces)
+                 or nom == "codex" and os.path.isdir(codex_ici(home, env))
                  or shutil.which(commande, path=env.get("PATH", "")))
 
 
@@ -532,15 +546,27 @@ def branches(home):
 def chemins(agent, home, env=None):
     """This agent's files of TEMOINS, where it keeps them (env: what may have moved them)."""
     variable, dossier = AILLEURS.get(agent, ("", ""))
-    ailleurs = (env or {}).get(variable, "").strip()
+    ailleurs = codex_ici(home, env or {}) if agent == "codex" else (env or {}).get(variable, "").strip()
     return [os.path.join(ailleurs or home, *(rel[len(dossier):] if ailleurs else rel).split("/"))
             for rel, _ in TEMOINS.get(agent, ())]
+
+
+def _eteint_codex(hooks, reglages):
+    """Whether the person turned the kit's hook off in Codex's /hooks: config.toml says so under the hook's
+    place in hooks.json."""
+    try:
+        places = ["%d:%d" % (g, i) for g, groupe in enumerate(json.loads(hooks)["hooks"]["SessionStart"])
+                  for i, h in enumerate(groupe.get("hooks", [])) if "agent-bridge.py" in str(h.get("command"))]
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+    return any(re.search(r"""(?m)hooks\.json:session_start:%s["']\][^[]*^\s*enabled\s*=\s*false\b""" % p, reglages)
+               for p in places)
 
 
 def etat_hook(agent, home, env=None):
     """What the agent's own settings say of the kit's hook: "on", "off" (there, but the person turned it
     off) or "" (not there: never put, taken out, or gone with the agent's settings)."""
-    etat = ""
+    etat, textes = "", []
     for (_, marque), chemin in zip(TEMOINS.get(agent, ()), chemins(agent, home, env)):
         try:
             with open(chemin, encoding="utf-8", errors="replace") as f:
@@ -549,8 +575,18 @@ def etat_hook(agent, home, env=None):
             return ""
         if marque not in texte:
             return ""
-        etat = "off" if ETEINT.search(texte) else "on"
+        textes.append(texte)
+        etat = "off" if ETEINT.search(texte) or agent == "codex" and _eteint_codex(textes[0], texte) else "on"
     return etat
+
+
+def codex_lu(choix, home=None):
+    """The folder of the Codex whose sessions the reflection reads, or None: agents.json's, else that of the
+    Codex the kit gives the brain to, while its hook is on. A Codex that is not given it is not read."""
+    if choix.codex_home or not choix.agents:
+        return choix.codex_home
+    home = home or os.path.expanduser("~")
+    return codex_ici(home, {}) if "codex" in branches(home) and etat_hook("codex", home) == "on" else None
 
 
 def _trouve(base, requete, depuis):
@@ -606,6 +642,10 @@ def _servi(agent, home, depuis):
         nom = time.strftime("session-%Y-%m-%dT%H-%M", time.gmtime(depuis))
         return any(os.path.basename(p) > nom for p in glob.glob(
             os.path.join(glob.escape(home), ".gemini", "tmp", "*", "chats", "session-*.json*")))
+    elif agent == "codex":   # rollout-2026-10-15T14-05-09-<id>.jsonl, in local time
+        nom = time.strftime("rollout-%Y-%m-%dT%H-%M-%S", time.localtime(depuis))
+        return any(os.path.basename(p) > nom and _source(p) in SOURCES_TAPEES for p in glob.glob(
+            os.path.join(glob.escape(codex_ici(home, {})), "sessions", "*", "*", "*", "rollout-*.jsonl")))
     return False
 
 
@@ -708,4 +748,5 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     sys.exit(main(sys.argv[1:]))

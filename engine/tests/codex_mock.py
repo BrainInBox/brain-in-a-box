@@ -1,11 +1,15 @@
-"""The launcher without tools (engine/hooks/_headless_codex.py) with the real Codex CLI, in ChatGPT
-mode, against mock_openai.py: fake tokens, no account, no secret, nothing leaves 127.0.0.1
-(docs/proposals/codex.md, §5.2); then the reflection's and the review's own questions, through the
-choice of engine (_headless.py), with Codex chosen; then a session the real Codex wrote, read as the
-reflection and Codex's Stop hook read it (_codex_rollout.py); then the kit's hooks, run by the real
-Codex from a hooks.json (--agent codex); then install.sh (macOS, Linux) or install.ps1 (Windows) with
-Codex chosen: Codex from its pinned installer, and the real Codex running the hooks the installer wired
-and approved. On Windows, a %ProgramData%\\OpenAI\\Codex other accounts could change pauses Codex.
+"""The real Codex CLI against mock_openai.py: fake tokens, no account, no secret, nothing leaves 127.0.0.1.
+
+First the launcher without tools (engine/hooks/_headless_codex.py), in ChatGPT mode (docs/proposals/codex.md,
+§5.2): on Windows, a %ProgramData%\\OpenAI\\Codex other accounts could change pauses Codex; then the
+reflection's and the review's own questions, through the choice of engine (_headless.py), with Codex chosen;
+then a session the real Codex wrote, read as the reflection reads it (_codex_rollout.py).
+
+Then install.sh (macOS, Linux) or install.ps1 (Windows) with Codex chosen, from a copy of the kit where Codex is
+open: Codex comes from its pinned installer, and the person has settings of their own in its config.toml. Then
+that person's sessions, in the application, by codex exec and at the terminal (codex_sessions.py). CODEX_NEWEST,
+the path of another Codex: the same sessions with it too, and what fails there is told, not counted.
+
 The job codex-mock of test.yml runs it on macOS, Linux and Windows once the official
 installer has put the pinned Codex in place. It writes Codex's system
 settings (/etc/codex, %ProgramData%\\OpenAI\\Codex): on a CI runner only. Every scenario is
@@ -16,8 +20,6 @@ required: a codex missing, or one that cannot run, is a failure.
 import importlib.util
 import json
 import os
-import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -28,6 +30,7 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ENGINE = os.path.dirname(HERE)
+REPO = os.path.dirname(ENGINE)
 sys.path.insert(0, os.path.join(ENGINE, "hooks"))
 sys.path.insert(0, HERE)
 
@@ -39,10 +42,12 @@ import _codex_rollout as rollout  # noqa: E402
 import _controle_judge as judge  # noqa: E402
 import _headless_codex as codex  # noqa: E402
 import codex_captures as cap  # noqa: E402
+import codex_sessions as cs  # noqa: E402
 import mock_openai  # noqa: E402
 from _headless_claude import HeadlessError  # noqa: E402
 
 WINDOWS = os.name == "nt"
+PINNED = os.environ.get("CODEX_RELEASE", "0.162.1")
 SCHEMA = {"type": "object", "additionalProperties": False, "required": ["verdict", "n"],
           "properties": {"verdict": {"type": "string", "enum": ["ok", "ko"]}, "n": {"type": "integer"}}}
 SYSTEM = "You are a strict JSON judge. MOCK-SYSTEM-MARKER"
@@ -64,13 +69,16 @@ def check(cond, what):
         FAILURES.append(what)
 
 
-def scenario(fn):
+def scenario(fn, *args):
     print("\n## " + fn.__name__, flush=True)
+    start = time.monotonic()
     try:
-        fn()
+        return fn(*args)
     except Exception:
         traceback.print_exc()
         FAILURES.append(fn.__name__ + ": " + traceback.format_exc().strip().splitlines()[-1])
+    finally:
+        print("(%.0f s)" % (time.monotonic() - start), flush=True)
 
 
 class Bench:
@@ -103,13 +111,13 @@ class Bench:
         return codex.run(PROMPT, SCHEMA, SYSTEM, codex_home=self.home, timeout=180, command=self.command,
                          work_root=self.root, **kw)
 
-    def raw_exec(self, cwd, prompt=b"Reply.", home=None, ephemeral=True, args=(), env=None, binary=None):
+    def raw_exec(self, cwd, prompt=b"Reply.", home=None, ephemeral=True, env=None):
         """codex exec as anyone would run it, without the launcher: the control of a trap, or a
         session of the user's (ephemeral=False: Codex keeps it in home/sessions)."""
-        argv = [binary or self.codex[0], "exec", "--json", "--skip-git-repo-check"] + (["--ephemeral"] if ephemeral else []) + [
+        argv = [self.codex[0], "exec", "--json", "--skip-git-repo-check"] + (["--ephemeral"] if ephemeral else []) + [
                 "-c", 'cli_auth_credentials_store="file"', "-c", "features.enable_request_compression=false",
                 "-c", "openai_base_url=" + json.dumps(self.mock.root + "/v1"),
-                "-c", "chatgpt_base_url=" + json.dumps(self.mock.root + "/backend-api/")] + list(args) + ["-"]
+                "-c", "chatgpt_base_url=" + json.dumps(self.mock.root + "/backend-api/"), "-"]
         e = {k: v for k, v in os.environ.items() if k not in CANARIES and k != "RUST_LOG"}
         e.update(env or {}, CODEX_HOME=home or self.home)
         return subprocess.run(argv, input=prompt, cwd=cwd, env=e, capture_output=True, timeout=180)
@@ -191,7 +199,7 @@ def an_unknown_feature_pauses_codex():
     except HeadlessError as e:
         check(e.kind == "unsupported" and e.reason == "features" and "fast_mode" in str(e),
               "a feature left on pauses Codex: %s" % e)
-    check(codex.check(B.home, B.command, work_root=B.root) == os.environ.get("CODEX_RELEASE", "0.162.1"),
+    check(codex.check(B.home, B.command, work_root=B.root) == PINNED,
           "the kit's own list passes this Codex's features list")
 
 
@@ -491,228 +499,82 @@ def a_real_codex_session_is_read():
           (prompt, {"brain_no_such_tool": 1}, {"SESSION-TOOL-MARKER"}), "Codex's Stop hook reads it: %s" % stats)
 
 
-HOOK_WRAP = r'''import json, os, subprocess, sys
-hook, facts, typed = sys.argv[1:4]
-payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
-path, source = payload.get("transcript_path"), None
-if isinstance(path, str) and os.path.isfile(path):
-    with open(path, "rb") as f:
-        try:
-            source = json.loads(f.readline())["payload"]["source"]
-        except Exception:
-            source = "unreadable"
-with open(facts, "a", encoding="utf-8") as f:
-    f.write(json.dumps({"hook": os.path.basename(hook), "event": payload.get("hook_event_name"),
-                        "file": isinstance(path, str) and os.path.isfile(path), "source": source}) + "\n")
-if typed != "-":
-    payload["transcript_path"] = typed
-r = subprocess.run([sys.executable, hook, "--agent", "codex"], input=json.dumps(payload).encode("utf-8"),
-                   capture_output=True)
-sys.stdout.buffer.write(r.stdout)
-sys.stderr.buffer.write(r.stderr)
-sys.exit(r.returncode)
-'''
+# ── the kit installed for someone, then their sessions (codex_sessions.py) ──
+
+def write(path, text, mode=None):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    if mode is not None:
+        os.chmod(path, mode)
 
 
-def codex_runs_the_kits_hooks():
-    """The kit's hooks (a copy where Codex is open), run by the real Codex from a hooks.json, in a user's
-    codex exec session (trust bypassed: approving them is phase 6); on Windows in the PowerShell form of
-    the plan (& "python.exe" "hook"). A test wrapper notes what each hook was given, then hands it on.
-    As it is, an exec run: from its first hook, Codex has written the session file and it says "exec",
-    so the hooks say and write nothing (but the sign that they ran). Handed on as if typed in Codex's
-    terminal: their answers reach the model, so Codex took them. The launcher's own call runs none."""
-    hooks, home, chome = (os.path.join(B.root, n) for n in ("hooks-open", "hooks-home", "hooks-codex-home"))
-    state = os.path.join(home, ".brain-in-a-box", "controle")
-    for d in (hooks, state, chome):
-        os.makedirs(d)
-    for name in os.listdir(os.path.join(ENGINE, "hooks")):
-        if name.endswith(".py"):
-            shutil.copy(os.path.join(ENGINE, "hooks", name), hooks)
-    gate = os.path.join(hooks, "_agents.py")
-    with open(gate, encoding="utf-8") as f:
-        opened = cap.open_gate(f.read())
-    check(opened is not None, "the gate's line, opened in the copy")
-    with open(gate, "w", encoding="utf-8") as f:
-        f.write(opened or "")
-    agents = os.path.join(home, ".brain-in-a-box", "agents.json")
-    with open(agents, "w", encoding="utf-8") as f:
-        json.dump({"version": 1, "agents": ["claude", "codex"], "prefere": "claude", "codex_home": chome}, f)
-    os.chmod(agents, 0o600)
-    with open(os.path.join(state, "etat.json"), "w", encoding="utf-8") as f:
-        json.dump({"run": "20261014-0407", "mode": "nuit", "dernier_succes": time.strftime("%Y-%m-%dT%H:%M:%S"),
-                   "corrections": 2, "a_voir": 0, "secrets_a_changer": 1, "rapport": "Profile/controle.md",
-                   "rapport_reecrit": True, "alertes": []}, f)
-    shutil.copy(os.path.join(B.home, "auth.json"), chome)
-    wrap, facts, typed = (os.path.join(B.root, n) for n in ("hookwrap.py", "hook-facts.jsonl", "typed.jsonl"))
-    with open(wrap, "w", encoding="utf-8") as f:
-        f.write(HOOK_WRAP)
-    shutil.copy(str(cap.P0 / cap.TUI), typed)   # a session of Codex's terminal (source "cli"), step 0
-    names = ["controle-sessionstart.py", "correction-detector.py", "session-logger.py"]
-
-    def handler(hook, given):
-        argv = [sys.executable, wrap, os.path.join(hooks, hook + ".py"), facts, given]
-        h = {"type": "command", "command": " ".join(shlex.quote(a) for a in argv), "timeout": 30}
-        if WINDOWS:
-            h["commandWindows"] = "& " + " ".join('"%s"' % a for a in argv)
-        return {"hooks": [h]}
-
-    def session(given):
-        """A user's codex exec, a correction typed: (what each hook was given, what reached the model)."""
-        with open(os.path.join(chome, "hooks.json"), "w", encoding="utf-8") as f:
-            json.dump({"hooks": {"SessionStart": [handler("controle-sessionstart", given)],
-                                 "UserPromptSubmit": [handler("correction-detector", given)],
-                                 "Stop": [handler("session-logger", "-")]}}, f, indent=1)
-        for p in (facts, os.path.join(state, "shown.json")):
-            if os.path.exists(p):
-                os.remove(p)
-        B.mock.reset()
-        p = B.raw_exec(os.path.realpath(tempfile.mkdtemp(dir=B.root)), b"no, actually do it the other way",
-                       home=chome, ephemeral=False, args=["--dangerously-bypass-hook-trust"],
-                       env={"HOME": home, "USERPROFILE": home})
-        check(p.returncode == 0, "codex exec with the kit's hooks ran (%s, %s)"
-              % (p.returncode, p.stderr.decode("utf-8", "replace")[-300:]))
-        seen = []
-        if os.path.exists(facts):
-            with open(facts, encoding="utf-8") as f:
-                seen = [json.loads(l) for l in f]
-        check(sorted(r["hook"] for r in seen) == names, "Codex ran the three hooks once each: %s" % seen)
-        return seen, json.dumps(B.mock.reqs, ensure_ascii=False)
-
-    seen, dump = session("-")
-    print("facts: what each hook was given by Codex 0.162.1 in a codex exec run:", seen)
-    check(len(seen) == 3 and all(r["file"] is True and r["source"] == "exec" for r in seen),
-          "from the first hook (SessionStart), Codex has written the session file and it says exec")
-    check("Contrôle du cerveau" not in dump, "an exec run: no night check's line reaches the model")
-    check(not os.path.exists(os.path.join(home, ".claude", "logs", "sessions.log")), "an exec run: nothing logged")
-    check(sorted(_agents.vus(home)) == ["controle-sessionstart", "session-logger"],
-          "the sign that Codex runs the hooks: %s" % _agents.vus(home))
-    seen, dump = session(typed)
-    check("un mot de passe ou une clé était écrit en clair" in dump,
-          "as if typed in the terminal: the night check's line reached the model, Codex took its answer, "
-          "systemMessage included")
-    B.mock.reset()
-    os.remove(facts)
-    a = codex.run(PROMPT, SCHEMA, SYSTEM, codex_home=chome, timeout=180, command=B.command, work_root=B.root)
-    check(a.output == {"verdict": "ok", "n": 7} and not os.path.exists(facts),
-          "the launcher's own call, with that hooks.json in its CODEX_HOME, runs none of them")
-
-
-# The sign the kit's hooks leave when Codex runs them; correction-detector, the sixth, does nothing any more.
-SIGN = ["controle-sessionstart", "gbrain-update-check", "session-indexer", "session-logger", "session-recap"]
-
-
-def install_sh_wires_codex():
-    """install.sh --agents codex, from a copy of the kit where Codex is open, in a home of its own with
-    stand-ins for what would schedule jobs or reach gbrain: Codex comes from its pinned installer, for
-    real. Then the real Codex, in the vault, runs the six hooks from the hooks.json install.sh wrote,
-    approved by the tables it wrote in config.toml, no trust bypassed (control: without them, none
-    runs), and reads the kit's block in the global AGENTS.md, the vault's AGENTS.md and the skills in
-    ~/.agents/skills. gbq's rules allow the kit's gbq only (control: without host_executable, a gbq the
-    session writes in its folder would run outside the sandbox)."""
-    if WINDOWS:
-        print("install.sh is macOS's and Linux's: install.ps1 wires Codex in phase 7")
-        return
-    repo = os.path.dirname(ENGINE)
-    root = os.path.join(B.root, "install-sh")
-    kit, home, stubs = (os.path.join(root, n) for n in ("kit", "home", "bin"))
-    os.makedirs(stubs)
-    os.makedirs(kit)
-    for name in ("install.sh", "VERSION", "engine", "skills", "vault-skeleton", "onboarding"):
-        (shutil.copytree if os.path.isdir(os.path.join(repo, name)) else shutil.copy)(
-            os.path.join(repo, name), os.path.join(kit, name))
-    with open(os.path.join(kit, "test-hooks.sh"), "w", encoding="utf-8") as f:
-        f.write("#!/bin/sh\nexit 0\n")
-    gate = os.path.join(kit, "engine", "hooks", "_agents.py")
+def copy_of_the_kit(to, installer):
+    """The kit as someone downloads it, with Codex open: its gate is closed on every system today."""
+    os.makedirs(to)
+    for name in (installer, "VERSION", "engine", "skills", "vault-skeleton", "onboarding"):
+        (shutil.copytree if os.path.isdir(os.path.join(REPO, name)) else shutil.copy)(
+            os.path.join(REPO, name), os.path.join(to, name))
+    gate = os.path.join(to, "engine", "hooks", "_agents.py")
     with open(gate, encoding="utf-8") as f:
         opened = cap.open_gate(f.read())
     check(opened is not None, "the gate's line, opened in the kit's copy")
-    with open(gate, "w", encoding="utf-8") as f:
-        f.write(opened or "")
-    # What would schedule jobs, install Obsidian or reach gbrain: stand-ins that do nothing.
-    for t in ("launchctl", "systemctl", "loginctl", "crontab", "brew", "sudo", "apt-get"):
-        with open(os.path.join(stubs, t), "w", encoding="utf-8") as f:
-            f.write("#!/bin/sh\n" + ('[ "$1" = -l ] && { echo "no crontab for $USER" >&2; exit 1; }\n' if t == "crontab" else "")
-                    + ("exit 1\n" if t == "systemctl" else "exit 0\n"))
-    os.makedirs(os.path.join(home, ".bun", "bin"))
-    os.makedirs(os.path.join(home, "DEV", "gbrain", ".git"))
-    for t in ("bun", "gbrain"):
-        with open(os.path.join(home, ".bun", "bin", t), "w", encoding="utf-8") as f:
-            f.write("#!/bin/sh\nexit 0\n")
-    for d in (stubs, os.path.join(home, ".bun", "bin")):
-        for t in os.listdir(d):
-            os.chmod(os.path.join(d, t), 0o755)
-    # The runner's Codex (the workflow's) out of reach: install.sh has to install its own.
-    path = os.pathsep.join([stubs] + [d for d in os.environ["PATH"].split(os.pathsep)
-                                      if d and not os.path.exists(os.path.join(d, "codex"))])
-    user = os.environ.get("USER") or "runner"
-    env = {"HOME": home, "PATH": path, "USER": user, "LOGNAME": user, "TMPDIR": os.path.join(root, "tmp"),
-           "LANG": "en_US.UTF-8", "SHELL": "/bin/bash", "GIT_TERMINAL_PROMPT": "0"}
-    os.makedirs(env["TMPDIR"])
-    p = subprocess.run(["bash", os.path.join(kit, "install.sh"), "--agents", "codex"], stdin=subprocess.DEVNULL,
-                       env=env, capture_output=True, timeout=900)
-    out = p.stdout.decode("utf-8", "replace") + p.stderr.decode("utf-8", "replace")
-    print("install.sh's Codex lines:", "\n".join(l for l in out.splitlines() if "odex" in l))
-    check(p.returncode == 0 and "brain-in-a-box installed" in out, "install.sh --agents codex ran to the end (%s): %s"
-          % (p.returncode, out[-600:]))
-    codex_bin = os.path.join(home, ".local", "bin", "codex")
-    v = subprocess.run([codex_bin, "--version"], capture_output=True, text=True) if os.path.isfile(codex_bin) else None
-    check(v is not None and v.stdout.strip() == "codex-cli 0.162.1" and "Codex 0.162.1 installed" in out,
-          "Codex from its pinned installer, checked, in the home's ~/.local/bin: %s" % (v and v.stdout.strip()))
-    if v is None:
-        return
-    chome = os.path.join(home, ".codex")
-    check("the kit approved its 6 hooks for you" in out and "with /hooks in Codex" in out, "the approval is said")
-    config = os.path.join(chome, "config.toml")
+    write(gate, opened or "")
+
+
+def without(program):
+    """PATH without the folders that have it: the installer has to bring its own."""
+    return os.pathsep.join(d for d in os.environ["PATH"].split(os.pathsep)
+                           if d and not os.path.exists(os.path.join(d, program)))
+
+
+def run_the_installer(argv, env, done, approved, codex_bin, config):
+    """done and approved: what it says at the end, and of Codex's hook. config: the person's config.toml."""
     with open(config, encoding="utf-8") as f:
-        toml = f.read()
-    check(toml.count('[hooks.state."%s:' % os.path.join(chome, "hooks.json")) == 6, "six tables in config.toml")
-    shutil.copy(os.path.join(B.home, "auth.json"), chome)
-    vault = os.path.join(home, "Documents", "Brain")
-    vus = os.path.join(home, ".brain-in-a-box", _agents.VUS)
+        theirs = f.read()
+    p = subprocess.run(argv, stdin=subprocess.DEVNULL, env=env, capture_output=True, timeout=900)
+    out = (p.stdout + p.stderr).decode("utf-8", "replace")
+    print("the installer's Codex lines:\n" + "\n".join(l for l in out.splitlines() if "odex" in l))
+    if p.returncode or done not in out or not os.path.isfile(codex_bin):
+        raise RuntimeError("the installer did not finish, or brought no Codex (%s): %s" % (p.returncode, out[-2000:]))
+    v = subprocess.run([codex_bin, "--version"], capture_output=True, text=True).stdout.strip()
+    check(v == "codex-cli " + PINNED, "Codex from its pinned installer: %s" % v)
+    check(approved in out, "the installer says that Codex's hook is approved")
+    with open(config, encoding="utf-8") as f:
+        now = f.read()
+    check(now.startswith(theirs) and now.count("[hooks.state.") == 1,
+          "config.toml: what the person had, then one hook approved: %s" % now[len(theirs):])
 
-    def session():
-        if os.path.exists(vus):
-            os.remove(vus)
-        B.mock.reset()
-        r = B.raw_exec(vault, b"Reply.", home=chome, ephemeral=False, env={"HOME": home, "USERPROFILE": home},
-                       binary=codex_bin)
-        check(r.returncode == 0, "codex exec in the vault ran (%s, %s)" % (r.returncode, r.stderr.decode("utf-8", "replace")[-300:]))
-        return sorted(_agents.vus(home)), json.dumps(B.mock.reqs, ensure_ascii=False)
 
-    # Codex runs one event's hooks together: each keeps its line in the sign of life (_agents.vu), in one session.
-    seen, dump = session()
-    check(seen == SIGN, "the real Codex ran the hooks install.sh wired and approved, no trust bypassed: %s" % seen)
-    check("Codex does not load `CLAUDE.md` files." in dump, "Codex read the kit's block in the global AGENTS.md")
-    check("This brain's rules are in `CLAUDE.md`" in dump, "Codex read the vault's AGENTS.md (the vault is a git repository)")
-    with open(os.path.join(repo, "skills", "brain-boost", "SKILL.md"), encoding="utf-8") as f:
-        desc = f.read().split("description:", 1)[1].split("\n", 1)[0].strip()[:60]
-    check("brain-boost" in dump and desc in dump, "Codex announced the kit's skills from ~/.agents/skills")
-    shutil.move(config, config + ".kept")
-    seen, _ = session()
-    check(seen == [], "control: without the tables install.sh wrote, Codex runs none of the hooks: %s" % seen)
-    shutil.move(config + ".kept", config)
-    rules = os.path.join(chome, "rules", "brain-in-a-box.rules")
-    gbq = os.path.join(home, ".local", "bin", "gbq")
-
-    def decision(rules_file, *cmd):
-        r = subprocess.run([codex_bin, "execpolicy", "check", "--resolve-host-executables", "--rules", rules_file, "--"]
-                           + list(cmd), capture_output=True, text=True, env=dict(os.environ, HOME=home))
-        try:
-            return json.loads(r.stdout).get("decision")
-        except ValueError:
-            return "error: %s %s" % (r.stdout[-200:], r.stderr[-200:])
-
-    allowed = [c for c in (["gbq", "query", "x"], ["gbq", "search", "x"], [gbq, "query", "x"], ["~/.local/bin/gbq", "query", "x"])
-               if decision(rules, *c) == "allow"]
-    check(len(allowed) == 4, "gbq query and gbq search allowed, at the kit's gbq: %s" % allowed)
-    asked = {" ".join(c): decision(rules, *c) for c in (["./gbq", "query", "x"], ["/tmp/gbq", "query", "x"],
-                                                      ["gbq", "sync"], ["gbq", "skillify", "https://x"])}
-    check(all(v is None for v in asked.values()), "another gbq, or another gbq command, matches no rule: %s" % asked)
-    bare = os.path.join(root, "no-host.rules")
-    with open(rules, encoding="utf-8") as f, open(bare, "w", encoding="utf-8") as g:
-        g.write("".join(l for l in f if not l.startswith("host_executable(")))
-    check(decision(bare, "./gbq", "query", "x") == "allow",
-          "control: without host_executable, a ./gbq the session wrote would run without asking")
+def install_sh():
+    """install.sh --agents codex in a home of its own, with stand-ins that do nothing for what would schedule jobs,
+    install Obsidian or reach gbrain. The person it was run for."""
+    root = os.path.join(B.root, "install")
+    kit, home, stubs = (os.path.join(root, n) for n in ("kit", "home", "bin"))
+    vault, chome, bun = (os.path.join(home, *n) for n in (("Documents", "Brain"), (".codex",), (".bun", "bin")))
+    copy_of_the_kit(kit, "install.sh")
+    write(os.path.join(kit, "test-hooks.sh"), "#!/bin/sh\nexit 0\n")
+    for t in ("launchctl", "systemctl", "loginctl", "crontab", "brew", "sudo", "apt-get"):
+        write(os.path.join(stubs, t), "#!/bin/sh\n" + ('[ "$1" = -l ] && { echo "no crontab for $USER" >&2; exit 1; }\n' if t == "crontab" else "")
+              + ("exit 1\n" if t == "systemctl" else "exit 0\n"), 0o755)
+    for t in ("bun", "gbrain"):
+        write(os.path.join(bun, t), "#!/bin/sh\nexit 0\n", 0o755)
+    os.makedirs(os.path.join(home, "DEV", "gbrain", ".git"))
+    config = os.path.join(chome, "config.toml")
+    write(config, cs.settings(B.mock, vault), 0o600)
+    user = os.environ.get("USER") or "runner"
+    env = {"HOME": home, "PATH": stubs + os.pathsep + without("codex"), "USER": user, "LOGNAME": user,
+           "TMPDIR": os.path.join(root, "tmp"), "LANG": "en_US.UTF-8", "SHELL": "/bin/bash", "GIT_TERMINAL_PROMPT": "0"}
+    os.makedirs(env["TMPDIR"])
+    codex_bin = os.path.join(home, ".local", "bin", "codex")
+    run_the_installer(["bash", os.path.join(kit, "install.sh"), "--agents", "codex"], env, "brain-in-a-box installed",
+                      "its hook approved for you", codex_bin, config)
+    write(os.path.join(bun, "gbrain"), cs.gbrain(B.mock), 0o755)
+    write(os.path.join(home, ".gbrain", "config.json"), "{}")   # gbq asks gbrain where it was set up
+    cs.login(chome)
+    cs.remember(vault)
+    env["PATH"] = os.path.dirname(codex_bin) + os.pathsep + env["PATH"]
+    return cs.Person([codex_bin], env, vault, chome, B.mock, check, (["--no-daemon"], []))
 
 
 FAKE_EXE = r"""class P {{ static int Main() {{ System.Console.WriteLine("{}"); return 0; }} }}"""
@@ -728,122 +590,111 @@ def stand_in_exe(path, line):
     subprocess.run([csc, "/nologo", "/out:" + path, src], check=True, capture_output=True)
 
 
-def install_ps1_wires_codex():
-    """install.ps1 -Agents codex, from a copy of the kit where Codex is open, with stand-ins for what would
-    install Bun, gbrain or Obsidian: Codex comes from its pinned installer, for real, into a LOCALAPPDATA and
-    a CODEX_HOME of its own. Then the real Codex, in the vault, runs the six hooks from the hooks.json
-    install.ps1 wrote, in the PowerShell form (& '<python.exe>' '<hook>' --agent codex), approved by the
-    tables it wrote in config.toml, no trust bypassed (control: without them, none runs), and reads the
-    kit's block in the global AGENTS.md, the vault's AGENTS.md and the skills in ~\\.agents\\skills. No gbq
-    rule: gbq.cmd goes through cmd.exe, which reads an "&" in its arguments again (control: with
-    install.sh's rule at this gbq.cmd, gbq query 'x&cd.>w' would be allowed, and starts a second command)."""
-    if not WINDOWS:
-        print("install.ps1 is Windows's: install.sh's scenario runs on macOS and Linux")
-        return
-    repo = os.path.dirname(ENGINE)
-    root = os.path.join(B.root, "install-ps1")
-    kit, lad, chome, vault, bun = (os.path.join(root, n) for n in ("kit", "localappdata", "codex-home", "Brain", "bun"))
-    os.makedirs(kit)
-    os.makedirs(chome)
-    for name in ("install.ps1", "VERSION", "engine", "skills", "vault-skeleton", "onboarding"):
-        (shutil.copytree if os.path.isdir(os.path.join(repo, name)) else shutil.copy)(
-            os.path.join(repo, name), os.path.join(kit, name))
-    gate = os.path.join(kit, "engine", "hooks", "_agents.py")
-    with open(gate, encoding="utf-8") as f:
-        opened = cap.open_gate(f.read())
-    check(opened is not None, "the gate's line, opened in the kit's copy")
-    with open(gate, "w", encoding="utf-8") as f:
-        f.write(opened or "")
+def path_of_a_new_window():
+    """What a window opened now gets on Windows: the machine's folders, then the person's. The installer adds its own."""
+    import winreg
+    path = []
+    for root, key in ((winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+                      (winreg.HKEY_CURRENT_USER, "Environment")):
+        with winreg.OpenKey(root, key) as k:
+            path.append(winreg.ExpandEnvironmentStrings(winreg.QueryValueEx(k, "Path")[0]))
+    return ";".join(path)
+
+
+def install_ps1():
+    """install.ps1 -Agents codex, with stand-ins for what would install Bun, gbrain or Obsidian, a LOCALAPPDATA, a
+    CODEX_HOME and a vault of its own; the home folder is the runner's. The person it was run for, in a window
+    opened after it."""
+    root, home = os.path.join(B.root, "install"), os.path.expanduser("~")
+    kit, local, chome, vault, bun = (os.path.join(root, n) for n in ("kit", "localappdata", "codex-home", "Brain", "bun"))
+    copy_of_the_kit(kit, "install.ps1")
     # Bun at the pinned version, a folder where gbrain goes that is not a clone (gbrain left out), Obsidian.
-    with open(os.path.join(repo, "engine", "gbrain-pin.json"), encoding="utf-8") as f:
+    with open(os.path.join(ENGINE, "gbrain-pin.json"), encoding="utf-8") as f:
         stand_in_exe(os.path.join(bun, "bin", "bun.exe"), json.load(f)["bun"])
-    obsidian = os.path.join(lad, "Programs", "Obsidian", "Obsidian.exe")
-    os.makedirs(os.path.dirname(obsidian))
-    open(obsidian, "w").close()
-    home = os.path.expanduser("~")
-    gdev = os.path.join(home, "DEV", "gbrain")
-    if not os.path.isdir(gdev):
-        os.makedirs(gdev)
-        with open(os.path.join(gdev, "notes.txt"), "w") as f:
-            f.write("not gbrain\n")
-    # The runner's Codex (the workflow's) out of reach: install.ps1 has to install its own.
-    env = {k: v for k, v in os.environ.items() if k not in CANARIES and k not in ("VOYAGE_API_KEY", "RUST_LOG")}
-    env.update(LOCALAPPDATA=lad, CODEX_HOME=chome, BUN_INSTALL=bun, BRAIN_DIR=vault)
-    env["PATH"] = os.pathsep.join(d for d in env["PATH"].split(os.pathsep) if d and not os.path.exists(os.path.join(d, "codex.exe")))
-    p = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
-                        os.path.join(kit, "install.ps1"), "-Agents", "codex"], stdin=subprocess.DEVNULL, env=env,
-                       capture_output=True, timeout=900)
-    out = p.stdout.decode("utf-8", "replace") + p.stderr.decode("utf-8", "replace")
-    print("install.ps1's Codex lines:", "\n".join(l for l in out.splitlines() if "odex" in l))
-    check(p.returncode == 0 and "brain-in-a-box est installe" in out, "install.ps1 -Agents codex ran to the end (%s): %s"
-          % (p.returncode, out[-800:]))
-    log = os.path.join(home, ".brain-in-a-box", "install.log")
-    if os.path.isfile(log):
-        with open(log, encoding="utf-8", errors="replace") as f:
-            text = f.read()
-        print("install.log, from Codex's installer on:", text[text.rfind("> codex :"):][:6000] if "> codex :" in text else "(not run)")
-    codex_bin = os.path.join(lad, "Programs", "OpenAI", "Codex", "bin", "codex.exe")
-    v = subprocess.run([codex_bin, "--version"], capture_output=True, text=True) if os.path.isfile(codex_bin) else None
-    check(v is not None and v.stdout.strip() == "codex-cli 0.162.1" and "Codex 0.162.1 installe" in out,
-          "Codex from its pinned installer, checked, in its own LOCALAPPDATA: %s" % (v and v.stdout.strip()))
-    if v is None:
-        return
-    check("le kit a approuve ses 6 hooks pour toi" in out and "avec /hooks dans Codex" in out, "the approval is said")
-    with open(os.path.join(chome, "hooks.json"), encoding="utf-8") as f:
-        wired = [h for groups in json.load(f)["hooks"].values() for g in groups for h in g["hooks"]]
-    check(len(wired) == 6 and all(h["commandWindows"] == h["command"] and h["commandWindows"].startswith("& '")
-                                  and h["commandWindows"].endswith("' --agent codex") for h in wired),
-          "six hooks in hooks.json, in PowerShell's form: %s" % [h.get("commandWindows") for h in wired][:2])
+    write(os.path.join(home, "DEV", "gbrain", "notes.txt"), "not gbrain\n")
+    write(os.path.join(local, "Programs", "Obsidian", "Obsidian.exe"), "")
     config = os.path.join(chome, "config.toml")
-    with open(config, encoding="utf-8") as f:
-        keys = [json.loads(k) for k in re.findall(r'^\[hooks\.state\.("(?:[^"\\]|\\.)*")\]$', f.read(), re.M)]
-    check(len(keys) == 6 and all(k.startswith(os.path.join(chome, "hooks.json") + ":") for k in keys), "six tables in config.toml: %s" % keys[:2])
-    shutil.copy(os.path.join(B.home, "auth.json"), chome)
-    vus = os.path.join(home, ".brain-in-a-box", _agents.VUS)
+    write(config, cs.settings(B.mock, vault))
+    env = {k: v for k, v in os.environ.items()
+           if k not in CANARIES and k not in ("VOYAGE_API_KEY", "RUST_LOG") and not k.startswith("CODEX_")}
+    env.update(LOCALAPPDATA=local, CODEX_HOME=chome, BUN_INSTALL=bun, BRAIN_DIR=vault, PATH=without("codex.exe"))
+    codex_bin = os.path.join(local, "Programs", "OpenAI", "Codex", "bin", "codex.exe")
+    try:
+        run_the_installer(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+                           os.path.join(kit, "install.ps1"), "-Agents", "codex"], env, "brain-in-a-box est installe",
+                          "son hook approuve pour toi", codex_bin, config)
+    finally:
+        log = os.path.join(home, ".brain-in-a-box", "install.log")
+        if os.path.isfile(log):
+            with open(log, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+            print("install.log, from Codex's installer on:", text[text.rfind("> codex :"):][:6000] if "> codex :" in text else "(not run)")
+    cs.login(chome)
+    cs.remember(vault)
+    env["PATH"] = path_of_a_new_window()
+    r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", 'gbq query "spare key"'], env=env,
+                       cwd=vault, capture_output=True, timeout=120)
+    said = (r.stdout + r.stderr).decode("utf-8", "replace")
+    check(cs.NOTE in said, "gbq, by its name alone in a window opened after the install, finds their note: %s" % said[:600])
+    return cs.Person([codex_bin], env, vault, chome, B.mock, check)
 
-    def session():
-        if os.path.exists(vus):
-            os.remove(vus)
+
+def the_kit_s_own_questions_run_no_hook(p):
+    """The reflection and the review ask Codex with the person's own CODEX_HOME, where the hook is approved: the
+    launcher keeps it from running. In its place, at the same path, a program that leaves a mark."""
+    bridge = os.path.join(p.env["USERPROFILE" if WINDOWS else "HOME"], ".claude", "hooks", "brain", "agent-bridge.py")
+    mark = os.path.join(B.root, "the-hook-ran")
+    with open(bridge, encoding="utf-8") as f:
+        whole = f.read()
+    try:
+        write(bridge, "#!/usr/bin/env python3\nopen(%r, 'w').close()\n" % mark)
+        write(os.path.join(p.codex_home, "auth.json"), json.dumps(mock_openai.fake_auth()))
         B.mock.reset()
-        r = B.raw_exec(vault, b"Reply.", home=chome, ephemeral=False, binary=codex_bin)
-        check(r.returncode == 0, "codex exec in the vault ran (%s, %s)" % (r.returncode, r.stderr.decode("utf-8", "replace")[-300:]))
-        return sorted(_agents.vus(home)), json.dumps(B.mock.reqs, ensure_ascii=False)
+        a = codex.run(PROMPT, SCHEMA, SYSTEM, codex_home=p.codex_home, timeout=180, command=B.command, work_root=B.root)
+        check(a.output == {"verdict": "ok", "n": 7} and not os.path.exists(mark), "the launcher's own question is answered, "
+              "and the hook does not run")
+        B.raw_exec(p.vault, home=p.codex_home)
+        check(os.path.exists(mark), "control: codex exec, without the launcher, runs it")
+    finally:
+        write(bridge, whole)
+        cs.login(p.codex_home)
 
-    seen, dump = session()
-    check(seen == SIGN, "the real Codex ran the hooks install.ps1 wired and approved, through PowerShell, no trust "
-                        "bypassed: %s" % seen)
-    check("Codex does not load `CLAUDE.md` files." in dump, "Codex read the kit's block in the global AGENTS.md")
-    check("This brain's rules are in `CLAUDE.md`" in dump, "Codex read the vault's AGENTS.md (the vault is a git repository)")
-    with open(os.path.join(repo, "skills", "brain-boost", "SKILL.md"), encoding="utf-8") as f:
-        desc = f.read().split("description:", 1)[1].split("\n", 1)[0].strip()[:60]
-    check("brain-boost" in dump and desc in dump, "Codex announced the kit's skills from ~\\.agents\\skills")
-    shutil.move(config, config + ".kept")
-    seen, _ = session()
-    check(seen == [], "control: without the tables install.ps1 wrote, Codex runs none of the hooks: %s" % seen)
-    shutil.move(config + ".kept", config)
-    # No gbq rule on Windows: gbq is gbq.cmd, and cmd.exe reads its arguments again. Control: the rule
-    # install.sh puts, at this gbq.cmd, would let Codex run gbq query 'x&cd.>w' without asking, and run
-    # through PowerShell as Codex runs it, the "&" starts a second command.
-    check(not os.path.exists(os.path.join(chome, "rules")), "no gbq rule in Codex's home: Codex asks before any gbq")
-    check("Codex demande avant chaque gbq" in out, "that Codex asks before gbq is said")
-    gbq = os.path.join(home, ".local", "bin", "gbq.cmd")
-    witness = os.path.join(root, "second-command")
+
+def gbq_has_no_rule_on_windows(p):
+    """gbq is gbq.cmd there, and cmd.exe reads its arguments again. Control: the rule of macOS and Linux, at this
+    gbq.cmd, would let Codex run gbq query 'x&cd.>w' without asking, and run through PowerShell as Codex runs it,
+    the "&" starts a second command."""
+    if not WINDOWS:
+        print("on macOS and Linux gbq has a rule: only_the_plain_search_runs_without_a_question")
+        return
+    check(not os.path.exists(os.path.join(p.codex_home, "rules")), "no gbq rule in Codex's home: Codex asks before any gbq")
+    gbq = os.path.join(p.env["USERPROFILE"], ".local", "bin", "gbq.cmd")
+    witness, rules = os.path.join(B.root, "second-command"), os.path.join(B.root, "unix.rules")
     arg = "x&cd.>" + witness
-    rules = os.path.join(root, "unix.rules")
-    with open(os.path.join(repo, "engine", "codex", "brain-in-a-box.rules"), encoding="utf-8") as f, \
-            open(rules, "w", encoding="utf-8") as g:
-        g.write(f.read().replace("__HOME__/.local/bin/gbq", gbq.replace("\\", "\\\\")))
-    r = subprocess.run([codex_bin, "execpolicy", "check", "--resolve-host-executables", "--rules", rules, "--", "gbq", "query", arg],
+    with open(os.path.join(ENGINE, "codex", "brain-in-a-box.rules"), encoding="utf-8") as f:
+        write(rules, f.read().replace('"@GBQ@"', json.dumps(gbq)))
+    r = subprocess.run(p.codex + ["execpolicy", "check", "--resolve-host-executables", "--rules", rules, "--", "gbq", "query", arg],
                        capture_output=True, text=True)
     try:
         allowed = json.loads(r.stdout).get("decision")
     except ValueError:
         allowed = "error: %s %s" % (r.stdout[-200:], r.stderr[-200:])
     check(" " not in witness and allowed == "allow",
-          "control: install.sh's rule, at this gbq.cmd, would let Codex run gbq query '%s' without asking (%s)" % (arg, allowed))
+          "control: that rule, at this gbq.cmd, would let Codex run gbq query '%s' without asking (%s)" % (arg, allowed))
     subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", "& '%s' query '%s'" % (gbq, arg)],
                    capture_output=True, timeout=120)
     check(os.path.exists(witness), "control: run through PowerShell, the & of gbq query '%s' starts a second command" % arg)
+
+
+def the_sessions_with_the_newest_codex(p, newest):
+    """People's own updates bring it. What fails is told and not counted: the kit's changes do not wait for OpenAI's."""
+    p.codex, known = [newest], len(FAILURES)
+    print("the newest:", subprocess.run(p.codex + ["--version"], capture_output=True, text=True).stdout.strip())
+    for session in cs.SESSIONS:
+        scenario(session, p)
+    for what in FAILURES[known:]:
+        print("::warning title=The newest Codex::" + what.replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
+    del FAILURES[known:]
 
 
 def main():
@@ -859,9 +710,14 @@ def main():
                    the_user_s_mcp_server_never_starts, a_system_config_is_neutralised,
                    a_system_otel_exporter_gets_nothing, requirements_pause_codex,
                    a_system_folder_other_accounts_could_change_pauses_codex, an_api_key_login_is_refused, the_reflection_and_the_review_ask_codex_through_the_choice,
-                   a_real_codex_session_is_read, codex_runs_the_kits_hooks, install_sh_wires_codex,
-                   install_ps1_wires_codex):
+                   a_real_codex_session_is_read):
             scenario(fn)
+        person = scenario(install_ps1 if WINDOWS else install_sh)
+        if person:
+            for fn in cs.SESSIONS + (the_kit_s_own_questions_run_no_hook, gbq_has_no_rule_on_windows):
+                scenario(fn, person)
+            if os.environ.get("CODEX_NEWEST"):
+                scenario(the_sessions_with_the_newest_codex, person, os.environ["CODEX_NEWEST"])
     finally:
         B.mock.close()
         B.trap.close()

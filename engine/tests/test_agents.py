@@ -286,6 +286,19 @@ class Detect(Home):
         self.assertEqual(ag.harnais(home=self.home, env={"PATH": ""}), ("hermes", "gemini", "antigravity", "orca"))
         self.assertEqual(ag.detecter(home=self.home, env={"PATH": ""}), ag.DEFAUT)
 
+    def test_where_codex_lives(self):
+        usual, theirs, before = (os.path.join(self.home, d) for d in (".codex", "theirs", "before"))
+        self.assertEqual((ag.codex_ici(self.home, {}), ag.harnais(self.home, {"PATH": ""})), (usual, ()))
+        for d, env in ((usual, {}), (before, {}), (theirs, {"CODEX_HOME": theirs})):
+            os.mkdir(d)
+            if d == before:   # wired there by an install that saw a CODEX_HOME: the night sees none
+                (Path(self.home) / ".brain-in-a-box").mkdir()
+                (Path(self.home) / ".brain-in-a-box" / "harness.json").write_text(json.dumps({"wired": {"codex": {"home": d}}}))
+            self.assertEqual((ag.codex_ici(self.home, env), ag.harnais(self.home, dict(env, PATH=""))), (d, ("codex",)))
+        os.rmdir(before)
+        for not_there in ({}, {"CODEX_HOME": "relative"}, {"CODEX_HOME": before}):
+            self.assertEqual(ag.codex_ici(self.home, not_there), usual)
+
     def test_auto_goes_through_choisir_and_checks_the_preferred_one(self):
         (Path(self.home) / ".claude").mkdir()
         self.assertEqual(self.choisir("auto"), (ag.DEFAUT, "choix"))
@@ -712,7 +725,10 @@ class Muets(Home):
           "hermes": {".hermes/plugins/brain-in-a-box/__init__.py": "x",
                      ".hermes/config.yaml": "plugins:\n  disabled:\n  - other\n  enabled:\n  - brain-in-a-box\n"},
           "opencode": {".config/opencode/plugins/brain-in-a-box.js": '"/x/agent-bridge.py"'},
-          "gemini": {".gemini/settings.json": '{"hooks": "agent-bridge.py", "hooksConfig": {"disabled": ["other"]}}'}}
+          "gemini": {".gemini/settings.json": '{"hooks": "agent-bridge.py", "hooksConfig": {"disabled": ["other"]}}'},
+          "codex": {".codex/hooks.json": '{"hooks": {"SessionStart": [{"hooks": [{"command": "/x/agent-bridge.py --agent codex"}]}]}}',
+                    ".codex/config.toml": ""}}
+    OFF = '[hooks.state."/x/hooks.json:session_start:0:0"]\ntrusted_hash = "sha256:0"\nenabled = false\n'   # in its /hooks
 
     def file(self, rel, text="", ago=0):
         p = Path(self.home, *rel.split("/"))
@@ -723,7 +739,7 @@ class Muets(Home):
     def on(self, received=4, **changed):
         """Every agent wired, last given the brain `received` days ago."""
         self.file(".brain-in-a-box/harness.json", json.dumps({"version": 1, "wired": {
-            a: {"files": {}, **changed.get(a, {})} for a in ("hermes", "opencode", "gemini")}}))
+            a: {"files": {}, **changed.get(a, {})} for a in ("hermes", "opencode", "gemini", "codex")}}))
         for agent, files in self.ON.items():
             for rel, text in files.items():
                 self.file(rel, text)
@@ -761,6 +777,11 @@ class Muets(Home):
     def gemini(self, ago):
         self.file(".gemini/tmp/x/chats/session-%s-0a1b2c3d.json" % time.strftime("%Y-%m-%dT%H-%M", time.gmtime(time.time() - ago)))
 
+    def codex(self, ago, source="cli", home=".codex"):
+        at = time.localtime(time.time() - ago)
+        self.file(home + time.strftime("/sessions/%Y/%m/%d/rollout-%Y-%m-%dT%H-%M-%S-0a1b.jsonl", at),
+                  json.dumps({"type": "session_meta", "payload": {"source": source}}) + "\n")
+
     def test_a_conversation_days_after_the_last_one_that_got_the_brain(self):
         self.on()
         self.assertEqual(ag.muets(self.home), [])   # none used since
@@ -768,7 +789,8 @@ class Muets(Home):
         self.hermes(3600)
         self.opencode(3600)
         self.gemini(3600)
-        self.assertEqual(ag.muets(self.home), ["claude", "hermes", "opencode", "gemini"])
+        self.codex(3600)
+        self.assertEqual(ag.muets(self.home), ["claude", "hermes", "opencode", "gemini", "codex"])
         self.on(received=2)
         self.assertEqual(ag.muets(self.home), [])
 
@@ -789,14 +811,26 @@ class Muets(Home):
         self.hermes(3602, answered=False)   # opened, nothing asked
         self.opencode(3600, parent="1")
         self.gemini(20 * self.DAY)
+        self.codex(20 * self.DAY)
+        self.codex(3600, source="exec")   # a script's
         self.assertEqual(ag.muets(self.home), [])
+
+    def test_codex_in_a_folder_of_its_own(self):
+        for rel, text in self.ON["codex"].items():
+            self.file(rel.replace(".codex", "theirs"), text)
+        self.on(codex={"home": os.path.join(self.home, "theirs")})
+        self.codex(3600)
+        self.assertEqual(ag.muets(self.home), [])
+        self.codex(3600, "vscode", "theirs")
+        self.assertEqual(ag.muets(self.home), ["codex"])
 
     def test_one_the_person_unplugged_is_their_choice(self):
         self.on(opencode={"off": True})
         self.file(".claude/settings.json", "{}")
+        self.file(".codex/config.toml", self.OFF)
         self.file(".hermes/config.yaml", "plugins:\n  enabled:\n  - other\n  disabled:\n  - more\n  - brain-in-a-box\n")
         self.file(".gemini/settings.json", '{"hooks": "agent-bridge.py", "hooksConfig": {"disabled": ["brain-in-a-box"]}}')
-        for talk in (self.claude, self.hermes, self.opencode, self.gemini):
+        for talk in (self.claude, self.hermes, self.opencode, self.gemini, self.codex):
             talk(3600)
         self.assertEqual(ag.muets(self.home), [])
 
@@ -804,9 +838,11 @@ class Muets(Home):
         self.on()
         self.claude(3600)
         self.gemini(3600)
-        for on, found in ((False, []), (True, ["claude", "gemini"])):
+        self.codex(3600)
+        for on, found in ((False, []), (True, ["claude", "gemini", "codex"])):
             self.file(".claude/settings.json", json.dumps({"disableAllHooks": not on, "hooks": "controle-sessionstart.py"}))
             self.file(".gemini/settings.json", json.dumps({"hooks": "agent-bridge.py", "hooksConfig": {"enabled": on}}))
+            self.file(".codex/config.toml", "[features]\n# mine\nhooks = %s\n" % json.dumps(on))
             self.assertEqual(ag.muets(self.home), found)
 
     def test_a_hook_commented_out_is_not_on(self):
@@ -816,9 +852,33 @@ class Muets(Home):
         self.file(".claude/settings.json", '{\n  // "disableAllHooks": true,\n  "hooks": "controle-sessionstart.py"\n}')
         self.assertEqual([ag.etat_hook(a, self.home) for a in ("gemini", "hermes", "claude")], ["", "", "on"])
 
+    def test_another_hook_turned_off_in_codex_says_nothing_of_the_kit_s(self):
+        self.on()
+        on = self.OFF.replace("enabled = false\n", "")
+        for settings, state in ((self.OFF, "off"), (self.OFF.replace('"/x', "'C:\\x").replace('0"]', "0']"), "off"), (on, "on"),
+                                (on + self.OFF.replace("start:0:0", "start:1:0"), "on"), (self.OFF.replace("session_start", "stop"), "on")):
+            with self.subTest(settings):
+                self.file(".codex/config.toml", settings)
+                self.assertEqual(ag.etat_hook("codex", self.home, {}), state)
+        os.unlink(Path(self.home, ".codex/config.toml"))
+        self.assertEqual(ag.etat_hook("codex", self.home, {}), "", "Codex would ask about it")
+
+    def test_the_night_reads_the_codex_that_is_given_the_brain(self):
+        usual, other = os.path.join(self.home, ".codex"), ag.Choix(("codex",), "codex", CH)
+        self.assertEqual((ag.codex_lu(ag.DEFAUT, self.home), ag.codex_lu(other, self.home)), (None, CH))
+        self.on()
+        self.assertEqual((ag.codex_lu(ag.DEFAUT, self.home), ag.codex_lu(other, self.home)), (usual, CH))
+        self.assertIsNone(ag.codex_lu(ag.AUCUN, self.home), "a choice the kit cannot trust: nothing is read")
+        self.file(".codex/config.toml", self.OFF)
+        self.assertIsNone(ag.codex_lu(ag.DEFAUT, self.home), "turned off in Codex")
+        self.file(".codex/config.toml")
+        self.file(".brain-in-a-box/harness.json", json.dumps({"wired": {}}))
+        self.assertIsNone(ag.codex_lu(ag.DEFAUT, self.home), "a hook the kit did not put")
+
     def test_the_settings_are_read_where_the_agent_keeps_them(self):
         self.on()
-        for agent, variable, rel in (("hermes", "HERMES_HOME", "config.yaml"),
+        os.mkdir(os.path.join(self.home, "elsewhere"))
+        for agent, variable, rel in (("hermes", "HERMES_HOME", "config.yaml"), ("codex", "CODEX_HOME", "config.toml"),
                                      ("opencode", "XDG_CONFIG_HOME", "opencode/plugins/brain-in-a-box.js")):
             moved = {variable: os.path.join(self.home, "elsewhere")}
             self.assertEqual((ag.etat_hook(agent, self.home, {}), ag.etat_hook(agent, self.home, moved)), ("on", ""))

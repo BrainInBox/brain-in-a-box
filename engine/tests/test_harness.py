@@ -3,7 +3,7 @@ The agents themselves are not run here.
 
     python3 -I -m unittest discover -s engine/tests -v
 """
-import importlib.util
+import hashlib
 import json
 import os
 import shlex
@@ -14,8 +14,12 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ENGINE = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ENGINE / "hooks"))
+import _files  # noqa: E402
+
 BRIDGE = ENGINE / "hooks" / "agent-bridge.py"
 RECAP = ENGINE / "hooks" / "session-recap.py"
 WIRE = ENGINE / "harness" / "wire.py"
@@ -94,13 +98,20 @@ class Bridge(Home):
         ("opencode", {"session_id": "s1", "prompt": "bonjour", "cwd": "/srv/x", "start": True}),
         ("gemini", {"hook_event_name": "SessionStart", "session_id": "g1", "cwd": "/srv/x", "source": "startup"}),
         ("antigravity", {"conversationId": "a1", "lastUserInput": "bonjour", "cwd": "/srv/x"}))
+    # Codex's hook is for the start alone: it gives no message.
+    OPENINGS = STARTS + (("codex", {"hook_event_name": "SessionStart", "session_id": "c1", "cwd": "/srv/x", "source": "startup",
+                                    "transcript_path": "/not/written/yet.jsonl"}),)
+
+    def gbq(self, agent):
+        """The search as this agent is told to run it: PowerShell, Codex's on Windows, finds it by its name."""
+        return "gbq" if WINDOWS and agent == "codex" else self.home / ".local" / "bin" / ("gbq.cmd" if WINDOWS else "gbq")
 
     def test_a_rule_reaches_every_agent_whatever_was_learnt_since(self):
         rule = "- **[clients]** -> rule: never write to a client without my word"
         (self.vault / "Profile" / "lessons.md").write_text("## Rules\n%s\n" % rule + "".join(
             "\n## 2026-%02d-%02d\n- **n%03d** -> rule: %s\n" % (9 + n // 80, 1 + n % 28, n, "learnt later " * 15)
             for n in range(200)), encoding="utf-8")
-        for agent, payload in self.STARTS:
+        for agent, payload in self.OPENINGS:
             with self.subTest(agent):
                 said = json.dumps(self.ask(agent, payload), ensure_ascii=False)
                 self.assertIn(json.dumps("<rules>\n%s\n</rules>" % rule)[1:-1], said)
@@ -117,22 +128,20 @@ class Bridge(Home):
             (self.vault / "Projects" / ("réunion %03d.md" % n)).write_text("# A\n", encoding="utf-8")
         with (self.vault / "Profile" / "lessons.md").open("a", encoding="utf-8") as f:
             f.write("".join("- **n%03d** -> rule: %s\n" % (n, "learnt later " * 15) for n in range(30)))
-        gbq = self.home / ".local" / "bin" / ("gbq.cmd" if WINDOWS else "gbq")
-        for agent, payload in self.STARTS:
+        for agent, payload in self.OPENINGS:
             with self.subTest(agent):
                 text = self.said(self.ask(agent, payload))
                 self.assertIn("\n- réunion 199\n- réunion 198\n", text)
-                self.assertIn("search: %s query \"<question>\"" % gbq, text)
+                self.assertIn("search: %s query \"<question>\"" % self.gbq(agent), text)
                 self.assertTrue(text.split("\n\n")[-1].startswith("When the person corrects you"), "said last")
                 self.assertTrue(9000 < len(text.encode("utf-8")) <= 9900, len(text.encode("utf-8")))
 
     def test_without_a_name_to_show_they_are_told_how_to_search(self):
-        gbq = self.home / ".local" / "bin" / ("gbq.cmd" if WINDOWS else "gbq")
-        for agent, payload in self.STARTS:
+        for agent, payload in self.OPENINGS:
             with self.subTest(agent):
                 text = self.said(self.ask(agent, payload))
                 self.assertNotIn("Map of this person's notes", text)
-                self.assertIn("search it with %s query \"<question>\"" % gbq, text)
+                self.assertIn("search it with %s query \"<question>\"" % self.gbq(agent), text)
                 self.assertIn("Their active decisions are in Profile/memory.md", text)
                 self.assertTrue(text.split("\n\n")[-1].startswith("When the person corrects you"), "said last")
         r = self.run_py(BRIDGE.with_name("controle-sessionstart.py"), stdin='{"source": "startup"}')
@@ -141,7 +150,7 @@ class Bridge(Home):
 
     def test_what_the_night_has_to_tell_the_person_reaches_every_agent(self):
         state = self.home / ".brain-in-a-box" / "controle"
-        for agent, payload in self.STARTS:
+        for agent, payload in self.OPENINGS:
             with self.subTest(agent):
                 shutil.rmtree(state, ignore_errors=True)
                 state.mkdir(parents=True)
@@ -279,6 +288,35 @@ class Bridge(Home):
         self.assertEqual(sorted(p.name.split(".")[0] for p in (self.home / ".brain-in-a-box" / "said").iterdir()),
                          ["opencode-s3", "opencode2-s5"])
 
+    def codex(self, source="startup", opened="cli", **more):
+        """Its hook's answer. opened: the source in the first line of the conversation's file, None: no file yet."""
+        log = self.home / "rollout.jsonl"
+        if opened is None:
+            log.unlink()
+        else:
+            log.write_text(json.dumps({"type": "session_meta", "payload": {"id": "c1", "source": opened}}) + "\n", encoding="utf-8")
+        return self.ask("codex", {"hook_event_name": "SessionStart", "session_id": "c1", "cwd": "/srv/x", "source": source,
+                                  "transcript_path": str(log), **more})
+
+    def test_codex_when_a_person_opens_a_conversation(self):
+        for source in ("startup", "clear", "compact"):
+            for opened in ("cli", "vscode", None):
+                with self.subTest(source=source, opened=opened):
+                    d = self.codex(source, opened)["hookSpecificOutput"]
+                    self.assertEqual(d["hookEventName"], "SessionStart")
+                    self.assertIn(MARK, d["additionalContext"])
+                    self.assertIn("always give the date of an invoice", d["additionalContext"])
+                    self.assertIn('search it with %s query "' % self.gbq("codex"), d["additionalContext"])
+        self.assertEqual(os.listdir(self.home / ".brain-in-a-box" / "received"), ["codex"])
+
+    def test_codex_and_nothing_in_any_other_case(self):
+        for source, opened, more in (("resume", "cli", {}), ("fork", "cli", {}), ("startup", "exec", {}), ("startup", "mcp", {}),
+                                     ("startup", {"subagent": "review"}, {}), ("startup", "cli", {"transcript_path": None})):
+            with self.subTest(source=source, opened=opened, **more):
+                self.assertEqual(self.codex(source, opened, **more), {})
+        self.assertFalse((self.home / ".brain-in-a-box").exists())
+        self.assertEqual(self.journal(), "")
+
     def test_when_each_agent_was_last_given_the_brain_is_dated_for_the_night_check(self):
         got = self.home / ".brain-in-a-box" / "received"
         self.ask("hermes", {"session_id": "s1", "prompt": "a", "cwd": "/srv/x", "start": False})
@@ -295,8 +333,11 @@ class Bridge(Home):
     def test_silent_without_a_person_and_on_anything_unexpected(self):
         whole = {"session_id": "s1", "prompt": WRONG, "cwd": "/srv/x", "start": True}
         self.assertEqual(self.ask("hermes", whole, BRAIN_HEADLESS="1"), {})
+        self.assertNotEqual(self.codex(), {})
+        with mock.patch.dict(self.env, BRAIN_HEADLESS="1"):
+            self.assertEqual(self.codex(), {})
         for raw in ("", "not json", "[]", "3"):
-            for agent in ("hermes", "gemini", "antigravity"):
+            for agent in ("codex", "hermes", "gemini", "antigravity"):
                 self.assertFalse([v for v in self.ask(agent, raw).values() if v], (agent, raw))
         self.assertEqual(self.ask("someone", whole), {})
         self.assertEqual(self.journal(), "")
@@ -475,7 +516,8 @@ class Wire(Home):
 
     def test_the_night_wires_an_agent_that_came_later_and_never_one_taken_out(self):
         shutil.copytree(ENGINE / "hooks", self.hooks, ignore=shutil.ignore_patterns("__pycache__"))
-        shutil.copytree(ENGINE / "harness", self.hooks / "harness", ignore=shutil.ignore_patterns("__pycache__"))
+        for d in ("harness", "codex"):
+            shutil.copytree(ENGINE / d, self.hooks / d, ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copy(ENGINE / "CLAUDE.global.template.md", self.hooks)
         self.has_gemini()
         self.wire()
@@ -492,9 +534,9 @@ class Wire(Home):
         self.assertEqual({p: p.read_bytes() for p in self.home.rglob("*") if p.is_file()}, before)
 
     def test_an_agent_the_kit_cannot_wire_is_named(self):
-        self.has(".codex", ".copilot", ".cursor")
+        self.has(".copilot", ".cursor")
         before = self.files()
-        self.assertRegex("|".join(self.wire()), "^warn Codex, GitHub Copilot, Cursor: seen here, not wired[^|]*$")
+        self.assertRegex("|".join(self.wire()), "^warn GitHub Copilot, Cursor: seen here, not wired[^|]*$")
         self.assertEqual(self.files(), before)
 
     def test_the_instructions_go_where_the_agent_reads_them(self):
@@ -643,15 +685,203 @@ class Wire(Home):
         d = json.loads((self.home / ".gemini/settings.json").read_text(encoding="utf-8"))
         self.assertTrue(d["hooks"]["SessionStart"][0]["hooks"][0]["command"].startswith("& '"))
 
-    def test_the_command_written_for_gemini_runs(self):
+    def test_the_commands_written_for_gemini_and_codex_run(self):
         self.has_gemini()
+        self.has(".codex")
+        self.hooks = self.home / "O'Brien $HOME `x \u2019q\u2019 \u00e9 & ;" / "brain"
         shutil.copytree(ENGINE / "hooks", self.hooks, ignore=shutil.ignore_patterns("__pycache__"))
+        os.chmod(self.hooks / "agent-bridge.py", 0o755)   # as install.sh leaves it
         self.wire(ps1=WINDOWS)
-        cmd = json.loads((self.home / ".gemini/settings.json").read_text(encoding="utf-8"))["hooks"]["SessionStart"][0]["hooks"][0]["command"]
-        shell = [shutil.which("powershell") or "powershell", "-NoProfile", "-Command", cmd] if WINDOWS else ["/bin/sh", "-c", cmd]
-        r = subprocess.run(shell, input=b'{"hook_event_name": "SessionStart", "source": "startup", "cwd": ""}',
-                           capture_output=True, env=self.env, timeout=60)
-        self.assertIn(MARK.encode(), r.stdout, r.stderr)
+        asked = json.dumps({"hook_event_name": "SessionStart", "source": "startup", "cwd": "", "transcript_path": str(self.home / "x")})
+        for settings in (".gemini/settings.json", ".codex/hooks.json"):
+            cmd = json.loads((self.home / settings).read_text(encoding="utf-8"))["hooks"]["SessionStart"][0]["hooks"][0]["command"]
+            shell = [shutil.which("powershell") or "powershell", "-NoProfile", "-Command", cmd] if WINDOWS else ["/bin/sh", "-c", cmd]
+            r = subprocess.run(shell, input=asked.encode(), capture_output=True, env=self.env, timeout=60)
+            self.assertIn(MARK.encode(), r.stdout, r.stderr)
+
+
+class Codex(Wire):
+    """Codex: the hook and its approval are test_codex_wire.py's; here, when they are put, and what goes with them."""
+
+    def setUp(self):
+        super().setUp()
+        self.codex = self.home / ".codex"
+        self.codex.mkdir()
+        if not WINDOWS:   # the first place looked in: never the Codex of whoever runs this
+            (self.bin / "codex").write_text("#!/bin/sh\n! grep -q broken config.toml\n")
+            (self.bin / "codex").chmod(0o755)
+
+    def all(self):
+        return {p: p.read_bytes() for p in self.home.rglob("*") if p.is_file()}
+
+    def ours(self, home=None):
+        """The places of the kit's hook, and those approved."""
+        home = home or self.codex
+        groups = json.loads((home / "hooks.json").read_text(encoding="utf-8"))["hooks"].get("SessionStart", [])
+        config = (home / "config.toml").read_text(encoding="utf-8")
+        return ([n for n, g in enumerate(groups) for h in g["hooks"] if "--agent codex" in h["command"]],
+                [n for n in range(9) if "[hooks.state.%s]\ntrusted_hash" % json.dumps("%s:session_start:%d:0" % (home / "hooks.json", n)) in config])
+
+    def test_the_hook_the_instructions_and_the_leave_to_search(self):
+        mine = {"hooks.json": json.dumps({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "x"}]}]}}),
+                "config.toml": "# mine\nmodel = 'x'\n", "AGENTS.md": "Mine.\n"}
+        for name, text in mine.items():
+            (self.codex / name).write_text(text, encoding="utf-8")
+        (self.vault / "CLAUDE.md").write_text("Rules.\n", encoding="utf-8")
+        self.assertRegex(self.wire()[0], "^ok Codex: your brain is wired there, its hook approved for you; /hooks in Codex")
+        self.assertEqual(self.ours(), ([1], [1]))
+        self.assertTrue((self.codex / "config.toml").read_text(encoding="utf-8").startswith(mine["config.toml"]))
+        gbq = str(self.home / ".local" / "bin" / "gbq")
+        rules, text = self.codex / "rules" / "brain-in-a-box.rules", (self.codex / "AGENTS.md").read_text(encoding="utf-8")
+        if not WINDOWS:
+            self.assertEqual([l for l in rules.read_text(encoding="utf-8").splitlines() if not l.startswith("#")],
+                             ["host_executable(name=\"gbq\", paths=[%s])" % json.dumps(gbq), 'prefix_rule(pattern=["gbq", "query"], decision="allow")'])
+            self.assertIn("`%s query \"" % gbq, text)
+        self.assertRegex(text, r"(?s)\AMine\.\n\n<!-- brain-in-a-box -->\n.*Codex does not load `CLAUDE\.md`.*\n<!-- /brain-in-a-box -->\n\Z")
+        self.assertIn("`CLAUDE.md`", (self.vault / "AGENTS.md").read_text(encoding="utf-8"))
+        before = self.all()
+        self.assertRegex(self.wire()[0], "^ok Codex: already gets your brain")
+        self.assertEqual(self.wire("new"), [])
+        self.assertEqual(self.all(), before)
+
+    def test_the_night_puts_back_what_another_tool_undid_and_nothing_else(self):
+        self.assertRegex("|".join(self.wire("new")), "^ok Codex: your brain is wired there[^|]*$")
+        state = self.home / ".brain-in-a-box/harness.json"
+        self.assertIn("night", json.loads(state.read_text(encoding="utf-8"))["wired"]["codex"])
+        d = json.loads((self.codex / "hooks.json").read_text(encoding="utf-8"))
+        d["hooks"]["SessionStart"].insert(0, {"hooks": [{"type": "command", "command": "another tool's"}]})
+        (self.codex / "hooks.json").write_text(json.dumps(d), encoding="utf-8")
+        os.unlink(self.codex / "AGENTS.md")
+        self.assertEqual(self.ours(), ([1], [0]))
+        self.assertEqual(self.wire("new"), ["ok Codex: your brain is wired there, its hook approved for you; "
+                                            "/hooks in Codex to see it or turn it off (~%s.codex%sconfig.toml)" % (os.sep, os.sep)])
+        self.assertEqual(self.ours(), ([1], [0, 1]))
+        self.assertFalse((self.codex / "AGENTS.md").exists())
+        self.assertEqual(self.wire("new"), [])
+
+    def test_what_the_person_turned_off_or_took_out_stays_so(self):
+        self.wire()
+        for name, off, said in (("config.toml", lambda t: t + "enabled = false\n", "your brain is turned off in ~/.codex/config.toml, left so$"),
+                                ("hooks.json", lambda t: "{}", "no longer gets your brain. To put it back: .* --harness codex$")):
+            with self.subTest(name):
+                p = self.codex / name
+                p.write_text(off(p.read_text(encoding="utf-8")), encoding="utf-8")
+                mine = p.read_bytes()
+                self.assertRegex(self.said()[0], "^ok Codex: " + said)
+                self.assertEqual((self.wire("new"), p.read_bytes()), ([], mine))
+                self.assertRegex(self.wire("codex")[0], "^ok Codex: your brain is wired there")
+                self.assertRegex(self.wire()[0], "^ok Codex: already")
+
+    def test_left_out_of_the_choice_it_is_said_with_the_way_to_take_it_out(self):
+        self.wire()
+        before = self.bytes()
+        self.assertEqual(self.said("none")[0], "ok Codex: still gets your brain. To take it out: delete the agent-bridge.py entries in "
+                                               "~/.codex/hooks.json and the brain-in-a-box block in ~/.codex/AGENTS.md")
+        self.assertEqual(self.bytes(), before)
+
+    def test_run_by_the_app_it_only_adds_and_the_night_does_the_rest(self):
+        agents_md = self.codex / "AGENTS.md"
+        _files.put_block(str(self.home), str(agents_md), "An earlier text.", False)
+        self.env["BIAB_APP"] = "1"
+        self.assertRegex(self.wire()[0], "^ok Codex: your brain is wired there")
+        self.assertIn("An earlier text.", agents_md.read_text(encoding="utf-8"))
+        self.hooks = self.home / "moved"   # the hook's line is another one
+        before = self.bytes()
+        self.assertEqual(self.wire()[0], "ok Codex: will be brought up to date tonight")
+        self.assertEqual(self.bytes(), before)
+        del self.env["BIAB_APP"]
+        self.assertRegex(self.wire("new")[0], "^ok Codex: your brain is wired there")
+        self.assertNotIn("An earlier text.", agents_md.read_text(encoding="utf-8"))
+        self.assertIn("moved", (self.codex / "hooks.json").read_text(encoding="utf-8"))
+        self.assertEqual(self.ours(), ([0], [0]))
+
+    def test_all_of_it_or_none(self):
+        (self.vault / "CLAUDE.md").write_text("Rules.\n", encoding="utf-8")
+        for name, text in (("hooks.json", "// mine\n{}"), ("config.toml", "[hooks]\nstate = {}\n"), ("config.toml", "broken")):
+            if text == "broken" and WINDOWS:
+                continue   # no codex to say so
+            (self.codex / name).write_text(text, encoding="utf-8")
+            before = self.all()
+            for which in ("", "new"):
+                self.assertRegex(self.wire(which)[0], "^warn Codex: .*~.\\.codex.%s" % name)
+            self.assertEqual(self.all(), before)
+            (self.codex / name).unlink()
+
+    def test_in_a_folder_of_its_own(self):
+        theirs = self.home / "theirs"
+        theirs.mkdir()
+        self.env["CODEX_HOME"] = str(theirs)
+        self.wire()
+        del self.env["CODEX_HOME"]   # the night
+        self.assertEqual((self.wire("new"), self.ours(theirs), list(self.codex.iterdir())), ([], ([0], [0]), []))
+
+    def test_the_instructions_go_in_the_file_codex_reads(self):
+        for text, name in (("  \n", "AGENTS.md"), ("Mine.\n", "AGENTS.override.md")):
+            (self.codex / "AGENTS.override.md").write_text(text, encoding="utf-8")
+            self.wire("codex")
+            for md in ("AGENTS.md", "AGENTS.override.md"):
+                self.assertEqual("brain-in-a-box -->" in (self.codex / md).read_text(encoding="utf-8"), md == name)
+            (self.codex / "AGENTS.md").write_text("", encoding="utf-8")
+
+    def test_the_copy_codex_made_of_claude_codes_gives_way(self):
+        body = (ENGINE / "CLAUDE.global.template.md").read_text(encoding="utf-8")
+        _files.put_block(str(self.home), str(self.home / ".claude" / "CLAUDE.md"), body, False)
+        copied = (self.home / ".claude" / "CLAUDE.md").read_text(encoding="utf-8")
+        (self.codex / "AGENTS.md").write_text(copied.replace("GBrain", "my GBrain"), encoding="utf-8")
+        self.assertRegex(self.wire()[0], "^warn Codex: you changed the kit's block")
+        (self.codex / "AGENTS.md").write_text(copied, encoding="utf-8")
+        self.assertRegex(self.wire()[0], "^ok Codex: ")
+        text = (self.codex / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertEqual((text.count("<!-- brain-in-a-box -->"), "does not load `CLAUDE.md`" in text), (1, True))
+
+    @unittest.skipIf(WINDOWS, "no rule there")
+    def test_a_file_of_the_kits_is_kept_up_to_date_until_the_person_changes_it(self):
+        (self.vault / "CLAUDE.md").write_text("Rules.\n", encoding="utf-8")
+        ours = [self.codex / "rules" / "brain-in-a-box.rules", self.vault / "AGENTS.md"]
+        ours[1].write_text("Mine.\n", encoding="utf-8")
+        self.wire()
+        self.assertEqual(ours[1].read_text(encoding="utf-8"), "Mine.\n")
+        ours[1].unlink()
+        self.wire()
+        new = {p: p.read_bytes() for p in ours}
+        installed = self.home / ".brain-in-a-box/installed.json"
+        for p in ours:
+            with self.subTest(p.name):
+                p.write_text("an earlier version\n", encoding="utf-8")
+                self.wire()
+                self.assertEqual(p.read_text(encoding="utf-8"), "an earlier version\n", "or the person's")
+                d = json.loads(installed.read_text(encoding="utf-8"))
+                d[str(p)] = hashlib.sha256(p.read_bytes()).hexdigest()
+                installed.write_text(json.dumps(d), encoding="utf-8")
+                self.wire()
+                self.assertEqual(p.read_bytes(), new[p])
+                p.unlink()
+                self.wire()
+                self.assertFalse(p.exists())
+                self.wire("codex")
+                self.assertEqual(p.read_bytes(), new[p])
+
+    @unittest.skipIf(WINDOWS, "no rule there")
+    def test_a_home_whose_name_is_to_be_quoted(self):
+        home = self.home / 'Zoé "Z" O\'Brien'
+        shutil.copytree(self.bin, home / ".local" / "bin")
+        (home / ".codex").mkdir()
+        self.env["HOME"] = str(home)
+        self.assertRegex(self.wire()[0], "^ok Codex: your brain is wired there")
+        gbq = str(home / ".local" / "bin" / "gbq")
+        self.assertIn('paths=["%s"]' % gbq.replace('"', '\\"'), (home / ".codex/rules/brain-in-a-box.rules").read_text(encoding="utf-8"))
+        self.assertIn("`%s query \"" % shlex.quote(gbq), (home / ".codex/AGENTS.md").read_text(encoding="utf-8"))
+
+    def test_for_windows(self):
+        lines = self.wire(ps1=True)
+        self.assertRegex(lines[0], "^ok Codex : ton cerveau y est branche")
+        self.assertTrue(all(l.isascii() for l in lines), lines)
+        self.assertEqual(self.ours(), ([0], [0]))
+        self.assertIn('"command": "& \'', (self.codex / "hooks.json").read_text(encoding="utf-8"))
+        self.assertFalse((self.codex / "rules").exists())
+        text = (self.codex / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn('`gbq query "', text)
+        self.assertNotRegex(text, r"\.local[/\\]bin|without asking")
 
 
 class Plugins(Wire):
@@ -793,11 +1023,12 @@ for (const [providerID, provider] of JSON.parse(process.argv[2])) {
 
 
 def load_tests(loader, _tests, _pattern):
-    # Plugins inherits Wire's helpers, not its tests.
+    # Codex and Plugins inherit Wire's helpers, not its tests.
     suite = unittest.TestSuite()
     for case in (Bridge, Wire):
         suite.addTests(loader.loadTestsFromTestCase(case))
-    suite.addTests(Plugins(n) for n in loader.getTestCaseNames(Plugins) if n in vars(Plugins))
+    for case in (Codex, Plugins):
+        suite.addTests(case(n) for n in loader.getTestCaseNames(case) if n in vars(case))
     return suite
 
 

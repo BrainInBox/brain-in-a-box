@@ -157,10 +157,10 @@ Open the PR and leave a comment asking the maintainer to review it when the diff
   `engine/hooks/importer-memoire.py`, and the notes a new brain starts with, `vault-skeleton/`;
 - the agents' gate: `engine/hooks/_agents.py` (the systems Codex is open on, and what the installers
   and the hooks trust in `~/.brain-in-a-box/agents.json`);
-- what both installers write into the user's Codex: `engine/codex/` (`wire.py` merges the kit's hooks
-  into `hooks.json` and approves them in `config.toml`; `brain-in-a-box.rules`, which install.sh puts,
-  lets Codex run `gbq query` and `gbq search` without asking, outside its sandbox);
-- what the installers write into the user's other agents (Hermes, OpenCode, Gemini CLI, Antigravity):
+- what the installers and the night write into the user's Codex: `engine/codex/` (`wire.py` adds the
+  kit's hook to `hooks.json` and approves it in `config.toml`; `brain-in-a-box.rules`, on macOS and
+  Linux, lets Codex run `gbq query` without asking, outside its sandbox);
+- what they write into the user's other agents (Hermes, OpenCode, Gemini CLI, Antigravity):
   `engine/harness/` (`wire.py` adds the kit's plugin or hooks to theirs, keeping what is there);
 - the Codex launcher: `engine/hooks/_headless_codex.py` (its checks, settings and environment). Its
   feature list, engine/codex-features.json, is not on this list: adding a name there (a feature a
