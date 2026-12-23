@@ -28,13 +28,14 @@ LOG="$STATE/install.log"
 #                         or auto (each agent found on this machine: its folder or its command)
 #   --prefere <agent>     the one that writes the evening summary when both are chosen
 #                         (or BIAB_AGENTS / BIAB_PREFERE; Codex is not open on any system yet)
-#   --harness <list>      the other agents that get the brain: auto (the default, each one found
-#                         here), none, or hermes,opencode,gemini,antigravity (or BIAB_HARNESS)
+#   --harness <list>      the other agents that get the brain: auto (each one found here), none, or
+#                         hermes,opencode,gemini,antigravity (or BIAB_HARNESS). Without it, what was
+#                         chosen the last time, auto until then
 COMPANY_URL=""
 WITH_GSTACK=""
 AGENTS_OPT=""
 PREFERE_OPT=""
-HARNESS="${BIAB_HARNESS:-auto}"
+HARNESS="${BIAB_HARNESS:-}"
 while [ $# -gt 0 ]; do case "$1" in
   --company)     COMPANY_URL="${2:-}"; shift 2;;
   --with-gstack) WITH_GSTACK=1; shift;;
@@ -92,7 +93,7 @@ claude_wire() {  # claude_wire <home> settings|block
   local out line
   out="$(HOME="$1" python3 -I "$REPO/engine/claude/wire.py" "$2" "$CLAUDE_BEFORE")" || die "${out:-could not update $1/.claude (see above)}"
   while IFS= read -r line; do
-    case "$line" in "ok "*) ok "${line#ok }" ;; "warn "*) warn "${line#warn }"; KEPT="${KEPT:-} CLAUDE.md" ;; esac
+    case "$line" in "ok "*) ok "${line#ok }" ;; "warn "*) warn "${line#warn }"; [ "$2" != block ] || KEPT="${KEPT:-} CLAUDE.md" ;; esac
   done <<EOF
 $out
 EOF
@@ -745,6 +746,11 @@ say "Brain hooks ($HOOKS)"
 mkdir -p "$HOOKS"
 for f in "$REPO"/engine/hooks/*.py; do
   place "$f" "$HOOKS/$(basename "$f")"
+done
+# What the night runs to give the brain to an agent that came after the install.
+mkdir -p "$HOOKS/harness/hermes" "$HOOKS/harness/opencode"
+for f in harness/wire.py harness/hermes/__init__.py harness/hermes/plugin.yaml harness/opencode/brain-in-a-box.js CLAUDE.global.template.md; do
+  place "$REPO/engine/$f" "$HOOKS/$f" "$f"
 done
 
 # ── 6. gbq, controle + nightly ──────────────────────────────────────────────

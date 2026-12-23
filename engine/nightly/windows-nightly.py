@@ -2,9 +2,10 @@
 """brain-in-a-box nightly maintenance on Windows (Task Scheduler "BrainNightly", 04:00),
 the counterpart of gbrain-nightly.sh on macOS:
 
-  gbrain update (newest release at least 7 days old) -> night check of the vault
-  -> commit the vault -> gbrain sync -> gbrain embed --stale --max-usd 0.10
-  -> rebuild the keyword index (brain_search) that gbq falls back to.
+  gbrain update (newest release at least 7 days old) -> the brain given to an agent that
+  came after the install -> night check of the vault -> commit the vault -> gbrain sync
+  -> gbrain embed --stale --max-usd 0.10 -> rebuild the keyword index (brain_search) that
+  gbq falls back to.
 
 The gbrain steps run only when install.ps1 set gbrain up; the night check only
 once controle.py is installed next to this script; the keyword index is always
@@ -174,6 +175,10 @@ def main():
     # it halfway would leave gbrain broken, hence 90 min here.
     if engine == "gbrain" and gbrain.is_file():
         step("gbrain-update", HERE / "gbrain_update.py", ["--log", str(LOG)] + git_arg, 5400, py_env)
+    # Before the check, which says so in the morning. python.exe: pythonw.exe has no output to give an agent.
+    python = Path(sys.executable).with_name("python.exe")
+    step("harness", HERE / "harness" / "wire.py",
+         ["--ps1", str(python if python.is_file() else sys.executable), str(HERE), "new"], 300, py_env)
     step("controle", HERE / "controle.py", ["nuit", "--brain", str(vault)] + git_arg, 1500, py_env)
 
     # gbrain sync reads the vault through git: without a commit, today's notes are invisible.

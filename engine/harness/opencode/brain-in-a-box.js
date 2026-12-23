@@ -1,6 +1,6 @@
-// brain-in-a-box for OpenCode: agent-bridge.py says what a session is told of the brain, and this adds
-// it to the system prompt, the same text at each turn. A message that corrects the agent adds the
-// reminder to write the rule down, for that turn. Nothing for a sub-agent's session. Any error adds
+// brain-in-a-box for OpenCode, 1 and 2: agent-bridge.py says what a session is told of the brain, and
+// this adds it to the system prompt, the same text at each turn. A message that corrects the agent adds
+// the reminder to write the rule down, for that turn. Nothing for a sub-agent's session. Any error adds
 // nothing: the session goes on as without the plugin.
 import { spawn } from "node:child_process"
 
@@ -23,27 +23,54 @@ function ask(payload) {
   })
 }
 
-export const BrainInABox = async ({ directory }) => {
+// An error in OpenCode 2's "prompt" hook would lose the person's message.
+const quietly = (hook) => async (...args) => { try { await hook(...args) } catch {} }
+
+// What each session of this folder was told.
+function memory(cwd) {
   const sessions = new Map()
-  const children = new Set()
   return {
-    event: async ({ event }) => {
-      const info = event?.properties?.info
-      if (event?.type === "session.created" && info?.parentID) children.add(info.id)
-      if (event?.type === "session.deleted" && info) { sessions.delete(info.id); children.delete(info.id) }
-    },
-    "chat.message": async (input, output) => {
-      const id = input.sessionID
-      if (!id || children.has(id)) return
-      const prompt = (output.parts || []).filter((p) => p.type === "text" && !p.synthetic).map((p) => p.text).join("\n")
+    async message(id, prompt) {
       const known = sessions.get(id)
-      const d = await ask({ session_id: id, prompt, cwd: directory, start: !known?.brain })
+      const d = await ask({ session_id: id, prompt, cwd, start: !known?.brain })
       sessions.set(id, { brain: known?.brain || d.brain || "", reminder: d.reminder || "" })
     },
-    "experimental.chat.system.transform": async (input, output) => {
-      const s = sessions.get(input.sessionID)
-      if (s?.brain) output.system.push(s.brain)
-      if (s?.reminder) output.system.push(s.reminder)
-    },
+    texts: (id) => Object.values(sessions.get(id) || {}).filter(Boolean),
+    forget: (id) => sessions.delete(id),
   }
+}
+
+export default {
+  id: "brain-in-a-box",
+
+  async setup(ctx) {   // OpenCode 2
+    const told = memory(ctx.location?.directory)
+    await ctx.session.hook("prompt", quietly(async (event) => {
+      if ((await ctx.session.get({ sessionID: event.sessionID }))?.parentID) return
+      await told.message(event.sessionID, event.prompt?.text || "")
+    }))
+    await ctx.session.hook("context", quietly((event) => {
+      for (const text of told.texts(event.sessionID)) event.system.push({ type: "text", text })
+    }))
+  },
+
+  async server({ directory }) {   // OpenCode 1
+    const told = memory(directory)
+    const children = new Set()
+    return {
+      event: quietly(({ event }) => {
+        const info = event.properties?.info
+        if (event.type === "session.created" && info?.parentID) children.add(info.id)
+        if (event.type === "session.deleted" && info) { told.forget(info.id); children.delete(info.id) }
+      }),
+      "chat.message": quietly(async (input, output) => {
+        if (!input.sessionID || children.has(input.sessionID)) return
+        const said = output.parts.filter((p) => p.type === "text" && !p.synthetic).map((p) => p.text)
+        await told.message(input.sessionID, said.join("\n"))
+      }),
+      "experimental.chat.system.transform": quietly((input, output) => {
+        output.system.push(...told.texts(input.sessionID))
+      }),
+    }
+  },
 }

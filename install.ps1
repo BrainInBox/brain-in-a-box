@@ -29,7 +29,7 @@
   (~\.brain-in-a-box\agents.json), sinon Claude seul. Codex n'est encore ouvert sur aucun systeme ;
   quand il est choisi, engine\codex\wire.py fusionne ses fichiers (hooks.json, config.toml, AGENTS.md).
   Les autres agents trouves ici (Hermes, OpenCode, Gemini CLI, Antigravity) recoivent aussi le cerveau :
-  -Harness ou BIAB_HARNESS : auto (par defaut), none, ou hermes,opencode,gemini,antigravity.
+  -Harness ou BIAB_HARNESS : auto, none, ou hermes,opencode,gemini,antigravity (sinon le choix d'avant, sinon auto).
 
 .EXAMPLE
   # Rien a installer avant : Win+R (ou PowerShell, ou l'invite de commandes), colle, Entree
@@ -953,6 +953,11 @@ New-Item -ItemType Directory -Path $HOOKS -Force | Out-Null
 foreach ($f in @(Get-ChildItem -LiteralPath "$REPO\engine\hooks" -Filter *.py -File) + @(Get-Item -LiteralPath "$REPO\engine\nightly\windows-nightly.py")) {
     Place-File (Join-Path $HOOKS $f.Name) ([IO.File]::ReadAllBytes($f.FullName))
 }
+# Ce que la nuit relance pour donner le cerveau a un agent arrive apres l'installation.
+foreach ($n in "harness\wire.py", "harness\hermes\__init__.py", "harness\hermes\plugin.yaml", "harness\opencode\brain-in-a-box.js", "CLAUDE.global.template.md") {
+    New-Item -ItemType Directory -Path (Split-Path -Parent "$HOOKS\$n") -Force | Out-Null
+    Place-File "$HOOKS\$n" ([IO.File]::ReadAllBytes("$REPO\engine\$n"))
+}
 Ok "hooks copies"
 
 # 4. brain_search (mots-cles, hors ligne : le repli quand gbrain manque ou ne repond pas) + shims gbq
@@ -1048,12 +1053,12 @@ if ($WithCodex) {
 # 6quater. Les autres agents trouves ici : Hermes, OpenCode, Gemini CLI, Antigravity (engine\harness\wire.py).
 function Wire-Harness {
     $which = if ($Harness) { $Harness } else { "$env:BIAB_HARNESS" }
-    if (-not $which) { $which = "auto" }
     $rc = 2
-    if ($which -cmatch '^[A-Za-z, ]+$') {
+    if ($which -cmatch '^[A-Za-z, ]*$') {
+        $said = @(if ($which) { $which })   # rien : le choix d'avant
         $prev = $null
         try { $prev = [Console]::OutputEncoding; [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}
-        try { $o = @(Invoke-Native { & $Py -I "$REPO\engine\harness\wire.py" --ps1 $Py $HOOKS $which }); $rc = $LASTEXITCODE }
+        try { $o = @(Invoke-Native { & $Py -I "$REPO\engine\harness\wire.py" --ps1 $Py $HOOKS @said }); $rc = $LASTEXITCODE }
         finally { if ($prev) { try { [Console]::OutputEncoding = $prev } catch {} } }
     }
     if ($rc -eq 2) { Warn "-Harness (ou BIAB_HARNESS) prend auto, none, ou des noms parmi hermes, opencode, gemini, antigravity : aucun autre agent branche"; return }

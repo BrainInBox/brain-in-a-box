@@ -48,7 +48,7 @@ def isolated_env(home):
     # developer's own claude, even if a test forgets --sans-claude.
     env = dict(os.environ, HOME=home, USERPROFILE=home, GIT_CONFIG_NOSYSTEM="1",
                GIT_CONFIG_GLOBAL=os.path.join(home, ".gitconfig"), CLAUDE_BIN=os.path.join(home, "pas-de-claude"))
-    for k in ("BRAIN_DIR", "BRAIN_CONTROLE_DIR", "GBRAIN_HOME", "CLAUDE_CODE_ENTRYPOINT", "XDG_CONFIG_HOME"):
+    for k in ("BRAIN_DIR", "BRAIN_CONTROLE_DIR", "GBRAIN_HOME", "CLAUDE_CODE_ENTRYPOINT", "XDG_CONFIG_HOME", "HERMES_HOME"):
         env.pop(k, None)
     return env
 
@@ -141,13 +141,14 @@ class Sandbox(unittest.TestCase):
 
     @contextmanager
     def in_process_home(self):
-        saved = {k: os.environ.get(k) for k in ("HOME", "USERPROFILE", "BRAIN_DIR", "BRAIN_CONTROLE_DIR",
-                                                "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "CLAUDE_BIN")}
+        moved = ("BRAIN_DIR", "BRAIN_CONTROLE_DIR", "XDG_CONFIG_HOME", "HERMES_HOME")
+        saved = {k: os.environ.get(k) for k in ("HOME", "USERPROFILE", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL",
+                                                "CLAUDE_BIN", *moved)}
         os.environ.update(HOME=self.home, USERPROFILE=self.home, GIT_CONFIG_NOSYSTEM="1",
                           GIT_CONFIG_GLOBAL=os.path.join(self.home, ".gitconfig"),
                           CLAUDE_BIN=os.path.join(self.home, "pas-de-claude"))
-        os.environ.pop("BRAIN_DIR", None)
-        os.environ.pop("BRAIN_CONTROLE_DIR", None)
+        for k in moved:
+            os.environ.pop(k, None)
         try:
             yield
         finally:
@@ -775,6 +776,41 @@ class Agents(Sandbox):
                 self.assertNotIn("Les hooks Codex", report)
                 self.assertNotIn("codex_hooks", [a["code"] for a in etat["alertes"]])
 
+    def state_file(self, rel, text="", ago=0):
+        p = os.path.join(self.home, *rel.split("/"))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.utime(p, (time.time() - ago,) * 2)
+
+    def test_an_agent_used_without_the_brain_and_one_wired_last_night_are_said(self):
+        self.small_vault()
+        self.state_file(".claude/settings.json", "controle-sessionstart.py")
+        self.state_file(".brain-in-a-box/received/claude", ago=4 * 86400)
+        self.state_file(".claude/projects/-srv-x/1.jsonl", json.dumps(
+            {"type": "user", "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()), "entrypoint": "cli"}))
+        today, yesterday = date.today().isoformat(), (date.today() - timedelta(days=1)).isoformat()
+        self.state_file(".brain-in-a-box/harness.json", json.dumps({"version": 1, "wired": {
+            "opencode": {"files": {}, "night": today}, "gemini": {"files": {}, "night": yesterday},
+            "antigravity": {"files": {}, "night": today}}}))   # unplugged since
+        self.state_file(".config/opencode/plugins/brain-in-a-box.js", "agent-bridge.py")
+        self.state_file(".gemini/settings.json", "agent-bridge.py")
+        self.run_in_process()
+        report = read(self.vault, "Profile/controle.md")
+        self.assertIn("🟠 Claude Code ne reçoit plus ton cerveau, alors que tu t'en sers", report)
+        self.assertIn("🟠 OpenCode a été branché à ton cerveau pendant la nuit : il reçoit maintenant tes règles", report)
+        self.assertNotRegex(report, "Gemini|Antigravity")
+        self.assertEqual(self.etat_json()["muets"], ["claude"])   # for the morning, by name
+
+    def test_only_a_script_waiting_for_a_yes_is_a_red_line(self):
+        self.small_vault()
+        self.state_file(".brain-in-a-box/pending/CLAUDE.md", "the new block")
+        self.run_in_process()
+        self.assertEqual(self.etat_json()["alertes"], [])
+        self.state_file(".brain-in-a-box/pending/gbrain-nightly.sh", "the new script")
+        self.run_in_process()
+        self.assertEqual(self.etat_json()["alertes"], [{"niveau": "rouge", "code": "attente_installeur"}])
+
     def tearDown_tmp(self):
         """A fresh sandbox for the next subtest."""
         shutil.rmtree(self.tmp, True)
@@ -1161,7 +1197,7 @@ class SessionStart(unittest.TestCase):
         self.gbrain = os.path.join(self.home, ".gbrain")
         for d in (self.hooks, self.state, self.gbrain):
             os.makedirs(d)
-        for name in ("controle-sessionstart.py", "_langue.py", "_vault_write.py", "_redact.py"):
+        for name in ("controle-sessionstart.py", "_langue.py", "_vault_write.py", "_redact.py", "_agents.py", "_kit.py"):
             shutil.copy(os.path.join(HOOKS, name), self.hooks)
 
     def installed(self, name, hours_ago):
@@ -1185,13 +1221,14 @@ class SessionStart(unittest.TestCase):
         with open(os.path.join(self.gbrain, "last-update.json"), "w", encoding="utf-8") as f:
             json.dump(u, f)
 
-    def hook(self, source="startup", cwd=None, **env):
+    def hook(self, source="startup", cwd=None, agent=None, **env):
         e = dict(isolated_env(self.home), **env)
         for k in ("GBRAIN_HOME", "LC_ALL", "LC_MESSAGES"):
             e.pop(k, None)
         e.setdefault("LANG", "en_US.UTF-8")
         p = subprocess.run([sys.executable, "-I", os.path.join(self.hooks, "controle-sessionstart.py")],
-                           input=json.dumps({"session_id": "s", "source": source}).encode(), env=e,
+                           input=json.dumps({"session_id": "s", "source": source,
+                                             **({"brain_agent": agent} if agent else {})}).encode(), env=e,
                            capture_output=True, timeout=60, cwd=cwd)
         self.assertEqual((p.returncode, p.stderr), (0, b""))
         return json.loads(p.stdout.decode("ascii")) if p.stdout.strip() else None
@@ -1242,6 +1279,76 @@ class SessionStart(unittest.TestCase):
         self.update(status="broken")
         self.assertEqual(self.line(self.hook()), "gbrain ne démarre plus après une mise à jour ratée : relance "
                                                  "l'installation.")
+
+    MUET = ("Gemini CLI ne reçoit plus ton cerveau, alors que tu t'en sers : relance l'installation, puis Gemini CLI. Si "
+            "ça continue, mets-le à jour.")
+    BRANCHE = "OpenCode a été branché à ton cerveau pendant la nuit : il reçoit maintenant tes règles"
+
+    def agents(self, given=5, **etat):
+        """Gemini CLI goes without the brain, last given `given` days ago; a past night wired OpenCode."""
+        for rel, text in {".gemini/settings.json": "agent-bridge.py", ".brain-in-a-box/received/gemini": "",
+                          ".config/opencode/plugins/brain-in-a-box.js": "agent-bridge.py",
+                          ".brain-in-a-box/harness.json": json.dumps({"wired": {
+                              "gemini": {}, "opencode": {"night": "2026-10-10"}, "nobody": {"night": "2026-10-10"}}})}.items():
+            p = os.path.join(self.home, *rel.split("/"))
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(text)
+            os.utime(p, (time.time() - given * 86400,) * 2)
+        self.etat(**{"muets": ["gemini"], "corrections": 0, "a_voir": 0, **etat})
+
+    def another_day(self):
+        p = os.path.join(self.state, "shown.json")
+        with open(p, encoding="utf-8") as f:
+            shown = json.load(f)
+        shown["rouge"] = {k: "2000-01-01" for k in shown["rouge"]}
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(shown, f)
+
+    def test_an_agent_without_the_brain_is_said_once_a_day_until_it_has_it(self):
+        self.agents()
+        out = self.hook()
+        muet, branche = self.line(out).split(" · ")
+        self.assertEqual(muet, self.MUET)
+        self.assertTrue(branche.startswith(self.BRANCHE), branche)
+        self.assertIn("l'entreprise qui fait tourner son modèle les lit aussi", branche)
+        self.assertEqual(out["systemMessage"], self.line(out), "shown even if the agent forgets it")
+        self.assertIsNone(self.hook(), "once a day")
+        for _ in range(2):
+            self.another_day()
+            self.assertEqual(self.line(self.hook()), self.MUET, "what a night wired is told once")
+        self.another_day()
+        self.agents(given=0)
+        self.assertIsNone(self.hook(), "it got the brain since the check")
+
+    def test_what_a_night_wired_is_told_even_days_later_and_again_when_a_night_wires_it_again(self):
+        self.agents(muets=[], secrets_a_changer=1)
+        self.update(status="broken")
+        self.assertNotIn("OpenCode", self.line(self.hook()), "two at most, the red ones first")
+        self.another_day()
+        self.hook()
+        self.assertTrue(self.line(self.hook()).startswith(self.BRANCHE))
+        self.assertIsNone(self.hook())
+        p = os.path.join(self.home, ".brain-in-a-box", "harness.json")
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump({"wired": {"opencode": {"night": "2026-11-20"}}}, f)
+        self.assertTrue(self.line(self.hook()).startswith(self.BRANCHE))
+
+    def test_only_what_is_still_so_is_said_of_an_agent(self):
+        self.agents()
+        self.assertTrue(self.line(self.hook(agent="gemini")).startswith(self.BRANCHE), "Gemini CLI is being given it")
+        os.unlink(os.path.join(self.state, "shown.json"))
+        self.agents(muets=["opencode"])
+        received = os.path.join(self.home, ".brain-in-a-box", "received")
+        shutil.copy2(os.path.join(received, "gemini"), os.path.join(received, "opencode"))   # as long ago
+        self.assertRegex(self.line(self.hook()), "^OpenCode ne reçoit plus[^·]*$", "never both of the same agent")
+        os.unlink(os.path.join(self.state, "shown.json"))
+        self.agents()
+        for rel in (".gemini/settings.json", ".config/opencode/plugins/brain-in-a-box.js"):   # unplugged
+            os.unlink(os.path.join(self.home, *rel.split("/")))
+        self.assertIsNone(self.hook())
+        self.agents(muets=["gone"], secrets_a_changer=1)
+        self.assertRegex(self.line(self.hook()), "^Contrôle du cerveau : un mot de passe", "never silenced by this part")
 
     def test_dead_mans_switches(self):
         os.makedirs(os.path.join(self.home, "DEV", "gbrain", ".git"))
