@@ -1,5 +1,5 @@
-"""Wires Claude Code to the kit: its hooks in ~/.claude/settings.json, and the kit's block in
-~/.claude/CLAUDE.md. For both installers.
+"""Wires Claude Code to the kit: its hooks in ~/.claude/settings.json with the right to read the notes, and
+the kit's block in ~/.claude/CLAUDE.md. For both installers.
 
     python3 -I engine/claude/wire.py [--ps1 <python.exe>] before
     python3 -I engine/claude/wire.py [--ps1 <python.exe>] settings [<before>]
@@ -35,6 +35,9 @@ APP = os.environ.get("BIAB_APP")
 HOOKS = {"UserPromptSubmit": ["correction-detector.py"],
          "Stop": ["session-logger.py", "session-indexer.py", "session-recap.py"],
          "SessionStart": ["gbrain-update-check.py", "controle-sessionstart.py"]}
+# As the kit's instructions write it, and from the PATH. "query" alone: gbrain's other commands write. Not
+# for PowerShell: gbq is gbq.cmd there, and cmd.exe reads its arguments again.
+SEARCH = ["Bash(gbq query:*)", "Bash(~/.local/bin/gbq query:*)"]
 # In a home that is this one: a settings.json brought from another computer names hooks that are not here.
 OURS = re.compile(r"(?:~|\$HOME|\$\{HOME\}|%s)/\.claude/hooks/brain/([\w-]+\.py)\b" % re.escape(H.replace("\\", "/")),
                   re.I if os.name == "nt" else 0)
@@ -47,6 +50,8 @@ TEXT = {
     "wired": ("settings.json: hooks registered", "hooks UserPromptSubmit/Stop/SessionStart cables"),
     "backup": (" (previous version: %s)", " (version d'avant : %s)"),
     "out": ("settings.json: you took out %s, left so (to put back: %s)", "settings.json : tu as retire %s, laisse ainsi (pour remettre : %s)"),
+    "reads": ("Claude Code reads and searches your notes without asking; to write there, it still asks (to undo: /permissions in Claude Code)",
+              "Claude Code lit tes notes sans demander ; pour y ecrire, il demande encore (pour l'enlever : /permissions dans Claude Code)"),
     "elsewhere": ("CLAUDE_CONFIG_DIR is %s: the kit writes in ~/.claude, a Claude Code that uses that other folder does not get the brain",
                   "CLAUDE_CONFIG_DIR vaut %s : le kit ecrit dans .claude, un Claude Code qui utilise cet autre dossier n'a pas le cerveau"),
     "added": ("appended (your existing content preserved)", "ajoute (ton contenu existant preserve)"),
@@ -60,6 +65,7 @@ TEXT = {
     "json": ("is not valid JSON (line %d, column %d: %s)", "n'est pas du JSON valide (ligne %d, colonne %d : %s)"),
     "object": ('is JSON, but not a settings object with a "hooks" object', "n'est pas un objet de reglages avec un objet \"hooks\""),
     "groups": ('has a "hooks"."%s" that is not a list of hook groups', "a un \"hooks\".\"%s\" qui n'est pas une liste de groupes de hooks"),
+    "permissions": ('has "permissions" that are not lists of rules', "a des \"permissions\" qui ne sont pas des listes de regles"),
 }
 
 
@@ -84,6 +90,10 @@ def load():
         if not (isinstance(groups, list) and all(isinstance(g, dict) and isinstance(g.get("hooks", []), list)
                                                  and all(isinstance(h, dict) for h in g.get("hooks", [])) for g in groups)):
             raise Stop("groups", event)
+    rules = d.get("permissions", {})
+    if not isinstance(rules, dict) or not all(isinstance(rules.get(k, []), list) and all(isinstance(r, str) for r in rules.get(k, []))
+                                              for k in ("allow", "deny", "ask")):
+        raise Stop("permissions")
     return raw, d
 
 
@@ -99,7 +109,7 @@ def before():
     if APP or not any(ours(h) for e in HOOKS for g in d.get("hooks", {}).get(e, []) for h in g.get("hooks", [])):
         return []
     known = _files.recorded(H)
-    names = [k[len(SETTINGS) + 1:] for k in known if k.startswith(SETTINGS + "#")]
+    names = [n for e in HOOKS for n in HOOKS[e] if "%s#%s" % (SETTINGS, n) in known]
     if names:
         return names + ([BLOCK] if CLAUDE_MD + "#brain-in-a-box" in known else [])
     # A kit from before these records wired each hook it had put in the folder, and added its block. On
@@ -109,6 +119,41 @@ def before():
         there = [n for n in there if n != "gbrain-update-check.py"]
     _files.record(H, dict.fromkeys(["%s#%s" % (SETTINGS, n) for n in there] + [CLAUDE_MD + "#brain-in-a-box"], ""))
     return there + [BLOCK]
+
+
+def brains():
+    """The person's notes: each folder a session may be told they are in (controle-sessionstart.py), and what a
+    link there leads to: Claude Code looks at both. Never one that holds the whole home folder, keys and all."""
+    home = os.path.join(os.path.realpath(H), "")
+    named = [os.environ.get("BRAIN_DIR", "").strip(), "~/Documents/Brain", "~/Brain"]
+    there = [d for d in (os.path.abspath(os.path.expanduser(n)) for n in named if n)
+             if any(os.path.isdir(os.path.join(d, p)) for p in ("Profile", "Profil"))
+             and not home.startswith(os.path.join(os.path.realpath(d), ""))]
+    # One rule for two spellings on Windows: PowerShell does not read back a file whose keys differ by case alone.
+    return list({os.path.normcase(f): f for d in there for f in (d, os.path.realpath(d))}.values())
+
+
+def whole(folder):
+    """Claude Code's pattern for all of a folder: from the root ("//"), where C:\\ is /c/."""
+    path = os.path.join(folder, "").replace(os.sep, "/")
+    return "Read(/%s**)" % re.sub(r"^([A-Za-z]):", lambda m: "/" + m.group(1).lower(), path)
+
+
+def permit(d, had):
+    """Lets Claude Code read the notes and search them from any folder: what permissions.allow lacks goes in.
+    Nothing that writes: what enters the brain, every agent reads again, so the person sees it first.
+    Returns those rules, none where the person has their own, and the ones they took out."""
+    notes, mine = brains(), d.get("permissions", {})
+    own = " ".join(mine.get("deny", []) + mine.get("ask", []))
+    if APP or not notes or any(name in own for name in ["gbq"] + [os.path.basename(n) or n for n in notes]):
+        return [], []
+    rules = [whole(n) for n in notes] + SEARCH
+    known = _files.recorded(H) if had else {}
+    missing = [r for r in rules if r not in mine.get("allow", [])]
+    out = [r for r in missing if "%s#%s" % (SETTINGS, r) in known]
+    if len(out) < len(missing):
+        d.setdefault("permissions", {}).setdefault("allow", []).extend(r for r in missing if r not in out)
+    return rules, out
 
 
 def settings(had, python):
@@ -151,6 +196,7 @@ def settings(had, python):
         for g in d.get("hooks", {}).get(event, []):
             if g.get("hooks") and all(ours(h) for h in g["hooks"]):
                 g.setdefault("matcher", "")   # Cursor skips a settings.json where no group has one
+    rules, refused = permit(d, had)
     said = [("ok", "there")]
     if json.dumps(d, sort_keys=True) != old:
         bak = _files.keep(SETTINGS, raw) if raw is not None else None
@@ -158,11 +204,14 @@ def settings(had, python):
         said = [("ok", "wired")] + ([("", "backup", bak)] if bak else [])
     _files.record(H, {"%s#%s" % (SETTINGS, n): _files.sha(json.dumps(entry(n), sort_keys=True).encode("utf-8"))
                       for names in HOOKS.values() for n in names})
+    _files.record(H, {"%s#%s" % (SETTINGS, r): _files.sha(r.encode("utf-8")) for r in rules})
+    if rules and not refused:
+        said.append(("ok", "reads"))
     own, orca = os.environ.get("CLAUDE_CONFIG_DIR", ""), os.environ.get("ORCA_CLAUDE_CONFIG_DIR", "")
     # Orca points it at a folder per account, and copies these hooks there itself.
     if own and own != orca and os.path.realpath(os.path.expanduser(own)) != os.path.realpath(os.path.dirname(SETTINGS)):
         said.append(("warn", "elsewhere", own))
-    return said + ([("ok", "out", ", ".join(out))] if out else [])
+    return said + ([("ok", "out", ", ".join(out + refused))] if out + refused else [])
 
 
 def block(had):
@@ -189,7 +238,7 @@ def main(argv):
         if argv[0] == "before":
             print(",".join(before()))
             return 0
-        had = argv[1].split(",") if len(argv) > 1 else []
+        had = [n for n in "".join(argv[1:]).split(",") if n]
         said = settings(had, python) if argv[0] == "settings" else block(had)
     except Stop as e:
         print(("warn " if python else "") + t("stop", SETTINGS, t(*e.args), again()))

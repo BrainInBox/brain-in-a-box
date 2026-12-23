@@ -1974,6 +1974,8 @@ if git -C "$REPO" rev-parse -q --verify origin/master >/dev/null 2>&1 \
   # The night's copies, and the user's Codex seen but not wired, until master says them.
   grep -q 'HOOKS/harness' "$MK/install.sh" || printf '^  ✓ (harness/.*|CLAUDE\\.global\\.template\\.md)$\n' >> "$IX/sm-added"
   grep -q PAS_ENCORE "$MK/engine/hooks/_agents.py" || sed 's/^/^/; s/$/$/' "$IX/codex-seen" >> "$IX/sm-added"
+  # What Claude Code may read without asking, until master gives it.
+  grep -qs '"reads"' "$MK/engine/claude/wire.py" || printf '^  ✓ Claude Code reads and searches your notes without asking.*$\n' >> "$IX/sm-added"
   smmine(){ if [ -s "$IX/sm-added" ]; then grep -Ev -f "$IX/sm-added" "$1"; else cat "$1"; fi; }
   # The kits' folders, and mktemp's names (install.sh hands crontab a file of its own).
   smnorm(){ sed -E -e "s#$MK#<kit>#g" -e "s#$KIT#<kit>#g" -e 's#/tmp\.[A-Za-z0-9]{6,}/#/tmp.<x>/#g' -e 's#\.bak-[0-9]{8}-[0-9]{6}#.bak-<date>#g'; }

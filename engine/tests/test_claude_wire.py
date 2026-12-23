@@ -219,7 +219,8 @@ class Hooks(Home):
 
     def test_a_settings_file_that_does_not_parse_stops_there_untouched(self):
         for text, where in (('{"a": 1,}', "line 1, column"), ("[]", "not a settings object"), ('{"hooks": []}', "not a settings object"),
-                            ('{"hooks": {"Stop": {}}}', '"Stop"')):
+                            ('{"hooks": {"Stop": {}}}', '"Stop"'), ('{"permissions": []}', '"permissions"'),
+                            ('{"permissions": {"allow": "Read"}}', '"permissions"'), ('{"permissions": {"deny": [1]}}', '"permissions"')):
             with self.subTest(text):
                 self.settings.write_text(text, encoding="utf-8")
                 for args in (("before",), ("settings", "")):
@@ -229,6 +230,90 @@ class Hooks(Home):
                 self.assertTrue("NON cables" in said and said.endswith(" lance " + AGAIN[1]), said)
                 self.assertEqual(self.settings.read_text(encoding="utf-8"), text)
         self.assertFalse(self.manifest.exists())
+
+
+class Reading(Home):
+    """What Claude Code may do with the notes without asking."""
+    SEARCH = ["Bash(gbq query:*)", "Bash(~/.local/bin/gbq query:*)"]
+
+    def setUp(self):
+        super().setUp()
+        self.brain = self.home / "Documents" / "Brain"
+        (self.brain / "Profile").mkdir(parents=True)
+
+    def allowed(self):
+        return json.loads(self.settings.read_text(encoding="utf-8")).get("permissions", {}).get("allow", [])
+
+    @staticmethod
+    def whole(folder):
+        path = folder.as_posix()
+        return "Read(/%s/**)" % ("/" + path[0].lower() + path[2:] if WINDOWS else path)
+
+    def test_reading_and_searching_once_and_nothing_that_writes(self):
+        for ps1 in (False, True):
+            with self.subTest(ps1=ps1):
+                self.settings.write_text(json.dumps({"permissions": {"allow": ["Bash(ls:*)"], "defaultMode": "plan"}}), encoding="utf-8")
+                for _ in range(3):
+                    said = self.install(ps1=ps1)
+                    self.assertEqual(json.loads(self.settings.read_text(encoding="utf-8"))["permissions"],
+                                     {"allow": ["Bash(ls:*)", self.whole(self.brain)] + self.SEARCH, "defaultMode": "plan"})
+                    self.assertEqual(len([l for l in said if "/permissions" in l]), 1, said)
+
+    def test_what_the_person_took_out_stays_out(self):
+        self.install()
+        self.change(lambda d: d["permissions"]["allow"].remove(self.SEARCH[0]))
+        for _ in range(2):
+            said = self.install()
+            self.assertEqual(self.allowed(), [self.whole(self.brain), self.SEARCH[1]])
+            self.assertEqual([l.endswith(PUT_BACK[0]) for l in said if self.SEARCH[0] in l], [True], said)
+        self.install(named=True)
+        self.assertIn(self.SEARCH[0], self.allowed())
+
+    def test_an_install_from_before_gets_it_too(self):
+        self.install()
+        self.change(lambda d: d.pop("permissions"))
+        known = json.loads(self.manifest.read_text(encoding="utf-8"))
+        self.manifest.write_text(json.dumps({k: v for k, v in known.items() if "(" not in k.split("#")[-1]}), encoding="utf-8")
+        self.install()
+        self.assertEqual(self.allowed(), [self.whole(self.brain)] + self.SEARCH)
+
+    def test_the_app_s_install_leaves_it_to_the_next_update(self):
+        self.env["BIAB_APP"] = "1"
+        self.install()
+        self.assertEqual(list(json.loads(self.settings.read_text(encoding="utf-8"))), ["hooks"])
+        del self.env["BIAB_APP"]
+        self.install()
+        self.assertEqual(self.allowed(), [self.whole(self.brain)] + self.SEARCH)
+
+    def test_the_person_s_own_rules_about_the_brain_are_enough(self):
+        for own in ({"deny": ["Read(~/Documents/Brain/Private/**)"]}, {"ask": ["Bash(gbq:*)"]}):
+            with self.subTest(own):
+                self.settings.write_text(json.dumps({"permissions": own}), encoding="utf-8")
+                said = self.install()
+                self.assertEqual(json.loads(self.settings.read_text(encoding="utf-8"))["permissions"], own)
+                self.assertFalse([l for l in said if "/permissions" in l], said)
+
+    def test_each_folder_a_session_may_name_never_the_home_itself(self):
+        away = self.home.parent / "away"
+        (away / "Profile").mkdir(parents=True)
+        (self.home / "Profile").mkdir()
+        here = self.whole(self.brain)
+        for chosen, reads in ((str(away), [self.whole(away), here]), ("~/Documents/Brain", [here]), ("~", [here]),
+                              (str(self.brain).lower() if WINDOWS else str(self.brain), [here])):
+            with self.subTest(chosen):
+                self.env["BRAIN_DIR"] = chosen
+                self.install(named=True)
+                self.assertEqual(self.allowed(), reads + self.SEARCH)
+                self.settings.unlink()
+        del self.env["BRAIN_DIR"]
+        (self.brain / "Profile").rmdir()
+        said = self.install(named=True)
+        self.assertEqual((self.allowed(), [l for l in said if "/permissions" in l]), ([], []))
+        if not WINDOWS:   # a link needs a right there
+            self.brain.rmdir()
+            self.brain.symlink_to(away)
+            self.install(named=True)
+            self.assertEqual(self.allowed(), [here, self.whole(away)] + self.SEARCH)
 
 
 class Block(Home):

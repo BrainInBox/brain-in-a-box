@@ -82,10 +82,14 @@ $proofLines = @(if (-not (Get-Content -Raw "$T\master\install.ps1").Contains("en
 $seenLines = @(if (-not (Get-Content -Raw "$T\master\engine\hooks\_agents.py").Contains("PAS_ENCORE")) {
     '^=== Ton cerveau dans les autres agents trouves ici ===$', '^\s*\[!\]\s+.*\bCodex\b.* : vu ici, pas branche : le kit ne sait pas encore le faire$'
 })
+# What Claude Code may read without asking: a line, until master gives it.
+$readLines = @(if (-not (Select-String -Path "$T\master\engine\claude\wire.py" -SimpleMatch '"reads"' -Quiet -ErrorAction SilentlyContinue)) {
+    '^\s*\[OK\] Claude Code lit tes notes sans demander'
+})
 $skillLines = @(foreach ($n in $newSkills) { '^\s*(installed|up to date) +' + [regex]::Escape($n) + '\s*$' })
 $addedLines = @(foreach ($n in @($added | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Where-Object { -not $_.StartsWith("_") -and (Test-Path -LiteralPath "$H\.local\bin\$_.cmd") })) {
     '^\s*\[OK\] ' + [regex]::Escape($n) + ' installe \('
-}) + $skillLines + $proofLines + $seenLines
+}) + $skillLines + $proofLines + $seenLines + $readLines
 # Say puts a blank line before a title. Master backs up every file it replaces and says so ; this change, only
 # those the person had adapted: none here.
 $lines = { param($s) @($s -split "`r?`n" | Where-Object { $_.Trim() -and $_ -notmatch '^\d+ fichier\(s\) remplace\(s\) par leur nouvelle version|^L''ancienne version de chacun est dans ' }) }

@@ -673,6 +673,12 @@ jobs:
           $q = (& "$H\.local\bin\gbq.cmd" query "captured corrections") -join "`n"; $q
           if ($LASTEXITCODE) { throw "gbq.cmd query exited $LASTEXITCODE" }
           if ($q -notmatch '(?i)profile/lessons' -or $q -match '#chunk') { throw 'gbq.cmd query was not answered by gbrain' }
+          # As the kit's instructions write it, where Claude Code has PowerShell alone: the folder also holds gbq
+          # without an extension, for Git Bash.
+          foreach ($sh in 'powershell', 'pwsh') {
+            $q = (& $sh -NoProfile -NonInteractive -Command "~/.local/bin/gbq query 'captured corrections'") -join "`n"
+            if ($q -notmatch '(?i)profile/lessons') { throw "~/.local/bin/gbq query, typed in ${sh}, found no note: $q" }
+          }
           # The onboarding's re-index, verbatim.
           & "$H\.local\bin\gbq.cmd" sync --repo "$H\Documents\Brain" --no-pull --no-embed; if ($LASTEXITCODE) { throw 'gbq.cmd sync failed' }
           & "$H\.local\bin\gbq.cmd" embed --stale --max-usd 0.10; if ($LASTEXITCODE) { throw 'gbq.cmd embed failed on a keyword brain' }
