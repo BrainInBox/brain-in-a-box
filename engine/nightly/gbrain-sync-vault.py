@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Indexes the vault into gbrain, whatever shape the brain has. Run by install.sh
-and by the nightly (gbrain-nightly.sh).
+and by the nightly of every system (gbrain-nightly.sh, windows-nightly.py).
 
 gbrain reads the vault through a source, and which one depends on the brain's age:
 
@@ -15,6 +15,9 @@ gbrain reads the vault through a source, and which one depends on the brain's ag
   copies left in gbrain's folder are soft-deleted (a backup of that folder is kept in
   ~/.brain-in-a-box/backups/), or every note would come up twice in a search.
 
+Before that, gbrain stops owning the vault (disown) and is told to only read it (read_only), unless
+its base is in Postgres (shared).
+
     gbrain-sync-vault.py <vault>
 
 Prints what it decides on "[vault] ..." lines; gbrain's own output passes through.
@@ -22,13 +25,17 @@ Exit code: 0 once the vault is indexed, else the failing step's.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import time
 
 HOME = os.path.expanduser("~")
-GBRAIN = os.path.join(HOME, ".bun", "bin", "gbrain")
+BUN = os.path.join(HOME, ".bun")
+GBRAIN = os.path.join(BUN, "bin", "gbrain")
+if os.name == "nt":
+    GBRAIN = os.path.join(os.environ.get("BUN_INSTALL") or BUN, "bin", "gbrain.exe")
 CONTENT = os.path.join(HOME, ".gbrain", "content")
 BACKUPS = os.path.join(HOME, ".brain-in-a-box", "backups")
 SOURCE_ID = "vault"
@@ -42,6 +49,7 @@ def gbrain(args, capture=False, timeout=600):
     """Runs gbrain. Returns (exit code, stdout, stderr); output is captured only when asked."""
     try:
         p = subprocess.run([GBRAIN] + args, stdin=subprocess.DEVNULL, timeout=timeout,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                            stdout=subprocess.PIPE if capture else None,
                            stderr=subprocess.PIPE if capture else None)
     except subprocess.TimeoutExpired:
@@ -77,6 +85,47 @@ def parse_json(text):
             except ValueError:
                 continue
     raise ValueError("no JSON in gbrain's output")
+
+
+def shared():
+    """Whether gbrain's base is in Postgres, wherever gbrain takes it from. Other computers may use it too:
+    who owns the notes there, and what gbrain does with them, was chosen for all of them."""
+    if any(os.environ.get(name, "").strip() for name in ("GBRAIN_DATABASE_URL", "DATABASE_URL")):
+        return True
+    folder = os.path.join(os.environ.get("GBRAIN_HOME", "").strip() or HOME, ".gbrain")
+    try:
+        with open(os.path.join(folder, ".env"), encoding="utf-8", errors="replace") as f:
+            if re.search(r"^\s*(export\s+)?(GBRAIN_)?DATABASE_URL[ \t]*=[ \t]*['\"]?[^\s'\"]", f.read(), re.M):
+                return True
+    except OSError:
+        pass
+    try:
+        with open(os.path.join(folder, "config.json"), encoding="utf-8-sig") as f:
+            config = json.load(f)
+        return bool(config.get("database_url")) or config.get("engine") == "postgres"
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def disown():
+    """gbrain makes itself the owner of the folders it reads, and marks them with their identity on this
+    disk. Its base lost, or the vault restored or on another computer, it then refuses them for good. The
+    notes are the truth here and gbrain only reads them: so a base that is lost fills itself again."""
+    _, out, _ = gbrain(["sources", "writer", "status", "--json"], capture=True)
+    try:
+        status = parse_json(out)
+        state = status["enabled"] and status["admin_state"]
+    except (ValueError, TypeError, KeyError):
+        return   # a gbrain that never owned anything
+    if not state:
+        return
+    r = gbrain(["sources", "writer", "deactivate", "--admin-intent", "writer_deactivate",
+                "--expected-state", state], capture=True)
+    if r[0] == 0:
+        say("gbrain only reads your notes from now on: if its index is lost, it fills itself again")
+    else:
+        say("gbrain keeps itself the owner of the vault for now: the next run tries again")
+        tell(*r)
 
 
 def sources():
@@ -124,7 +173,7 @@ def slugs(source):
 
 
 def make_default(sid):
-    """Bare commands (import, put, a page the dream cycle writes) go to the vault,
+    """Bare commands (import, put) go to the vault,
     unless sources.default was already set: then it is your choice, kept."""
     rc, out, err = gbrain(["config", "get", "sources.default"], capture=True)
     if rc == 0 or "not found" not in err.lower():
@@ -176,7 +225,11 @@ def main():
     if len(sys.argv) != 2:
         print("usage: gbrain-sync-vault.py <vault>", file=sys.stderr)
         return 2
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")   # Windows' code page has no "→"
     vault = sys.argv[1]
+    ours = not shared()
+    if ours:
+        disown()
     rows = sources()
     if rows is None:
         say("gbrain did not list its sources: syncing the vault as before")
@@ -184,7 +237,8 @@ def main():
     default = next((r for r in rows if r["id"] == "default"), {})
     matching = [r["id"] for r in rows if r.get("local_path") and real(r["local_path"]) == real(vault)]
     if "default" in matching or (default and not default.get("local_path")):
-        read_only("default")
+        if ours:
+            read_only("default")
         return sync(["--repo", vault])  # the vault is the default source: as always
 
     if matching:
@@ -203,7 +257,8 @@ def main():
         say("vault registered as gbrain source '%s'" % SOURCE_ID)
         sid = SOURCE_ID
 
-    read_only(sid)
+    if ours:
+        read_only(sid)
     rc = sync(["--source", sid])
     if rc == 0:
         make_default(sid)

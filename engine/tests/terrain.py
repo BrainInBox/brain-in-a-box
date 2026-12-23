@@ -840,8 +840,8 @@ def kit_files():
     """(name in ~/.claude/hooks/brain, source) of what the installer places next to the hooks."""
     files = [(p.name, p) for p in sorted(SRC_HOOKS.glob("*.py"))]
     nightly = REPO / "engine" / "nightly"
-    names = ["windows-nightly.py"] if WINDOWS else ["gbrain-nightly.sh", "gbrain-lint.sh", "gbrain-selfupdate.sh",
-                                                     "gbrain-sync-vault.py"]
+    names = ["gbrain-sync-vault.py"] + (["windows-nightly.py"] if WINDOWS else
+                                        ["gbrain-nightly.sh", "gbrain-lint.sh", "gbrain-selfupdate.sh"])
     return files + [(n, nightly / n) for n in names]
 
 
@@ -1192,7 +1192,7 @@ def check_rest(t, opts, fresh, query):
     rc, out = run([str(bin_ / ("gbq.cmd" if WINDOWS else "gbq")), "query", "captured corrections"], timeout=300)
     if query:
         t.check(rc == 0 and "lessons" in out.lower(), "gbq query ne trouve pas Profile/lessons.md (code %d)" % rc)
-        # The installer's own proof (engine/bin/brain-verify): a sentence of a note, asked, brings the note back.
+        # The installer's own proof (engine/bin/brain-verify): the notes changed last, asked for, come back.
         t("memoire")
         rc, _ = run([sys.executable, "-I", REPO / "engine" / "bin" / "brain-verify", home / "Documents" / "Brain"], timeout=300)
         t.check(rc == 0, "brain-verify : la mémoire ne rend pas la note demandée (code %d)" % rc)

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """SessionStart: one line when something needs the person, nothing otherwise, then the brain.
 
-The night's line. Reads four state files: etat.json, written by controle.py, and
+The night's line. Reads five state files: etat.json, written by controle.py, and
 sauvegarde.json, written by vault_backup.py, in ~/.brain-in-a-box/controle (or
-$BRAIN_CONTROLE_DIR), last-update.json, written by gbrain_update.py in ~/.gbrain (or
-$GBRAIN_HOME/.gbrain), and daily-reflection.state.json, in ~/.claude/logs. Never the
+$BRAIN_CONTROLE_DIR), search.json, written by brain-verify in ~/.brain-in-a-box,
+last-update.json, written by gbrain_update.py in ~/.gbrain (or $GBRAIN_HOME/.gbrain), and
+daily-reflection.state.json, in ~/.claude/logs. Never the
 network, never Claude. The line is made of fixed sentences with numbers, dates, checked
 version strings and the names of two files at most in them: no text from a note, nor from
 Claude, can reach the session through it. What the night check fixed or found is for
@@ -288,6 +289,17 @@ def backup_lines(known, told):
     return reds
 
 
+def search_lines(proof):
+    """The red from search.json, from the second bad night in a row on: one night proves little."""
+    n = num((proof or {}).get("nights"))
+    by_meaning = "La recherche par le sens est en panne depuis %d nuits : %s. Celle par les mots marche"
+    said = {"notes": "La recherche ne retrouve plus tes dernières notes, depuis %d nuits" % n,
+            "key": by_meaning % (n, "Voyage refuse ta clé"),
+            "service": by_meaning % (n, "Voyage ne répond pas, ou ton crédit est épuisé"),
+            "gbrain": by_meaning % (n, "le problème vient de gbrain")}.get((proof or {}).get("down"))
+    return [("search", said + " — tape /controle recherche.")] if said and n > 1 else []
+
+
 def due(key, last, now):
     """Whether a red one may be said again: the next day, a week later for the lack of a copy."""
     last = parsed(last, "%Y-%m-%d")
@@ -413,6 +425,7 @@ def check_part(home, held):
 
     reds = backup_lines(backup, num(shown.get("partis"))) + check_lines(etat, now, home, told)
     reds += (quietly(summary_lines, home, now) or []) + update_lines(info, datetime.now(timezone.utc))
+    reds += search_lines(quietly(read_json, os.path.join(home, ".brain-in-a-box", "search.json")))
     if held:
         reds.append(("lecon", "Une de tes leçons n'a pas l'air de venir de toi : je l'ai mise de côté, tes agents ne la "
                               "suivent pas. Dis-moi “montre-la-moi” pour la garder ou l'effacer." if held == 1 else

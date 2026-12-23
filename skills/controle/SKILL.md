@@ -1,7 +1,7 @@
 ---
 name: controle
-description: The brain's night check (notes vault + gbrain memory) - what it fixed by itself last night, what needs the user's opinion, whether gbrain is up to date, and undoing one fix or a whole night. Use when the user types /controle, says "contrôle mon cerveau", "vérifie mes notes", "qu'est-ce que le contrôle a fait", "annule le contrôle (de cette nuit)", "c'est un faux positif", "gbrain est à jour ?", "pourquoi gbrain n'est pas à jour", "regroupe mes leçons", "enlève la clé de ce fichier", "laisse-le dehors", "montre-moi la leçon mise de côté", "rends mon cerveau privé", "remets la version d'avant", "répare la sauvegarde", "réunis les deux versions", "mets mes notes à l'abri", "regarde pourquoi" about the summary of their day, "check my brain", "undo last night's check", or when the first line of the session mentions the night check.
-allowed-tools: Bash(~/.local/bin/controle statut), Bash(~/.local/bin/controle essai), Bash(~/.local/bin/controle maintenant), Bash(~/.local/bin/controle gbrain), Bash(~/.local/bin/controle lecons)
+description: The brain's night check (notes vault + gbrain memory) - what it fixed by itself last night, what needs the user's opinion, whether gbrain is up to date, and undoing one fix or a whole night. Use when the user types /controle, says "contrôle mon cerveau", "vérifie mes notes", "qu'est-ce que le contrôle a fait", "annule le contrôle (de cette nuit)", "c'est un faux positif", "gbrain est à jour ?", "pourquoi gbrain n'est pas à jour", "répare la recherche", "regroupe mes leçons", "enlève la clé de ce fichier", "laisse-le dehors", "montre-moi la leçon mise de côté", "rends mon cerveau privé", "remets la version d'avant", "répare la sauvegarde", "réunis les deux versions", "mets mes notes à l'abri", "regarde pourquoi" about the summary of their day, "check my brain", "undo last night's check", or when the first line of the session mentions the night check.
+allowed-tools: Bash(~/.local/bin/controle statut), Bash(~/.local/bin/controle essai), Bash(~/.local/bin/controle maintenant), Bash(~/.local/bin/controle gbrain), Bash(~/.local/bin/controle recherche), Bash(~/.local/bin/controle lecons)
 ---
 
 # Contrôle - the night check of the brain
@@ -34,6 +34,7 @@ in 3 short lines. The script is the only one that fixes: never edit a note yours
 | gbrain's version, delay, blocked versions | `~/.local/bin/controle gbrain` |
 | to update gbrain now (same 7-day rule) | `~/.local/bin/controle gbrain maintenant`, in the background: it can take 45 minutes |
 | to retry gbrain updates after 3 failures paused them | `~/.local/bin/controle gbrain reprendre`, in the background |
+| the search repaired (/controle recherche) | `~/.local/bin/controle recherche` (up to 2 minutes), then do with them what its last line says. A new key is pasted in their terminal, never in the chat |
 | they looked at a file the backup left out: no key in it | `~/.local/bin/controle pas-une-cle "<FILE>"` (its path in the brain). It names the lines of several values: show them all, and add `--toutes` only after a yes |
 | they read a lesson held back: it is theirs | `~/.local/bin/controle garder-lecon <ID>` |
 | to group lessons into rules | see "Lessons" below |
