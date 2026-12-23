@@ -107,6 +107,48 @@ class Bridge(Home):
                 self.assertIn("Le fichier export.csv contient une clé",
                               json.dumps(self.ask(agent, payload), ensure_ascii=False))
 
+    @unittest.skipIf(WINDOWS, "Windows' own scheduler catches up")
+    def test_any_agent_starts_the_night_that_was_missed(self):
+        hooks, started = self.home / "hooks", self.home / "started"
+        shutil.copytree(ENGINE / "hooks", hooks)
+        night = hooks / "gbrain-nightly.sh"
+        night.write_text("# nuit.lock\necho x >> '%s'\n" % started, encoding="utf-8")
+        os.utime(night, (0, 0))
+        r = self.run_py(hooks / "agent-bridge.py", "--agent", "opencode",
+                        stdin=json.dumps({"session_id": "s1", "prompt": "bonjour", "cwd": "/srv/x", "start": True}))
+        self.assertIn(MARK, r.stdout.decode("utf-8"))
+        limit = time.time() + 20
+        while not started.exists() and time.time() < limit:
+            time.sleep(0.05)
+        self.assertTrue(started.exists())
+
+    def test_the_first_session_sends_what_the_night_could_not(self):
+        hooks, state, sent = self.home / "hooks", self.home / ".brain-in-a-box" / "controle", self.home / "sent"
+        shutil.copytree(ENGINE / "hooks", hooks)
+        if not WINDOWS:   # a program of the night's own there, and none beside the hooks
+            (hooks / "gbrain-nightly.sh").write_text("# nuit.lock\n", encoding="utf-8")
+        (hooks / "controle.py").write_text(
+            "import sys\nwith open(%r, 'a') as f:\n    f.write(' '.join(sys.argv[1:]))\n" % str(sent), encoding="utf-8")
+        state.mkdir(parents=True)
+
+        def session(known, **env):
+            """Whether something was started, by this session or the one before."""
+            (state / "sauvegarde.json").write_text(json.dumps(known), encoding="utf-8")
+            r = self.run_py(hooks / "gbrain-update-check.py", stdin="{}", **env)
+            self.assertEqual((r.returncode, r.stdout, r.stderr), (0, b"", b""))
+            return (state / "rattrapage").exists()
+        late = {"souci": None, "retard": "2026-12-01"}
+        self.assertFalse(session({"souci": None}), "all was sent")
+        self.assertFalse(session(dict(late, souci="fusion")), "two versions wait for the person")
+        self.assertFalse(session(late, BRAIN_HEADLESS="1"))
+        self.assertTrue(session(late))
+        session(late)
+        limit = time.time() + 20
+        while not (sent.exists() and sent.read_text()) and time.time() < limit:
+            time.sleep(0.05)
+        time.sleep(0.5)
+        self.assertEqual(sent.read_text(), "sauvegarde", "once a night")
+
     def test_silent_without_a_person_and_on_anything_unexpected(self):
         whole = {"session_id": "s1", "prompt": WRONG, "cwd": "/srv/x", "start": True}
         self.assertEqual(self.ask("hermes", whole, BRAIN_HEADLESS="1"), {})

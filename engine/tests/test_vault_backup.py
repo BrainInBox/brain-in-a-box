@@ -62,9 +62,9 @@ class Bench(unittest.TestCase):
         self.assertNotIn(KEY, out)
         return p.returncode, out
 
-    def night(self):
+    def night(self, vault=None):
         """What the night prints, and what it leaves for the morning."""
-        code, out = self.program("vault_backup.py", self.vault, "--wait", "0")
+        code, out = self.program("vault_backup.py", vault or self.vault, "--wait", "0")
         self.assertEqual(code, 0, out)
         with open(os.path.join(self.state, "sauvegarde.json"), encoding="utf-8") as f:
             return out, json.load(f)
@@ -158,6 +158,19 @@ class Night(Bench):
         self.assertEqual((code, "2 valeurs" in out), (0, True), out)
         self.assertEqual((self.night()[1]["ecartes"], self.saved()), ([], ["doc.md", "team.csv"]))
 
+    def test_a_file_their_gitignore_names_is_no_longer_told_about(self):
+        names = ["Comptes [moi].csv", "autres.csv"]
+        write(self.vault, "a.md", "# A\n")   # a vault without a note is not looked at
+        for text in ("site,password\n", "site,password\nx,%s\n" % vault_piege.fake_secrets()["password"]):
+            for name in names:
+                write(self.vault, name, text)
+            known = self.night()[1]
+        self.assertEqual(sorted(known["ecartes"]), names)
+        write(self.vault, ".gitignore", "/Comptes \\[moi\\].csv\n")
+        self.assertEqual(self.night()[1]["ecartes"], ["autres.csv"])
+        for name in names:   # git had them already: it goes on reading them
+            self.assertEqual(git(self.origin, "show", "main:" + name).stdout, b"site,password\n", name)
+
     def test_a_key_git_already_has_is_found_once_it_can_leave(self):
         git(self.vault, "remote", "remove", "origin")
         write(self.vault, "old.md", LINE)
@@ -190,15 +203,19 @@ class Night(Bench):
         os.rename(self.origin, self.origin + "-away")
         self.assertEqual(self.night()[1]["partis"], ["a.md", "b.md"])
 
-    def test_the_first_of_the_nights_that_sent_nothing(self):
+    def test_since_when_something_waits_to_be_sent(self):
         write(self.vault, "a.md", "# A\n")
         self.assertNotIn("retard", self.night()[1])
         os.rename(self.origin, self.origin + "-away")
+        self.assertNotIn("retard", self.night()[1], "origin has it all")
+        write(self.vault, "b.md", "# B\n")
         self.assertRegex(self.night()[1]["retard"], r"^\d{4}-\d\d-\d\d$")
         self.known(retard="2026-10-14")
         self.assertEqual(self.night()[1]["retard"], "2026-10-14")
         os.rename(self.origin + "-away", self.origin)
         self.assertNotIn("retard", self.night()[1])
+        self.assertEqual(self.saved(), ["a.md", "b.md"])
+        write(self.vault, "c.md", "# C\n")
         self.program("vault_backup.py", self.vault, "--no-network")
         self.assertIn("retard", self.known())
         git(self.vault, "remote", "remove", "origin")
@@ -206,12 +223,14 @@ class Night(Bench):
 
     def test_a_vault_without_a_repository_of_its_own(self):
         write(self.vault, "a.md", "# A\n")
-        known = self.night()[1]
+        self.night()
+        known = self.known(ailleurs=True)
         self.program("vault_backup.py", self.vault, "--git", os.path.join(self.tmp, "no git here"))
-        self.assertEqual(self.known(), known, "it has one, git is what is missing")
+        self.assertEqual(self.known(), dict(known, souci="pas_enregistre"), "it has one, git is what is missing")
         os.rename(os.path.join(self.vault, ".git"), os.path.join(self.tmp, "git-away"))
         write(self.vault, "b.md", "# B\n")
-        self.assertEqual(self.night()[1]["depot"], "aucun")
+        known = self.night()[1]
+        self.assertEqual((known["depot"], known["ailleurs"], known.get("souci")), ("aucun", True, None))
         init_repo(self.tmp)
         self.assertEqual(self.night()[1]["depot"], "plus-grand")
         self.assertEqual(git(self.tmp, "ls-files").stdout + git(self.tmp, "for-each-ref").stdout, b"", "left as it was")
@@ -245,6 +264,154 @@ class Night(Bench):
         self.assertEqual((code, out.split()[-1]), (0, ".env"))
         self.assertEqual(git(self.vault, "ls-files").stdout, b"a.md\n")
         self.assertEqual(self.program("_sans_secret.py", os.path.join(self.tmp, "home"), "x")[0], 1, "not a repository")
+
+
+class Trouble(Bench):
+    """What the night could not do is left for the morning, and done as soon as it can be."""
+
+    def setUp(self):
+        super().setUp()
+        write(self.vault, "a.md", "# A\n")
+        self.assertIsNone(self.night()[1]["souci"])
+
+    def head(self):
+        return git(self.vault, "rev-parse", "HEAD").stdout
+
+    def test_two_versions_left_half_way(self):
+        git(self.vault, "checkout", "-q", "-b", "phone")
+        write(self.vault, "a.md", "# A, on the phone\n")
+        commit_all(self.vault)
+        git(self.vault, "checkout", "-q", "main")
+        write(self.vault, "a.md", "# A, here\n")
+        commit_all(self.vault)
+        git(self.vault, "merge", "-q", "phone", check=False)
+        write(self.vault, "b.md", "# B\n")
+        head = self.head()
+        self.assertEqual((self.night()[1]["souci"], self.head()), ("fusion", head))
+        write(self.vault, "a.md", "# A, both\n")
+        commit_all(self.vault)
+        self.assertEqual((self.night()[1]["souci"], self.saved()), (None, ["a.md", "b.md"]))
+
+    def test_a_commit_refused(self):
+        refuses = write(self.vault, ".git/hooks/pre-commit", "#!/bin/sh\nexit 1\n")
+        os.chmod(refuses, 0o755)
+        write(self.vault, "b.md", "# B\n")
+        head = self.head()
+        self.assertEqual((self.night()[1]["souci"], self.head()), ("pas_enregistre", head))
+        os.unlink(refuses)
+        self.assertEqual((self.night()[1]["souci"], self.saved()), (None, ["a.md", "b.md"]))
+
+    def test_a_person_who_signs_their_commits(self):
+        git(self.vault, "config", "commit.gpgsign", "true")
+        git(self.vault, "config", "gpg.program", os.path.join(self.tmp, "nobody to unlock the key"))
+        write(self.vault, "b.md", "# B\n")
+        self.assertEqual((self.night()[1]["souci"], self.saved()), (None, ["a.md", "b.md"]))
+
+    def test_what_git_cannot_read_does_not_stop_the_rest(self):
+        init_repo(os.path.join(self.vault, "clone"))   # without a commit, git refuses it
+        write(self.vault, "b.md", "# B\n")
+        self.assertEqual((self.night()[1]["souci"], self.saved()), ("pas_enregistre", ["a.md", "b.md"]))
+
+    def test_a_vault_whose_notes_are_gone_is_not_saved_so(self):
+        os.rename(os.path.join(self.vault, "a.md"), os.path.join(self.tmp, "a.md"))
+        head = self.head()
+        self.night()
+        self.assertEqual((self.head(), self.saved()), (head, ["a.md"]))
+
+    def test_notes_that_are_only_here(self):
+        self.assertTrue(self.night()[1]["copie"])
+        git(self.vault, "remote", "remove", "origin")
+        self.assertFalse(self.night()[1]["copie"])
+        code, out = self.program("controle.py", "sauvegarde", "--copie-ailleurs", "--brain", self.vault)
+        self.assertEqual(code, 0, out)
+        self.assertTrue(self.night()[1]["copie"], "they say they have one")
+
+
+class TwoMachines(Bench):
+    MEMORY = "# Memory\n\n<!-- LINT:BEGIN -->\n> lint %s\n<!-- LINT:END -->\n\n## Recent context\n\n%s### 2026-10-14\n- x\n"
+
+    def setUp(self):
+        super().setUp()
+        self.day(self.vault, "")
+        self.night()
+        self.other = os.path.join(self.tmp, "other machine")
+        git(self.tmp, "clone", "-q", "-b", "main", "-c", "core.autocrlf=false", self.origin, self.other)
+
+    def day(self, vault, name):
+        """A day of work on one machine: a note of its own, and what the kit writes in the same files on each."""
+        write(vault, "Profile/lessons.md", "# Lessons\n\n- **old** -> rule: x\n" + (
+            name and "- **from %s** -> rule: y\n" % name))
+        write(vault, "Profile/memory.md", self.MEMORY % (name, name and "### 2026-10-15\n- from %s\n\n" % name))
+        write(vault, "Profile/controle.md", "# Report\n\nfrom %s\n" % name)
+        if name:
+            write(vault, "Projets/%s.md" % name, "# from %s\n" % name)
+            write(vault, "Journal/2026-10-15.md", "# 2026-10-15 — Daily\n\n## Sessions\n\n- **09:00**\n  - from %s\n" % name)
+
+    def read(self, vault, rel):
+        with open(os.path.join(vault, *rel.split("/")), encoding="utf-8") as f:
+            return f.read()
+
+    def test_the_notes_of_both_end_up_on_both(self):
+        self.day(self.vault, "here")
+        self.day(self.other, "there")
+        for vault in (self.vault, self.other, self.vault):
+            self.assertIsNone(self.night(vault)[1]["souci"])
+        self.assertEqual(tree(self.vault), tree(self.other))
+        self.assertIn("Projets/here.md", tree(self.vault))
+        self.assertIn("Projets/there.md", tree(self.vault))
+        for rel in ("Profile/lessons.md", "Profile/memory.md", "Journal/2026-10-15.md"):
+            text = self.read(self.vault, rel)
+            self.assertIn("from here", text, rel)
+            self.assertIn("from there", text, rel)
+            self.assertNotIn("<<<<", text, rel)
+        self.assertEqual(self.read(self.vault, "Profile/controle.md"), "# Report\n\nfrom there\n")
+
+    def test_a_note_changed_on_both_waits_for_the_person(self):
+        for vault, text in ((self.vault, "# Plan, here\n"), (self.other, "# Plan, there\n")):
+            write(vault, "Plan.md", text)
+        write(self.other, "acces.env", LINE)
+        self.assertIsNone(self.night()[1]["souci"])
+        sent, before = git(self.origin, "rev-parse", "main").stdout, tree(self.other)
+        for _ in range(2):
+            self.assertEqual(self.night(self.other)[1]["souci"], "fusion")
+            self.assertEqual(git(self.origin, "rev-parse", "main").stdout, sent)
+            self.assertEqual(tree(self.other), before, "both versions as they were, the file with a key too")
+        self.assertEqual(git(self.other, "show", "HEAD:Plan.md").stdout, b"# Plan, there\n", "still saved here")
+        git(self.other, "merge", "-q", "origin/main", check=False)
+        write(self.other, "Plan.md", "# Plan, both\n")
+        git(self.other, "add", "Plan.md")
+        git(self.other, "commit", "-q", "-m", "both")
+        self.assertIsNone(self.night(self.other)[1]["souci"])
+        self.assertEqual(git(self.origin, "show", "main:Plan.md").stdout, b"# Plan, both\n")
+
+    def test_a_file_kept_out_of_git_here_is_not_replaced(self):
+        theirs = [".env", "Comptes.md"]
+        write(self.vault, ".gitignore", ".env\n.obsidian/\nComptes.md\n")
+        for name in theirs + [".obsidian/app.json"]:
+            write(self.vault, name, "here\n")
+            write(self.other, name, "there\n")
+        self.night(self.other)
+        before = tree(self.vault)
+        out, known = self.night()
+        self.assertEqual((known["souci"], tree(self.vault)), ("fusion", before))
+        self.assertIn("would replace it: .env, Comptes.md\n", out.replace("\r", ""))
+        for name in theirs:
+            os.rename(os.path.join(self.vault, name), os.path.join(self.tmp, name))
+        self.assertIsNone(self.night()[1]["souci"], "what Obsidian writes again stops nothing")
+        self.assertEqual([self.read(self.vault, name) for name in theirs], ["there\n"] * 2)
+
+    def test_a_brain_begun_apart_waits_for_the_person(self):
+        apart = os.path.join(self.tmp, "begun apart")
+        init_repo(apart)
+        git(apart, "remote", "add", "origin", self.origin)
+        for name, text in ((".gitignore", "Comptes.md\n"), ("Comptes.md", "here\n"), ("a.md", "# A\n")):
+            write(apart, name, text)
+        write(self.vault, "Comptes.md", "there\n")
+        self.night()
+        before = tree(apart)
+        out, known = self.night(apart)
+        self.assertEqual((known["souci"], tree(apart)), ("fusion", before))
+        self.assertIn("would replace it: Comptes.md\n", out.replace("\r", ""), "said before anyone joins them by hand")
 
 
 class Site(http.server.SimpleHTTPRequestHandler):

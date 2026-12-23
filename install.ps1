@@ -1272,6 +1272,12 @@ os.replace(p + ".tmp", p)
     } elseif ((Invoke-Logged $gb @("sources", "add", "vault", "--path", $BrainDir, "--federated")) -eq 0) {
         Ok "vault enregistre comme source"
     } else { Warn "gbrain sources add a echoue (details : $LOG)"; return $false }
+    # gbrain lit les notes sans jamais y ecrire, et ne paie pas d'IA pour des avis que personne n'a demandes :
+    # voir gbrain-sync-vault.py.
+    foreach ($a in @("sources", "mirror-readonly", "vault"), @("config", "set", "cycle.lint_fix", "false"),
+                   @("config", "set", "cycle.propose_takes.enabled", "false")) {
+        $null = Invoke-Logged $gb $a
+    }
     Write-Host "  ... cerveau : indexation du vault"
     if ((Invoke-Logged $gb @("sync", "--source", "vault", "--no-pull", "--no-embed")) -ne 0) { Warn "gbrain sync a echoue (details : $LOG)"; return $false }
     Ok "vault indexe"

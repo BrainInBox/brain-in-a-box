@@ -30,7 +30,8 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _redact import _is_example, find_secrets  # noqa: E402
 
-IDENT = ["-c", "user.email=brain@local", "-c", "user.name=brain"]
+# Not signed: at night nobody is there to unlock the person's key.
+IDENT = ["-c", "user.email=brain@local", "-c", "user.name=brain", "-c", "commit.gpgsign=false"]
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 READ_MAX = 20_000_000  # bytes; of a bigger file, its beginning
 LONG = 1800            # seconds: the first "git add" of a vault reads every file
@@ -71,6 +72,7 @@ class Git:
 
     def __init__(self, binary, cwd):
         self.binary, self.cwd = binary, str(cwd)
+        self.missed = False   # whether the last stage() met files git cannot read
 
     def run(self, *args, data=None, timeout=60):
         env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", GIT_LITERAL_PATHSPECS="1",
@@ -89,6 +91,17 @@ class Git:
         if paths:
             args += ["--"] + list(paths)
         return self.ok(*args, data=message.encode("utf-8"))
+
+
+def unfinished(git):
+    """The "fusion" or the "rebase" git waits for someone to finish, else None. Nothing is saved meanwhile: a note
+    that holds two versions and git's marks between them would pass for a finished one."""
+    folder = (git.text("rev-parse", "--absolute-git-dir") or "").strip()
+    for cause, marks in (("fusion", ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD")),
+                         ("rebase", ("rebase-merge", "rebase-apply"))):
+        if folder and any(os.path.exists(os.path.join(folder, mark)) for mark in marks):
+            return cause
+    return None
 
 
 def state_dir():
@@ -193,10 +206,14 @@ def with_a_key(git, entries, state):
 def stage(git, state, *paths):
     """Stages every change (of these files, else of the whole vault) but the files that hold a key, left in the
     index as they were. Returns those files, or None when it could not look: nothing is staged then."""
-    rc, _, err = git.run("-c", "core.safecrlf=false", "add", *(("--",) + paths if paths else ("-A",)), timeout=LONG)
+    rc, _, err = git.run("-c", "core.safecrlf=false", "add", "--ignore-errors",
+                         *(("--",) + paths if paths else ("-A",)), timeout=LONG)
+    git.missed, said = rc == 1, err.decode("utf-8", "replace").strip()[-300:]
     try:
-        if rc:
-            raise OSError(err.decode("utf-8", "replace").strip()[-300:])
+        if git.missed:
+            print("[git] some files are not saved, git cannot read them: %s" % said)
+        elif rc:
+            raise OSError(said)
         found = with_a_key(git, changed(git, "diff", "--cached", "--", *paths), state)
         if found and not git.ok("update-index", "-z", "--index-info",
                                 data=b"".join(b"%s\t%s\0" % (before, path) for before, _, _, path in found)):
@@ -208,9 +225,25 @@ def stage(git, state, *paths):
     return [os.fsdecode(path) for _, _, _, path in found]
 
 
+def ignored(git, names, *how):
+    """Those of these files that .gitignore keeps out of git, as bytes. check-ignore refuses GIT_LITERAL_PATHSPECS."""
+    out = git.run("--no-literal-pathspecs", "check-ignore", "-z", "--stdin", *how, data=b"\0".join(names))[1]
+    return set(out.split(b"\0")[:-1])
+
+
+def to_tell(git, left_out):
+    """Of the files left out, those to tell the person about: the ones their .gitignore names stay out for good.
+    Git goes on reading those of them it already has."""
+    for_good = ignored(git, map(os.fsencode, left_out), "--no-index")
+    return [f for f in left_out if os.fsencode(f) not in for_good]
+
+
 def save(git, message, state=None):
     """Commits every change of the vault but the files that hold a key. Returns those files, or None when the
     vault is not saved."""
+    if unfinished(git):
+        print("[git] a merge or a rebase waits to be finished: nothing saved")
+        return None
     left_out = stage(git, state or state_dir())
     if left_out is None or git.ok("diff", "--cached", "--quiet") and git.ok("rev-parse", "-q", "--verify", "HEAD"):
         return left_out

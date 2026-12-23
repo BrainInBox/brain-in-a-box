@@ -10,6 +10,7 @@ rest in Profile/controle.md for the user to look at.
     controle.py secret-change S1-...          the user changed that secret: stop saying so
     controle.py pas-une-cle FILE [--toutes]   no key in that file, the user says: back it up
     controle.py garder-lecon ID               a line held back from the agents is theirs, the user says
+    controle.py sauvegarde [--copie-ailleurs] the night's backup, now (vault_backup.py)
     controle.py statut | pause | reprendre | lecons
     controle.py gbrain [maintenant|reprendre]
 
@@ -38,7 +39,7 @@ import _sans_secret as last_look  # noqa: E402
 from _headless_claude import which  # noqa: E402
 from _lecon_sure import held_back, lessons  # noqa: E402
 from _sans_secret import IDENT, NO_WINDOW, Git  # noqa: E402
-from _vault_write import brain_or_default, clean_item, profile_dir  # noqa: E402
+from _vault_write import brain_or_default, clean_item, has_notes, profile_dir  # noqa: E402
 
 ENV_HELP = """environment (all optional):
   BRAIN_DIR            the vault (default ~/Documents/Brain); --brain wins
@@ -349,10 +350,9 @@ def preflight(vault, git):
     gitdir = (git.text("rev-parse", "--absolute-git-dir") or "").strip()
     if not gitdir:
         return "pas_de_git"
-    if any(os.path.exists(os.path.join(gitdir, f)) for f in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD")):
-        return "fusion"
-    if any(os.path.exists(os.path.join(gitdir, f)) for f in ("rebase-merge", "rebase-apply")):
-        return "rebase"
+    waiting = last_look.unfinished(git)
+    if waiting:
+        return waiting
     lock = os.path.join(gitdir, "index.lock")
     if os.path.exists(lock):
         return "occupe" if time.time() - os.path.getmtime(lock) < EDIT_GUARD else "verrou_git"
@@ -580,7 +580,7 @@ class Run:
     # ---- main flow
 
     def execute(self):
-        if not self.vault.is_dir():
+        if not has_notes(self.vault):   # nothing was checked: not a success
             self.alert("rouge", "vault_absent")
             return self.finish(scan=None)
         profile = profile_dir(self.vault)
@@ -683,7 +683,7 @@ class Run:
         if left_out is None:
             return False
         self.left_out = {rules.nfc(f) for f in left_out}
-        self.points += [("secret_ecarte", f, None) for f in left_out]
+        self.points += [("secret_ecarte", f, None) for f in last_look.to_tell(self.git, left_out)]
         if self.git.ok("diff", "--cached", "--quiet"):
             return True
         day = self.today.isoformat()
@@ -1133,7 +1133,8 @@ class Run:
         for p in change.writes:
             if p == rel or rules.nfc(p) in self.tracked:
                 continue
-            if os.path.lexists(os.path.join(str(self.vault), *p.split("/"))) or self.git.ok("check-ignore", "-q", "--", p):
+            if os.path.lexists(os.path.join(str(self.vault), *p.split("/"))) \
+                    or last_look.ignored(self.git, [os.fsencode(p)]):
                 return self.skip(t, rel, "hors_git")
         if self.write_change(t, aid, note, change, current, commit=True):
             for p in set(change.writes) | set(change.deletes):
@@ -1711,8 +1712,8 @@ class Undo:
         if self.undone(aid):
             self.say("La correction %s est déjà annulée." % aid)
             return 0
-        warning = ("Attention : le secret remis dans la note sera enregistré dans l'historique du cerveau et "
-                   "sauvegardé en ligne à la prochaine nuit.")
+        warning = ("Attention : le secret remis dans la note sera enregistré dans l'historique du cerveau, et partira "
+                   "la nuit prochaine avec la sauvegarde en ligne, s'il y en a une.")
         rel = q["chemin"]
         if self.essai:
             self.say("Je remettrais %d ligne%s de %s telles qu'elles étaient. %s" % (
@@ -1999,6 +2000,16 @@ def cmd_keep_lesson(opts):
     return 0
 
 
+def cmd_backup(opts):
+    """The night's backup, now: what stops it, or that it works again. Not while a check writes in the notes: the
+    first session may have just started last night's."""
+    import vault_backup
+    os.environ["BRAIN_CONTROLE_DIR"] = str(state_dir(opts))
+    args = [str(vault_dir(opts)), "--wait", "0"] + (["--git", opts.git] if opts.git else [])
+    args += ["--copied-elsewhere"] if opts.copie_ailleurs else []
+    return with_lock(opts, lambda: vault_backup.main(args))
+
+
 def cmd_gbrain(opts):
     info = read_json(gbrain_dir() / "last-update.json", {})
     state = read_json(gbrain_dir() / "update-state.json", {})
@@ -2069,10 +2080,14 @@ def parser():
     p.add_argument("--nuit", help="run id of the night to undo")
     p.add_argument("--essai", action="store_true", help="show what would be undone")
     p.add_argument("--remettre-le-secret", action="store_true",
-                   help="puts a masked secret (S1-...) back in its note: it then goes to git and the online backup")
+                   help="puts a masked secret (S1-...) back in its note: it then goes to git, and to the online backup "
+                        "if there is one")
     for name, text in (("statut", "last check"), ("pause", "report only from now on"),
                        ("reprendre", "fix again"), ("lecons", "where lessons.md is, its size")):
         sub.add_parser(name, parents=[common], help=text)
+    p = sub.add_parser("sauvegarde", parents=[common], help="the night's backup, now: what stops it, or that it works")
+    p.add_argument("--copie-ailleurs", action="store_true",
+                   help="the user has a copy of the notes elsewhere, or wants none: stop saying there is none")
     p = sub.add_parser("secret-change", parents=[common], help="the user changed a secret git already had (S1-...)")
     p.add_argument("cible", nargs="?")
     p = sub.add_parser("pas-une-cle", parents=[common], help="a file left out of the backup holds no key: back it up")
@@ -2104,6 +2119,8 @@ def main(argv=None):
         return cmd_pause(opts, opts.cmd == "pause")
     if opts.cmd == "lecons":
         return cmd_lessons(opts)
+    if opts.cmd == "sauvegarde":
+        return cmd_backup(opts)
     if opts.cmd == "secret-change":
         return cmd_secret_changed(opts)
     if opts.cmd == "pas-une-cle":

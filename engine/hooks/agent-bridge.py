@@ -6,7 +6,7 @@ and Antigravity. Each has its own way to call a hook; this turns it into the kit
 
 What a session gets, from the same scripts as Claude Code's:
 - when it starts, where the brain is, how to search it, the language to speak and the latest lessons
-  (controle-sessionstart.py);
+  (controle-sessionstart.py), and the night's work, when it was missed (gbrain-update-check.py);
 - on a message that corrects the agent, the reminder to write the rule down (correction-detector.py).
 What the brain gets: one block per session in the day's journal (its first message, its folder).
 
@@ -63,6 +63,7 @@ def brain(cwd, source="startup"):
     text = hook("controle-sessionstart", {"source": source}, cwd)
     if not text:
         return ""
+    hook("gbrain-update-check", {}, cwd)
     from _vault_write import brain_or_default, profile_dir
     home = os.path.expanduser("~")
     gbq = os.path.join(home, ".local", "bin", "gbq.cmd" if os.name == "nt" else "gbq")

@@ -1133,14 +1133,15 @@ class UpgradeOnAMonday(unittest.TestCase):
     memory.md on its own. Fired between montee-avant's snapshot and montee, it is not the installer's doing
     (terrain 2026-11-16, macOS montee and Linux reinstallation); every other change still is."""
 
-    LINT = os.path.join(HERE, "..", "nightly", "gbrain-lint.sh")
-
     def setUp(self):
         self.home = Path(tempfile.mkdtemp(prefix="terrain-lundi-"))
         self.addCleanup(shutil.rmtree, self.home, True)
         h = self.home
-        (h / ".claude" / "hooks" / "brain").mkdir(parents=True)
-        (h / ".claude" / "hooks" / "brain" / "session-logger.py").write_text("# hook\n", encoding="utf-8")
+        hooks = h / ".claude" / "hooks" / "brain"
+        hooks.mkdir(parents=True)
+        for script in ("nightly/gbrain-lint.sh", "hooks/_vault_write.py", "hooks/_redact.py"):
+            shutil.copy(os.path.join(HERE, "..", script), str(hooks))
+        (hooks / "session-logger.py").write_text("# hook\n", encoding="utf-8")
         (h / ".claude" / "settings.json").write_text("{}", encoding="utf-8")
         (h / ".claude" / "CLAUDE.md").write_text("kit\n", encoding="utf-8")
         self.vault = h / "Documents" / "Brain"
@@ -1154,11 +1155,12 @@ class UpgradeOnAMonday(unittest.TestCase):
         self.opts = types.SimpleNamespace(home=h, vm=True, parcours="reinstallation")
         terrain.montee_avant(terrain.Etapes(), self.opts)
 
-    def lint(self):
+    def lint(self, profile="Profile"):
         env = {"HOME": str(self.home), "PATH": os.environ.get("PATH", "")}
-        p = subprocess.run(["bash", self.LINT], env=env, capture_output=True, timeout=60)
+        p = subprocess.run(["bash", str(self.home / ".claude" / "hooks" / "brain" / "gbrain-lint.sh")], env=env,
+                           capture_output=True, timeout=60)
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("<!-- LINT:BEGIN -->", (self.vault / "Profile" / "memory.md").read_text(encoding="utf-8"))
+        self.assertIn("<!-- LINT:BEGIN -->", (self.vault / profile / "memory.md").read_text(encoding="utf-8"))
 
     def stopped_at(self):
         t = terrain.Etapes()
@@ -1173,6 +1175,13 @@ class UpgradeOnAMonday(unittest.TestCase):
         step, why, details = self.stopped_at()
         self.assertNotEqual(step, "coffre-intact", why)
         self.assertEqual(details.get("ecrit_par_le_lint"), ["Profile/memory.md"])
+
+    def test_it_writes_in_the_profile_folder_of_an_older_brain_wherever_it_is(self):
+        self.vault = self.vault.rename(self.home / "Brain")
+        (self.vault / "Profile").rename(self.vault / "Profil")
+        self.lint("Profil")
+        self.assertIn("doctor", (self.vault / "Profil" / "lint.md").read_text(encoding="utf-8"))
+        self.assertFalse((self.vault / "Profile").exists())
 
     def test_a_line_lost_on_the_same_monday_still_fails(self):
         self.lint()

@@ -11,15 +11,16 @@ them: no text from a note, nor from Claude, can reach the session through it.
 The dead man's switches are computed here, from the time of each job's last
 success: a job that stopped running is seen even when nothing runs to say so.
 For a job that never succeeded, the time its script was installed next to this
-hook counts. When the cause is known, the line says it: the vault folder is
-missing (etat.json), or the user's own nightly is kept and the kit's waits in
+hook counts. When the cause is known, the line says it: no note of the vault can
+be read (etat.json), or the user's own nightly is kept and the kit's waits in
 ~/.brain-in-a-box/pending (only its presence is looked at). The update's
 switch is off without a gbrain clone in ~/DEV/gbrain or beside a
 gbrain-selfupdate.sh of the user's own, as in gbrain-update-check.py.
 
 A green or orange line is shown once per run, a red one once a day while its
-cause lasts (shown.json, next to etat.json), in whichever session starts first,
-whatever its agent. Silent when the session is resumed, cleared or compacted.
+cause lasts, once a week for notes that are saved nowhere, or only on this computer
+(shown.json, next to etat.json), in whichever session starts first, whatever its
+agent. Silent when the session is resumed, cleared or compacted.
 
 The brain, in every session wherever it starts (the vault's CLAUDE.md is read only in the vault):
 where the notes are (_vault_write.brain_dir), the language to speak (a fixed name, _langue.py: what
@@ -43,6 +44,17 @@ from datetime import datetime, timezone
 CHECK_DEAD_H = 48
 UPDATE_DEAD_H = 72
 LATE_DAYS = 14
+UNSENT_DAYS = 3   # a laptop without its network for an evening is no trouble
+# What the backup did not do, by its souci and its depot (sauvegarde.json).
+TROUBLE = {
+    "fusion": "Deux versions de tes notes attendent ton choix : d'ici là, ta sauvegarde est arrêtée. Dis-moi “réunis "
+              "les deux versions”.",
+    "pas_enregistre": "Tes dernières notes ne sont pas toutes sauvegardées. Dis-moi “répare la sauvegarde”.",
+}
+UNSAVED = {
+    "aucun": "Tes notes ne sont pas enregistrées la nuit",
+    "plus-grand": "Tes notes sont rangées dans un projet plus grand, où je n'enregistre rien la nuit",
+}
 # Matched whole (fullmatch: no newline after it), ASCII digits only.
 VERSION = re.compile(r"v?\d+(\.\d+){2,3}", re.A)
 RUN_ID = re.compile(r"\d{8}-\d{4}(-\d{1,2})?", re.A)
@@ -122,8 +134,9 @@ def check_lines(etat, now, home):
     base = last or mtime("controle.py")
     n = days_since(base, now) if base else 0
     if "vault_absent" in codes:
-        reds.append(("controle", "Le contrôle de nuit ne trouve pas le dossier du cerveau : il ne vérifie plus rien "
-                                 "— tape /controle."))
+        reds.append(("controle", "La nuit, je n'arrive pas à lire tes notes : ni contrôle, ni sauvegarde. Le dossier a "
+                                 "peut-être bougé, ou ton ordinateur m'en ferme l'accès. Dis-moi “répare la "
+                                 "sauvegarde”."))
     elif base and (now - base).total_seconds() > CHECK_DEAD_H * 3600:
         if os.path.isfile(os.path.join(home, ".brain-in-a-box", "pending", "gbrain-nightly.sh")):
             reds.append(("controle", "Le contrôle de nuit n'a pas tourné depuis %d jour%s : le script de nuit que tu "
@@ -131,7 +144,8 @@ def check_lines(etat, now, home):
                          % (n, s(n))))
         else:
             reds.append(("controle", "Le contrôle de nuit n'a pas tourné depuis %d jour%s (ordinateur éteint la "
-                                     "nuit ?) — tape /controle maintenant." % (n, s(n))))
+                                     "nuit ?). Laisse l'ordinateur allumé : il se rattrape seul. Si tu revois ce "
+                                     "message, tape /controle." % (n, s(n))))
     if not etat:
         return reds, None, None
     who = "Contrôle de cette nuit" if etat.get("mode") == "nuit" else "Dernier contrôle"
@@ -216,11 +230,18 @@ def backup_lines(known, told):
                                "Dis-moi “rends-le privé”, puis change les clés et les mots de passe qui y étaient."))
     gone = gone[told:]
     if len(gone) == 1:
-        reds.append(("partis", "La clé dans %s est déjà partie avec la sauvegarde : change-la là où tu l'as créée."
-                     % named(gone)))
+        reds.append(("partis", "La clé ou le mot de passe écrit dans %s est déjà parti avec la sauvegarde : "
+                               "change-le là où tu l'as créé." % named(gone)))
     elif gone:
-        reds.append(("partis", "Les clés dans %s sont déjà parties avec la sauvegarde : change-les là où tu les as "
-                               "créées." % named(gone)))
+        reds.append(("partis", "Les clés et les mots de passe écrits dans %s sont déjà partis avec la sauvegarde : "
+                               "change-les là où tu les as créés." % named(gone)))
+    unsent = parsed(known.get("retard"), "%Y-%m-%d")
+    late = days_since(unsent, datetime.now()) if unsent else 0
+    if known.get("souci") in TROUBLE:
+        reds.append(("souci", TROUBLE[known["souci"]]))
+    elif late >= UNSENT_DAYS:
+        reds.append(("retard", "Tes notes ne partent plus en ligne depuis %d jours : elles ne sont que sur cet "
+                               "ordinateur. Dis-moi “répare la sauvegarde”." % late))
     if len(out) == 1:
         reds.append(("ecartes", "Le fichier %s contient une clé ou un mot de passe : je l'ai laissé hors de ta "
                                 "sauvegarde, il est intact. Dis-moi “enlève la clé de ce fichier” et il repartira la "
@@ -229,10 +250,23 @@ def backup_lines(known, told):
         reds.append(("ecartes", "%d fichiers contiennent une clé ou un mot de passe (%s) : je les ai laissés hors de "
                                 "ta sauvegarde, ils sont intacts. Dis-moi “enlève les clés de ces fichiers” et ils "
                                 "repartiront la nuit prochaine, ou “laisse-les dehors”." % (len(out), named(out))))
+    if known.get("depot") in UNSAVED and not known.get("ailleurs"):
+        reds.append(("copie", UNSAVED[known["depot"]] + " : je ne pourrais pas te rendre une note effacée par "
+                              "erreur. Dis-moi “mets mes notes à l'abri” et je m'en occupe."))
+    elif known.get("copie") is False:
+        reds.append(("copie", "Je ne vois aucune copie de tes notes ailleurs que sur cet ordinateur. Dis-moi “mets "
+                              "mes notes à l'abri” et je m'en occupe."))
     return reds
 
 
+def due(key, last, now):
+    """Whether a red one may be said again: the next day, a week later for the lack of a copy."""
+    last = parsed(last, "%Y-%m-%d")
+    return not last or not 0 <= (now - last).days < (7 if key == "copie" else 1)
+
+
 def write_shown(path, shown):
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)   # before the first night, nothing made it
     fd, tmp = tempfile.mkstemp(prefix=".shown-", dir=os.path.dirname(path))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -328,8 +362,8 @@ def check_part(home, held):
                      "%d de tes leçons n'ont pas l'air de venir de toi : je les ai mises de côté, tes agents ne les "
                      "suivent pas. Dis-moi “montre-les-moi” pour les garder ou les effacer." % held))
     seen = shown.get("rouge") if isinstance(shown.get("rouge"), dict) else {}
-    today = datetime.now().strftime("%Y-%m-%d")
-    parts = [(k, text) for k, text in reds if seen.get(k) != today]
+    now = datetime.now()
+    parts = [(k, text) for k, text in reds if due(k, seen.get(k), now)]
     if line and shown.get("run") != run:
         parts.append(("run", line))
     parts = parts[:2]
@@ -341,10 +375,9 @@ def check_part(home, held):
         elif k == "partis":
             shown[k] = len(backup[k])
         else:
-            seen[k] = today
+            seen[k] = now.strftime("%Y-%m-%d")
     shown["rouge"] = {k: v for k, v in seen.items() if k in {r for r, _ in reds}}
-    os.makedirs(state, mode=0o700, exist_ok=True)
-    write_shown(shown_path, shown)
+    quietly(write_shown, shown_path, shown)   # a full disk is what must be said: twice, rather than never
 
     text = " · ".join(t for _, t in parts)
     said = ("Contrôle du cerveau. Commence ta première réponse par cette ligne, telle quelle, puis réponds "

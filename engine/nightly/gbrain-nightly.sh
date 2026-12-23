@@ -3,6 +3,7 @@
 # Invoked at 04:00 by launchd on macOS (com.<user>.gbrain-nightly, with /bin/zsh), by
 # systemd --user (gbrain-nightly.timer) or cron on Linux (with /bin/bash): written for
 # both shells. Absolute paths on purpose: the scheduler starts without the user shell PATH.
+# Missed (computer off): the next session starts it (gbrain-update-check.py).
 #
 # Steps: stale-lock recovery → self-update GBrain → night check of the vault
 # (controle.py) → commit + push personal vault (vault_backup.py) → sync personal
@@ -14,10 +15,11 @@ export PATH="$HOME/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/local/bin"
 # and the reflection read it from ~/.brain-in-a-box/claude-oauth-token when they ask Claude.
 unset CLAUDE_CODE_OAUTH_TOKEN
 GBRAIN="$HOME/.bun/bin/gbrain"
-VAULT="$HOME/Documents/Brain"
+HERE="$(cd "$(dirname "$0")" >/dev/null && pwd -P)"   # absolute: the steps below cd
+VAULT="$(python3 "$HERE/_vault_write.py" 2>/dev/null)"   # where the hooks find it
+[ -n "$VAULT" ] || VAULT="$HOME/Documents/Brain"
 VAULT_CO="$HOME/Documents/BrainCo"
 LOG="$HOME/.gbrain/nightly.log"
-HERE="$(cd "$(dirname "$0")" >/dev/null && pwd -P)"   # absolute: the steps below cd
 SYNC_VAULT="$HERE/gbrain-sync-vault.py"
 CONTROLE="$HERE/controle.py"
 
@@ -51,6 +53,16 @@ wait_for_net() {
     return 1
 }
 
+# One night at a time: a session may start the one that was missed as the scheduler does, on waking up. A lock
+# older than 4 h is that of a night that was cut.
+LOCK="$HOME/.brain-in-a-box/nuit.lock"
+[ -z "$(find "$LOCK" -maxdepth 0 -mmin +240 2>/dev/null)" ] || rmdir "$LOCK"
+if ! mkdir "$LOCK" 2>/dev/null && [ -d "$LOCK" ]; then
+    echo "[night] $(date '+%Y-%m-%d %H:%M:%S') one is already running: this one stops" >> "$LOG"
+    exit 0
+fi
+trap 'rmdir "$LOCK" 2>/dev/null' EXIT
+
 echo "===== $(date '+%Y-%m-%d %H:%M:%S') nightly start =====" >> "$LOG"
 wait_for_net; NET_OK=$?
 
@@ -68,11 +80,16 @@ sweep_git_lock "$VAULT"
 # 36 h). Resilient: a failure must never block the rest of the cycle.
 "$HERE/gbrain-selfupdate.sh" "$LOG"
 
-# 0bis. Self-update gstack (if installed via --with-gstack). Same shape: pull + re-setup if HEAD moved.
+# 0bis. Self-update gstack (if installed via --with-gstack). Same rule: the version this machine has known for
+# 7 days (git's own record of its fetches, not the commits' dates), unless its authors took it back since.
+# Re-setup if HEAD moved.
 GSTACK="$HOME/.claude/skills/gstack"
 if [ -d "$GSTACK/.git" ] && cd "$GSTACK" 2>/dev/null; then
     g_before=$(git rev-parse --short HEAD 2>/dev/null)
-    if git pull --ff-only >> "$LOG" 2>&1; then
+    if git fetch -q >> "$LOG" 2>&1 \
+       && g_known=$(git rev-parse -q --verify '@{upstream}@{7 days ago}' 2>/dev/null) \
+       && git merge-base --is-ancestor "$g_known" '@{upstream}' 2>/dev/null \
+       && git merge -q --ff-only "$g_known" >> "$LOG" 2>&1; then
         g_after=$(git rev-parse --short HEAD 2>/dev/null)
         if [ "$g_before" != "$g_after" ]; then
             echo "[update] gstack $g_before -> $g_after" >> "$LOG"

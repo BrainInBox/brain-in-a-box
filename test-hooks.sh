@@ -490,17 +490,20 @@ python3 -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if (d['s
   && ok "gbrain_update.py runs: no clone → postponed, said in the log" || no "gbrain_update.py did not run or did not report"
 [ ! -e "$RH/DEV" ] && [ ! -e "$RH/.bun" ] && ok "…and nothing was created outside ~/.gbrain" || no "created files outside ~/.gbrain"
 
-echo "════ 7) gbrain-update-check — SessionStart catch-up when the last check is 36 h old ════"
+echo "════ 7) gbrain-update-check — SessionStart catch-up: gbrain's update, the whole night ════"
 # Its own HOME: a gbrain clone, the real hook, and a gbrain_update.py stub beside it that
 # records how it was started. env -u: a GBRAIN_HOME from your shell would point at your real state.
 UH="$H/update-check"; UB="$UH/.claude/hooks/brain"; UM="$UH/started"
 mkdir -p "$UB" "$UH/DEV/gbrain/.git" "$UH/.gbrain"
-cp "$HB/gbrain-update-check.py" "$UB/"
+cp "$HB/gbrain-update-check.py" "$REPO"/engine/hooks/{_sans_secret,_redact}.py "$UB/"
 cat > "$UB/gbrain_update.py" <<STUB
 import os, sys
 open("$UM", "a").write("isolated=%d leader=%d args=%s\n" % (sys.flags.isolated, os.getsid(0) == os.getpid(), sys.argv[1:]))
 STUB
-uc(){ echo '{"session_id":"s1","source":"startup"}' | env -u GBRAIN_HOME HOME="$UH" python3 "$UB/gbrain-update-check.py"; }
+uc(){  # uc [VAR=value]...
+  echo '{"session_id":"s1","source":"startup"}' | env -u GBRAIN_HOME -u BRAIN_CONTROLE_DIR -u BRAIN_HEADLESS -u CLAUDE_CODE_ENTRYPOINT \
+    HOME="$UH" "$@" python3 "$UB/gbrain-update-check.py"
+}
 started(){ for i in 1 2 3 4 5 6 7 8 9 10; do [ -f "$UM" ] && return 0; sleep 0.2; done; return 1; }
 checked(){  # checked <hours ago>: last-update.json as gbrain_update.py writes it
   python3 -c 'import datetime as d, json, sys; t = d.datetime.now(d.timezone.utc) - d.timedelta(hours=float(sys.argv[2]))
@@ -525,6 +528,24 @@ cp "$HB/gbrain-selfupdate.sh" "$UB/"; checked 37; uc
 started && ok "beside the kit's relay: catch-up started" || no "no catch-up beside the kit's relay"
 rm -f "$UM" "$UB/gbrain-selfupdate.sh"; rm -rf "$UH/DEV"; checked 37; uc; sleep 0.5
 [ ! -f "$UM" ] && ok "no gbrain clone: nothing started" || no "started without a gbrain clone"
+# The night itself: a nightly that says what it was given, installed long ago, as was the last backup.
+US="$UH/.brain-in-a-box/controle"; mkdir -p "$US"
+missed(){  # missed <a line of the nightly>
+  rm -f "$UM" "$US/rattrapage"
+  printf '#!/bin/sh\n# %s\nenv | cut -d= -f1 | tr "\\n" " " >> "%s"\n' "$1" "$UM" > "$UB/gbrain-nightly.sh"
+  touch -t 200001010400 "$UB/gbrain-nightly.sh" "$US/sauvegarde.json"
+}
+missed nuit.lock; out=$(uc OF_THE_SESSION=1)
+started && [ -z "$out" ] && grep -q "HOME" "$UM" && ! grep -q OF_THE_SESSION "$UM" \
+  && ok "vault not backed up since 04:00: the night is started, with nothing of the session's own" || no "missed night not started: $(cat "$UM" 2>/dev/null)"
+rm -f "$UM"; uc; sleep 0.5
+[ ! -f "$UM" ] && ok "…once: the next session leaves it to finish" || no "the missed night was started twice"
+missed nuit.lock; touch "$US/sauvegarde.json"; uc; sleep 0.5
+[ ! -f "$UM" ] && ok "vault backed up since 04:00: no night started" || no "a night started although the vault is backed up"
+missed "one of your own"; uc; sleep 0.5
+[ ! -f "$UM" ] && ok "a nightly of your own is left to its scheduler" || no "started a nightly of the user's own"
+missed nuit.lock; uc BRAIN_HEADLESS=1; uc CLAUDE_CODE_ENTRYPOINT=sdk-cli; sleep 0.5; [ ! -f "$UM" ] && uc && started \
+  && ok "a session without a person starts no night, the next one with a person does" || no "missed night: wrong with or without a person"
 
 echo "════ 7bis) controle-sessionstart — the night check's line at session start ════"
 # The installed hook, in a HOME of its own holding only the night check's etat.json
@@ -696,8 +717,8 @@ nightly_run() {   # $1 = probe exit code (0 = network up), $2 = vault remote (""
   mkdir -p "$NH/.bun/bin" "$NH/.gbrain" "$NH/nightly" "$NH/Documents/Brain"
   printf '#!/bin/sh\necho "gbrain $1" >> "$HOME/gbrain-calls"\n[ -z "$CLAUDE_CODE_OAUTH_TOKEN" ] || echo "gbrain $1" >> "$HOME/gbrain-saw-token"\nexit 0\n' > "$NH/.bun/bin/gbrain"
   printf '#!/bin/sh\nexit 0\n' > "$NH/.bun/bin/sleep"
-  printf '#!/bin/sh\ncase "$*" in *controle.py*) echo "$*" >> "$HOME/controle.calls"; exit %s;; *vault_backup.py*) exec "%s" "$@" --wait 0;; esac\nexit %s\n' \
-    "${3:-0}" "$REAL_PY" "$1" > "$NH/.bun/bin/python3"
+  printf '#!/bin/sh\ncase "$*" in *controle.py*) echo "$*" >> "$HOME/controle.calls"; exit %s;; *vault_backup.py*) exec "%s" "$@" --wait 0;; *_vault_write.py) exec "%s" "$@";; esac\nexit %s\n' \
+    "${3:-0}" "$REAL_PY" "$REAL_PY" "$1" > "$NH/.bun/bin/python3"
   printf '#!/bin/sh\nexit 0\n' > "$NH/nightly/gbrain-selfupdate.sh"
   cp "$REPO/engine/nightly/gbrain-nightly.sh" "$REPO/engine/hooks/controle.py" "$NH/nightly/"; backup_to "$NH/nightly"
   chmod +x "$NH/.bun/bin/"* "$NH/nightly/"*.sh
@@ -705,11 +726,16 @@ nightly_run() {   # $1 = probe exit code (0 = network up), $2 = vault remote (""
   git -C "$NH/Documents/Brain" init -q
   git -C "$NH/Documents/Brain" remote add origin "${2:-$NH/remote.git}"
   echo note > "$NH/Documents/Brain/a.md"; printf 'site,login\nbank,%s\n' "$FAKE_KEY" > "$NH/Documents/Brain/export.csv"
-  # LC_ALL: git writes "fatal:" in the log, whatever the machine's language.
-  LC_ALL=C CLAUDE_CODE_OAUTH_TOKEN=canari-claude-token HOME="$NH" "$NSH" "$NH/nightly/gbrain-nightly.sh" 2>/dev/null
   NLOG="$NH/.gbrain/nightly.log"
+  night
 }
+# LC_ALL: git writes "fatal:" in the log, whatever the machine's language.
+night() { LC_ALL=C CLAUDE_CODE_OAUTH_TOKEN=canari-claude-token HOME="$NH" "$NSH" "$NH/nightly/gbrain-nightly.sh" 2>/dev/null; }
 first(){ grep -n -m1 -- "$1" "$NLOG" | cut -d: -f1; }
+gs_version() {   # commits version $1 of the gstack in $GS
+  printf '#!/bin/sh\necho %s >> "$HOME/gstack-setup"\n' "$1" > "$GS/setup"; chmod +x "$GS/setup"
+  git -C "$GS" add setup; git -C "$GS" -c user.name=t -c user.email=t@t commit -qm "$1"
+}
 for NSH in $NIGHT_SHELLS; do
 nightly_run 0 ""
 grep -q "vault pushed to origin (attempt 1)" "$NLOG" && [ "$(git --git-dir="$NH/remote.git" ls-tree -r --name-only HEAD)" = a.md ] \
@@ -723,6 +749,22 @@ grep -q "$FAKE_KEY" "$NH/Documents/Brain/export.csv" && ! grep -qF "$FAKE_KEY" "
   && ok "$NSH: night check: python -I controle.py nuit on the vault, '[controle] exit 0' logged before the push" || no "$NSH: night check not run as expected: $(cat "$NH/controle.calls" 2>/dev/null)"
 grep -q "gbrain embed" "$NH/gbrain-calls" 2>/dev/null && [ ! -f "$NH/gbrain-saw-token" ] \
   && ok "$NSH: nightly: gbrain never gets a CLAUDE_CODE_OAUTH_TOKEN the job was started with" || no "$NSH: nightly: gbrain got the Claude token ($(tr '\n' ' ' < "$NH/gbrain-saw-token"))"
+NK="$NH/.brain-in-a-box/nuit.lock"
+mkdir "$NK"; night
+[ "$(grep -c 'nightly start' "$NLOG")" = 1 ] && grep -q "one is already running" "$NLOG" && [ -d "$NK" ] \
+  && ok "$NSH: one night at a time" || no "$NSH: a second night ran beside the first"
+touch -t 200001010400 "$NK"; mv "$NH/Documents/Brain" "$NH/Brain"; mkdir "$NH/Brain/Profil"; echo b > "$NH/Brain/b.md"; night
+[ "$(git --git-dir="$NH/remote.git" ls-tree -r --name-only HEAD | tr '\n' ' ')" = "a.md b.md " ] && [ ! -e "$NK" ] \
+  && ok "$NSH: a night that was cut does not stop the next one, and a vault in ~/Brain is found" || no "$NSH: old lock kept, or vault in ~/Brain not saved"
+# gstack, whose setup says here which version ran it. Two is fetched 8 days ago, then taken back, then followed by three.
+GS="$NH/gstack"; git init -q "$GS"
+gs_version one; git clone -q "$GS" "$NH/.claude/skills/gstack"
+gs_version two; GIT_COMMITTER_DATE="@$(($(date +%s) - 691200)) +0000" git -C "$NH/.claude/skills/gstack" fetch -q
+git -C "$GS" reset -q --hard HEAD~1; night; back="$(cat "$NH/gstack-setup" 2>/dev/null)"
+git -C "$GS" reset -q --hard ORIG_HEAD; gs_version three; night
+[ -z "$back" ] && [ "$(cat "$NH/gstack-setup" 2>/dev/null)" = two ] \
+  && ok "$NSH: gstack: the version known for 7 days, set up once; not today's, nor one taken back" \
+  || no "$NSH: gstack: set up [$back] once taken back, then [$(tr '\n' ' ' < "$NH/gstack-setup")]"
 rm -rf "$NH"
 nightly_run 0 "" 1
 grep -q '^\[controle\] exit 1$' "$NLOG" && [ "$(git -C "$NH/Documents/Brain" status --porcelain)" = "?? export.csv" ] \
@@ -742,7 +784,7 @@ done
 echo "════ 9bis) gbrain-sync-vault.py — the vault's source, read from gbrain sources list ════"
 # A stub gbrain: `sources list --json` prints $HOME/sources.json (no file: it fails),
 # `list --source-id X` prints $HOME/pages-X.json, sources.default is $HOME/default-set,
-# sync exits with $SYNC_RC. Every call is recorded in $HOME/calls.
+# sync exits with $SYNC_RC, and with $TOO_OLD gbrain knows no setting. Every call is recorded in $HOME/calls.
 SV="$H/sync-vault"
 sv_home() {  # sv_home <name>: T = a throwaway HOME, V = its vault; CD = gbrain's own folder there
   T="$SV/$1"; V="$T/Documents/Brain"; CD="$T/.gbrain/content/b1/default"
@@ -755,6 +797,7 @@ case "$1 $2" in
   "config get") [ -f "$HOME/default-set" ] && cat "$HOME/default-set" || { echo "Config key not found: $3" >&2; exit 1; };;
   "list --source-id") cat "$HOME/pages-$3.json";;
   "sync --"*) exit "${SYNC_RC:-0}";;
+  "sources mirror-readonly"|"config set") [ -z "${TOO_OLD:-}" ] || { echo "Unknown command: $1 $2" >&2; exit 1; };;
 esac
 exit 0
 STUB
@@ -779,8 +822,9 @@ called() { grep -qxF "gbrain $1" "$T/calls" 2>/dev/null; }
 never() { ! grep -q "^gbrain $1" "$T/calls" 2>/dev/null; }
 
 sv_home old; mkdir -p "$T/Brain"; ln -s "$T/Brain" "$V"; sv_sources "default $T/Brain 12"; sv_run
-[ "$SVRC" = 0 ] && called "sync --repo $V --no-pull --no-embed" && [ "$(wc -l < "$T/calls")" -eq 2 ] \
-  && ok "sync-vault: 'default' is the vault (through a symlink): sync --repo as always, nothing else" || no "sync-vault: old install not left as is: $(tr '\n' '|' < "$T/calls")"
+[ "$SVRC" = 0 ] && called "sources mirror-readonly default" && called "sync --repo $V --no-pull --no-embed" \
+  && never "sources add" && never "sources default" && never "delete" \
+  && ok "sync-vault: 'default' is the vault (through a symlink): sync --repo as always" || no "sync-vault: old install not left as is: $(tr '\n' '|' < "$T/calls")"
 sv_home never-synced; mkdir -p "$V"; sv_sources "default - 12"; sv_run
 [ "$SVRC" = 0 ] && called "sync --repo $V --no-pull --no-embed" && never "sources add" \
   && ok "sync-vault: 'default' without a folder (imported, never synced): sync --repo" || no "sync-vault: never-synced old install mishandled"
@@ -797,6 +841,15 @@ sv_sources "default $CD 3"; sv_pages default a b only-here; sv_pages vault a b d
 sv_home migrated; mkdir -p "$V"; echo vault > "$T/default-set"; sv_sources "default $CD 0" "vault $V 10"; sv_run
 [ "$SVRC" = 0 ] && called "sync --source vault --no-pull --no-embed" && never "sources add" && never "sources default" && never "delete" \
   && ok "sync-vault: already a source: just synced" || no "sync-vault: migrated brain touched again: $(tr '\n' '|' < "$T/calls")"
+sv_home reader; mkdir -p "$V"; sv_sources "default $CD 0" "vault $V 10"; sv_run
+[ "$(grep -A3 mirror-readonly "$T/calls")" = "gbrain sources mirror-readonly vault
+gbrain config set cycle.lint_fix false
+gbrain config set cycle.propose_takes.enabled false
+gbrain sync --source vault --no-pull --no-embed" ] \
+  && ok "sync-vault: gbrain is told to only read the notes, before it does" || no "sync-vault: gbrain may write in the notes: $(tr '\n' '|' < "$T/calls")"
+TOO_OLD=1 sv_run
+[ "$SVRC" = 0 ] && ! grep -q Unknown "$T/out" \
+  && ok "sync-vault: a gbrain too old to be told so indexes the vault all the same, without a word" || no "sync-vault: an older gbrain (exit $SVRC): $(cat "$T/out")"
 sv_home sync-fails; mkdir -p "$V"; sv_sources "default $CD 3"; sv_pages default a; sv_pages vault a
 SYNC_RC=1 sv_run
 [ "$SVRC" = 1 ] && never "sources default" && never "delete" \

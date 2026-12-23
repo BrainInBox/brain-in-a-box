@@ -1,7 +1,7 @@
-"""Where the vault is (brain_dir, profile_dir), and writing into it, shared by
-the hooks that put text from elsewhere in a note: daily-reflection (Claude's
-answer) and session-recap (a session's first prompt, its folder, the files it
-touched).
+"""Where the vault is (brain_dir, profile_dir), whether it can be read
+(has_notes), and writing into it, shared by the hooks that put text from
+elsewhere in a note: daily-reflection (Claude's answer) and session-recap (a
+session's first prompt, its folder, the files it touched).
 
 That text can come from a web page or a document. Obsidian runs some markdown
 on view (Dataview's inline `$= ...`, Templater's <% %>), loads HTML and images,
@@ -9,7 +9,8 @@ and a line break could forge a heading or another program's block:
 clean_item() makes it one line of plain text, secrets masked. write_atomic()
 replaces a note in one step, so a reader never sees half of it.
 
-Not a hook: installed next to them, never registered in settings.json.
+Not a hook: installed next to them, never registered in settings.json. Run by
+itself, it prints where the vault is, for the shell scripts of the night.
 """
 import os
 import re
@@ -43,6 +44,21 @@ def brain_dir(home):
 def brain_or_default(home):
     """brain_dir, else where the brain should be: for the programs that say it is missing."""
     return brain_dir(home) or chosen() or os.path.join(home, "Documents", "Brain")
+
+
+def has_notes(brain):
+    """Whether one note there can be read: not when the folder is gone, emptied, or closed to this program (macOS
+    can refuse Documents to what runs at night)."""
+    for folder, _, files in os.walk(str(brain)):
+        for name in files:
+            if name.lower().endswith(".md"):
+                try:
+                    with open(os.path.join(folder, name), "rb") as f:
+                        f.read(1)
+                    return True
+                except OSError:
+                    pass
+    return False
 
 
 def profile_dir(brain):
@@ -110,3 +126,7 @@ def write_atomic(path, lines, note):
         except OSError:
             pass
         raise
+
+
+if __name__ == "__main__":
+    print(brain_or_default(os.path.expanduser("~")))

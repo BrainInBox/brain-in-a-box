@@ -172,8 +172,7 @@ def main():
 
     # gbrain sync reads the vault through git: without a commit, today's notes are invisible. Sending it
     # takes the person's own access: the whole environment.
-    if args.git:
-        step("backup", HERE / "vault_backup.py", [str(vault)] + git_arg, 10800, gb_env)
+    step("backup", HERE / "vault_backup.py", [str(vault)] + git_arg, 10800, gb_env)
 
     if engine == "gbrain" and gbrain.is_file():
         rc = run([str(gbrain), "sync", "--source", "vault", "--no-pull", "--no-embed"], timeout=7200, env=gb_env)

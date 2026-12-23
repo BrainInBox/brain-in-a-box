@@ -1,6 +1,6 @@
 ---
 name: controle
-description: The brain's night check (notes vault + gbrain memory) - what it fixed by itself last night, what needs the user's opinion, whether gbrain is up to date, and undoing one fix or a whole night. Use when the user types /controle, says "contrôle mon cerveau", "vérifie mes notes", "qu'est-ce que le contrôle a fait", "annule le contrôle (de cette nuit)", "c'est un faux positif", "gbrain est à jour ?", "pourquoi gbrain n'est pas à jour", "regroupe mes leçons", "enlève la clé de ce fichier", "laisse-le dehors", "montre-moi la leçon mise de côté", "rends mon cerveau privé", "remets la version d'avant", "check my brain", "undo last night's check", or when the first line of the session mentions the night check.
+description: The brain's night check (notes vault + gbrain memory) - what it fixed by itself last night, what needs the user's opinion, whether gbrain is up to date, and undoing one fix or a whole night. Use when the user types /controle, says "contrôle mon cerveau", "vérifie mes notes", "qu'est-ce que le contrôle a fait", "annule le contrôle (de cette nuit)", "c'est un faux positif", "gbrain est à jour ?", "pourquoi gbrain n'est pas à jour", "regroupe mes leçons", "enlève la clé de ce fichier", "laisse-le dehors", "montre-moi la leçon mise de côté", "rends mon cerveau privé", "remets la version d'avant", "répare la sauvegarde", "réunis les deux versions", "mets mes notes à l'abri", "check my brain", "undo last night's check", or when the first line of the session mentions the night check.
 allowed-tools: Bash(~/.local/bin/controle statut), Bash(~/.local/bin/controle essai), Bash(~/.local/bin/controle maintenant), Bash(~/.local/bin/controle gbrain), Bash(~/.local/bin/controle lecons)
 ---
 
@@ -37,6 +37,8 @@ in 3 short lines. The script is the only one that fixes: never edit a note yours
 | they looked at a file the backup left out: no key in it | `~/.local/bin/controle pas-une-cle "<FILE>"` (its path in the brain). It names the lines of several values: show them all, and add `--toutes` only after a yes |
 | they read a lesson held back: it is theirs | `~/.local/bin/controle garder-lecon <ID>` |
 | to group lessons into rules | see "Lessons" below |
+| a backup now, or to know what stops it | `~/.local/bin/controle sauvegarde`: its last line is `[backup] done`, or what is wrong |
+| no more reminder that their notes are only here | `~/.local/bin/controle sauvegarde --copie-ailleurs` |
 
 `controle nuit` is the nightly's own command: use `maintenant` instead. On Windows
 without Git Bash, `controle.cmd` takes the same arguments. Never stop a running
@@ -82,6 +84,24 @@ without Git Bash, `controle.cmd` takes the same arguments. Never stop a running
 - "remets la version d'avant": the report names a note that lost its text. In the brain's folder,
   `git log -p -- "<NOTE>"` tells what went and when: show it. After a yes, put that text back in the
   note, with what was written since.
+- "répare la sauvegarde": run `controle sauvegarde`, read what it says and the end of
+  ~/.gbrain/nightly.log, and settle the cause with them. `[backup] retard`: the notes are saved
+  here and did not leave, most often because this computer lost its access to the online repository;
+  they sign in to that site again. It works from here, but the log says each night that no note can
+  be read: the computer closes the folder to what runs at night. On a Mac, they open it to zsh and
+  python3 in System Settings, Privacy & Security, Files and Folders; never give Full Disk Access.
+- "réunis les deux versions": the same lines of a note were changed on two computers, or a merge was
+  left halfway. In the brain's folder, `git status` tells which: finish that merge, or fetch and merge
+  the branch of origin (`--allow-unrelated-histories` if each computer began its own). Before that,
+  run `controle sauvegarde`: a file it says is "kept out of git here" would be replaced by the merge,
+  without a word from git, so copy it first, under a name their `.gitignore` covers too. Show them
+  both versions, throw nothing away without a yes, then run `controle sauvegarde` again.
+- "mets mes notes à l'abri": their notes are nowhere but on this computer, or nothing saves them at
+  night. When `controle sauvegarde` says that the brain has no repository of its own, make one in its
+  folder (`git init -b main`); inside a bigger project, say first that this project will stop saving
+  the notes. Then make a private online repository with them, add it as `origin`, run `controle
+  sauvegarde`. They already have a copy (iCloud, Time Machine, a disk), or want none: `sauvegarde
+  --copie-ailleurs`.
 
 ## Lessons ("regroupe mes leçons", /controle leçons)
 

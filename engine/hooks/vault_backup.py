@@ -1,25 +1,31 @@
 #!/usr/bin/env python3
-"""The night's backup of the vault: saves the day's notes in git, then sends
-them to origin, when there is one.
+"""The night's backup of the vault: saves the day's notes in git, then joins
+what another machine sent to origin and sends the whole, when there is one.
 
-    vault_backup.py <vault> [--git GIT] [--no-network]
+    vault_backup.py <vault> [--git GIT] [--no-network] [--copied-elsewhere]
 
 Run by the nightly of every system after the night check, whatever became of
 it. A file with a key or a password written in it is left out (_sans_secret.py),
-and nothing goes to a repository anyone can read. Never rewrites history.
+and nothing goes to a repository anyone can read. Two versions of a note that
+git cannot join by itself: nothing is joined nor sent, both stay as they are.
+Never rewrites history.
 
 What the person should know is written in sauvegarde.json, next to the night
 check's state (~/.brain-in-a-box/controle, or $BRAIN_CONTROLE_DIR), and said by
 controle-sessionstart.py:
   depot     "aucun" without a repository, "plus-grand" when the vault is kept in
             one that holds more than it: nothing is saved then
+  souci     what else went wrong: "fusion" (two versions wait for the person) or
+            "pas_enregistre"
+  copie     whether the notes are elsewhere too: a remote, or `ailleurs`
+  ailleurs  true when the person has a copy of their own, or wants none
   ecartes   the files left out this time
   partis    the files origin has with a key in them, in the order found; again
             when another key is added
   vu        the commit of origin's up to which that was looked at
   public    whether anyone can read origin; null as long as nobody can tell
   adresse   where that was asked
-  retard    the first of the nights in a row that sent nothing (YYYY-MM-DD)
+  retard    since which night something waits to be sent (YYYY-MM-DD)
 """
 import argparse
 import json
@@ -35,13 +41,26 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _sans_secret as last_look  # noqa: E402
 from _headless_claude import which  # noqa: E402
 from _redact import redact  # noqa: E402
-from _vault_write import write_atomic  # noqa: E402
+from _vault_write import has_notes, write_atomic  # noqa: E402
 
 EXE = ".exe" if os.name == "nt" else ""
 STATE = "sauvegarde.json"
 TRIES = 3
 PUSH_MAX = 2 * 3600  # seconds: a first push can be long
 ASK_MAX = 10         # seconds to know who can read origin, on top of what it takes the person to
+# The kit and Obsidian write in these on every machine: without a rule, two machines would never join. Where lines
+# are only added, both sides' are kept (union); what is written again each time stays as it is here (ours).
+RULES = """\
+Journal/** merge=union
+Profil*/Archive/** merge=union
+Profil*/lessons.md merge=union
+Profil*/memory.md merge=union
+Profil*/controle.md merge=ours
+Profil*/lint.md merge=ours
+.obsidian/workspace*.json merge=ours
+"""
+# What the system and Obsidian write by themselves on each machine: nobody misses it.
+THEIR_OWN = re.compile(r"(?:^|/)(?:\.(?:obsidian|trash)/|\.DS_Store$)")
 
 
 def load(state):
@@ -148,17 +167,66 @@ def public(git, before):
 
 # --------------------------------------------------------------------------- the night
 
+def on_origin(git):
+    """Origin's side of the branch the vault is on, as last seen from here."""
+    return "refs/remotes/origin/" + (git.text("symbolic-ref", "-q", "--short", "HEAD") or "").strip()
+
+
+def tried(git, *args):
+    """The exit code of one git command that meets origin or its notes, once what it says is in the log."""
+    rc, out, err = git.run(*args, timeout=PUSH_MAX)
+    if out or err:
+        print(redact((out + err).decode("utf-8", "replace"))[0].strip())
+    return rc
+
+
+def only_here(git, theirs):
+    """The files kept out of git here that the merge would replace: git does it without a word."""
+    rc, coming, _ = git.run("diff", "--name-only", "--no-renames", "--diff-filter=d", "-z", "HEAD..." + theirs)
+    if rc:  # each machine began its own repository: all of theirs is new here
+        coming = git.run("ls-tree", "-r", "--name-only", "-z", theirs)[1]
+    return [f for f in map(os.fsdecode, sorted(last_look.ignored(git, coming.split(b"\0")[:-1])))
+            if not THEIR_OWN.search(f) and os.path.lexists(os.path.join(git.cwd, f))]
+
+
+def join(git, theirs):
+    """Merges what another machine sent. False when git cannot do it by itself, or would replace a file it does not
+    keep here: the vault is then as it was."""
+    replaced = only_here(git, theirs)
+    if replaced:
+        print("[git] kept out of git here, the merge would replace it: %s" % ", ".join(replaced))
+        return False
+    with tempfile.TemporaryDirectory() as folder:
+        rules = os.path.join(folder, "attributes")
+        with open(rules, "w", encoding="ascii") as f:
+            f.write(RULES)
+        if tried(git, "-c", "core.attributesFile=" + rules, "-c", "merge.ours.driver=true", *last_look.IDENT,
+                 "merge", "--ff", "--no-stat", "--no-edit", theirs) == 0:
+            return True
+    git.run("merge", "--abort")
+    return False
+
+
 def send(git, wait, known):
-    """True once sent. As long as nobody knows who can read origin, it is asked again, and nothing leaves."""
+    """True once sent, with what another machine sent joined first. As long as nobody knows who can read origin, it
+    is asked again, and nothing leaves."""
+    theirs = on_origin(git)
     for attempt in range(1, TRIES + 1):
         if attempt == 1 or known["public"] is None:
             known["public"] = public(git, known.get("public"))
         if known["public"]:
             print("[git] vault push REFUSED — anyone can read origin: make that repository private")
             return False
-        rc, out, err = (1, b"", b"origin does not answer") if known["public"] is None else \
-            git.run("push", "origin", "HEAD", timeout=PUSH_MAX)
-        print(redact((out + err).decode("utf-8", "replace"))[0].strip())
+        if known["public"] is None:
+            print("origin does not answer")
+            rc = 1
+        else:
+            rc = tried(git, "fetch", "-q", "origin")
+            if rc == 0 and git.ok("rev-parse", "-q", "--verify", theirs) and not join(git, theirs):
+                print("[git] another machine's notes do not join by themselves: nothing joined, nothing sent")
+                known["souci"] = known["souci"] or "fusion"
+                return False
+            rc = rc or tried(git, "push", "origin", "HEAD")
         if rc == 0:
             print("[git] vault pushed to origin (attempt %d)" % attempt)
             return True
@@ -175,39 +243,51 @@ def main(argv=None):
     ap.add_argument("--git", default=which("git" + EXE) or "git", help="git executable (default: the one on PATH)")
     ap.add_argument("--no-network", action="store_true", help="save, send nothing")
     ap.add_argument("--wait", type=int, default=60, help="seconds between two tries to send (default 60)")
+    ap.add_argument("--copied-elsewhere", action="store_true", help="the person says so, or wants no copy: remember it")
     args = ap.parse_args(argv)
+    if not has_notes(args.vault):  # moved, emptied, closed to us: the night check says it
+        print("[git] no note can be read in %s: nothing saved" % args.vault)
+        return
     git, state, today = last_look.Git(args.git, args.vault), last_look.state_dir(), time.strftime("%Y-%m-%d")
     known, place = load(state), git.text("rev-parse", "--show-prefix")
+    if args.copied_elsewhere:
+        known["ailleurs"] = True
     if place is None or place.strip():
         print("[git] no repository of its own in %s: nothing saved" % args.vault)
-        if place or not os.path.exists(os.path.join(args.vault, ".git")):  # else it has one, that git cannot open
-            known = {key: known[key] for key in ("partis", "vu") if key in known}
-            remember(state, dict(known, depot="plus-grand" if place else "aucun"))
+        if place or not os.path.exists(os.path.join(args.vault, ".git")):
+            known = {key: known[key] for key in ("partis", "vu", "ailleurs") if key in known}
+            known["depot"] = "plus-grand" if place else "aucun"
+        else:  # it has one, that git cannot open
+            known["souci"] = "pas_enregistre"
+        remember(state, known)
         return
     known.pop("depot", None)
     before = git.text("rev-parse", "HEAD")
     left_out = last_look.save(git, "nightly %s" % today, state)
-    head = git.text("rev-parse", "HEAD")
-    if head != before:
+    halfway = last_look.unfinished(git)
+    known.update(souci="fusion" if halfway else "pas_enregistre" if left_out is None or git.missed else None,
+                 copie=bool(known.get("ailleurs") or git.text("remote")))
+    if git.text("rev-parse", "HEAD") != before:
         print("[git] personal vault committed")
     if left_out is not None:
-        known["ecartes"] = left_out
+        known["ecartes"] = last_look.to_tell(git, left_out)
         for f in left_out:
             print("[secrets] left out of the backup, a key or a password is written in it: %s" % f)
     to, sent = [address for _, address in addresses(git)], False
     if known.get("adresse") != to:
         known.update(public=None, adresse=to)
+    first = known.pop("retard", today)
     if to:
-        known.setdefault("retard", today)  # before sending, which can be stopped half way
+        if git.text("rev-parse", "HEAD") != git.text("rev-parse", "-q", "--verify", on_origin(git)):
+            known["retard"] = first  # before sending, which can be stopped half way
         remember(state, known)
         if args.no_network:
             print("[git] vault push SKIPPED — no network (commits stay local, origin falls behind)")
-        else:
+        elif not halfway:
             sent = send(git, args.wait, known)
-    if sent or not to or known.get("public"):
+    if sent or known.get("public"):
         known.pop("retard", None)
-    branch = (git.text("symbolic-ref", "-q", "--short", "HEAD") or "").strip()
-    there = head if sent else git.text("rev-parse", "-q", "--verify", "refs/remotes/origin/" + branch)
+    there = git.text("rev-parse", "-q", "--verify", "HEAD" if sent else on_origin(git))
     if there:
         try:
             found = already_there(git, state, known.get("vu"), there.strip())
@@ -215,6 +295,7 @@ def main(argv=None):
         except Exception as e:  # looked at again tomorrow
             print("[secrets] could not look at what origin already has: %s %s" % (type(e).__name__, e))
     remember(state, known)
+    print("[backup] %s" % (known["souci"] or known["public"] and "public" or "retard" in known and "retard" or "done"))
 
 
 if __name__ == "__main__":
