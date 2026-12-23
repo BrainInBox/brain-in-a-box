@@ -51,16 +51,14 @@ class Bridge(Home):
         self.assertEqual((r.returncode, r.stderr), (0, b""))
         return json.loads(r.stdout.decode("utf-8"))
 
-    def test_a_plugin_gets_the_brain_at_the_start_and_a_reminder_after_a_correction(self):
+    def test_a_plugin_gets_the_brain_at_the_start_and_nothing_after(self):
         for agent in ("hermes", "opencode"):
             with self.subTest(agent):
                 d = self.ask(agent, {"session_id": agent, "prompt": "bonjour", "cwd": "/srv/x", "start": True})
                 self.assertIn(MARK, d["brain"])
                 self.assertIn("always give the date of an invoice", d["brain"])
-                self.assertEqual(d["reminder"], "")
                 d = self.ask(agent, {"session_id": agent, "prompt": WRONG, "cwd": "/srv/x", "start": False})
-                self.assertEqual(d["brain"], "")
-                self.assertIn("lessons.md", d["reminder"])
+                self.assertEqual(d, {"brain": ""})
                 self.assertEqual(self.journal().count("%s · sid:`%s`" % (agent, agent)), 1)
         self.assertIn("hermes · sid:`hermes`\n  - intent: bonjour\n", self.journal())
         self.assertNotIn("sid:`opencode`\n  - intent", self.journal(), "its plugin did not say they may be kept")
@@ -74,22 +72,19 @@ class Bridge(Home):
         say = {"hook_event_name": "BeforeAgent", "session_id": "g1", "cwd": "/srv/x"}
         # gemini -p gives back, before the message, what SessionStart added: not the person's words.
         self.assertEqual(self.ask("gemini", {**say, "prompt": "<hook_context>%s</hook_context>\n\nrange mes notes" % WRONG}), {})
-        self.assertIn("lessons.md", of(self.ask("gemini", {**say, "prompt": WRONG})))
+        self.assertEqual(self.ask("gemini", {**say, "prompt": WRONG}), {})
         self.assertIn("range mes notes", self.journal())
         self.assertNotIn("hook_context", self.journal())
         self.assertEqual(self.journal().count("sid:`g1`"), 1)
 
-    def test_antigravity_once_per_message_and_never_for_a_sub_agent(self):
+    def test_antigravity_once_per_conversation_and_never_for_a_sub_agent(self):
         say = {"hookEventName": "PreInvocation", "conversationId": "a1", "rootConversationId": "a1", "cwd": "/srv/x"}
 
         def of(d):
             return "".join(s["systemMessage"]["systemMessage"] for s in d.get("injectSteps", []))
         self.assertIn(MARK, of(self.ask("antigravity", {**say, "lastUserInput": "bonjour"})))
-        self.assertEqual(self.ask("antigravity", {**say, "lastUserInput": "bonjour"}), {})
-        again = of(self.ask("antigravity", {**say, "lastUserInput": WRONG}))
-        self.assertIn("lessons.md", again)
-        self.assertNotIn(MARK, again)
-        self.assertEqual(self.ask("antigravity", {**say, "lastUserInput": WRONG}), {})
+        for prompt in ("bonjour", WRONG):
+            self.assertEqual(self.ask("antigravity", {**say, "lastUserInput": prompt}), {})
         self.assertEqual(self.ask("antigravity", {**say, "conversationId": "a2", "lastUserInput": "x"}), {})
         self.assertEqual(self.journal().count("sid:`"), 1)
 
@@ -482,8 +477,7 @@ console.log(JSON.stringify([await turn("s1", "bonjour"), await turn("s1", %s), a
         r = subprocess.run([shutil.which("node"), str(script)], capture_output=True, env=self.env, cwd=str(self.home), timeout=60)
         one, two, three, child = json.loads(r.stdout or r.stderr)
         self.assertIn(MARK, one[1])
-        self.assertEqual((len(one), two[:2], len(two), three, child), (2, one, 3, one, ["base"]))
-        self.assertIn("lessons.md", two[2])
+        self.assertEqual((len(one), two, three, child), (2, one, one, ["base"]))
         [kept] = (self.home / ".brain-in-a-box" / "said").iterdir()
         self.assertEqual(kept.read_text(encoding="utf-8").count("\n"), 3, "not the sub-agent's")
         subprocess.run([shutil.which("node"), str(script), "run"], capture_output=True, env=self.env,

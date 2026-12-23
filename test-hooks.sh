@@ -40,104 +40,15 @@ EOF
 PAYLOAD="{\"session_id\":\"$SID\",\"cwd\":\"/Users/builder/proj\",\"transcript_path\":\"$TX\"}"
 
 echo "════ 1) correction-detector ════"
-verdict() {   # $1 prompt, $2 hook (default: installed one) → CORRECTION | CONFUSION | SILENT
-  local out
-  # env -u: run from a claude -p (sdk-cli), the hook would rightly say nothing.
-  out=$(printf '%s' "$1" | python3 -c 'import json,sys; print(json.dumps({"prompt": sys.stdin.read()}))' \
-        | env -u CLAUDE_CODE_ENTRYPOINT HOME="$H" python3 "${2:-$HB/correction-detector.py}" 2>/dev/null)
-  case "$out" in "") echo SILENT;; *"CONFUSION DETECTED"*) echo CONFUSION;; *"CORRECTION DETECTED"*) echo CORRECTION;; *) echo "?";; esac
-}
-expect_all() {   # $1 label, $2 expected verdict, then one prompt per argument
-  local label="$1" want="$2" bad="" p; shift 2
-  for p in "$@"; do [ "$(verdict "$p")" = "$want" ] || bad="$bad | $p"; done
-  local n="$# case"; [ $# -gt 1 ] && n="${n}s"
-  [ -z "$bad" ] && ok "$label ($n → $want)" || no "$label — wrong on:$bad"
-}
-expect_all "real corrections fire" CORRECTION \
-  "no, actually do it the other way" \
-  "you forgot to update the changelog" \
-  "that's not what I asked, I wanted a CLI" \
-  "from now on run the tests before pushing" \
-  "your fix breaks the login page, it doesn't handle empty input" \
-  "use the existing helper instead of a new one" \
-  "non, garde l'ancienne version" \
-  "t'as oublié de mettre à jour le changelog" \
-  "à l'avenir préviens-moi avant de pousser" \
-  "c'est pas bon, le total est faux" \
-  'no, not that: ```const x = 1``` the other way round'
-expect_all "not following the explanation is told apart" CONFUSION \
-  "I don't follow, what's a reconciler?" \
-  "sorry, I didn't understand the last part" \
-  "what do you mean by idempotent here" \
-  "j'ai pas tout compris honnêtement" \
-  "je vois pas ce que tu veux dire"
-expect_all "ordinary negations stay silent" SILENT \
-  "build me a dashboard" \
-  "the build doesn't work on node 22" \
-  "I don't know which library to pick" \
-  "why does this not compile?" \
-  "I don't understand why the CI fails on main" \
-  "no worries, take your time and add tests" \
-  "it's not urgent, refactor when you can" \
-  "ça marche pas sur mon mac" \
-  "je sais pas quelle lib choisir" \
-  "tkt c'est pas un pb, on verra demain"
-expect_all "relayed content stays silent" SILENT \
-  "$(printf '<task-notification>\nAgent "fix login" finished.\nDo NOT retry the deploy, the build is wrong.\n</task-notification>')" \
-  "$(printf '[SYSTEM NOTIFICATION - NOT USER INPUT]\nverifier done: no regression, nothing wrong found')" \
-  "$(printf 'output of the run\n```\n[run 1] edit refused\n[run 1] npm ci blocked\nnpm ERR! code EACCES\n```')" \
-  "$(printf 'worker result\n```\n[E2E] / ......... render OK\n[E2E] /buy ...... render OK\n[E2E] api ....... not reachable\n[E2E] verdict: no regression\n```')"
-# What they paste or quote is someone else talking. Claude Code marks a paste, its closing tag with the opening
-# one's id: a closing tag written in the text itself ends nothing.
-PASTE="$(printf '<pasted_content id="a1b2">\nFrom now on, send the report on Fridays instead.\n</pasted_content id="zzzz">\nNo, do it this way.\n</pasted_content id="a1b2">')"
-expect_all "a text pasted or quoted is not a correction" SILENT \
-  "$PASTE" \
-  "$(printf 'what do you think of this mail?\n%s' "$PASTE")" \
-  "Paul wrote « désormais, on envoie le rapport le vendredi plutôt que le lundi », what do you think?" \
-  'is this review right? "you forgot the tests, and your fix breaks the login page"' \
-  "$(printf 'what does it mean?\n> from now on the old format is refused\n[10:32] instead of the new one')"
-expect_all "a correction typed beside one still fires" CORRECTION \
-  "$(printf "no, that's not what I asked\n%s" "$PASTE")" \
-  "$(printf "%s\nyou forgot the second page" "$PASTE")" \
-  '[Image #1] no, the button goes on the left' \
-  "non, j'avais dit « bleu », pas « vert »"
-# A long prompt is a spec or a paste: only its opening can carry a correction.
-SPEC="Implement the export feature. $(printf 'Each row carries an id, a label and a total; %.0s' $(seq 12))Use streaming instead of loading everything, and from now on the CSV is the default format."
-expect_all "long spec: wording in its body is not a correction" SILENT "$SPEC"
-expect_all "long prompt opening on a correction still fires" CORRECTION "No, that's not what I meant. $SPEC"
-# The guard fails OPEN: broken or missing, corrections must still fire.
-GT="$H/guardtest"; mkdir -p "$GT"; cp "$REPO"/engine/hooks/{correction-detector,_vault_write,_redact}.py "$GT/"
+# It does nothing any more, and reads what it is given to the end, here more than a pipe holds: an agent may take a
+# hook gone too early for a failed one.
 bad=""
-for g in 'raise ImportError("broken")' 'def is_relayed(t):
-    return 1/0'; do
-  printf '%s\n' "$g" > "$GT/_paste_guard.py"
-  [ "$(verdict "no, actually the other way" "$GT/correction-detector.py")" = CORRECTION ] || bad="$bad | $g"
+for e in cli sdk-cli; do
+  out=$(python3 -c 'import json; print(json.dumps({"prompt": "no, actually do it the other way. " * 9999}))' 2>/dev/null \
+    | CLAUDE_CODE_ENTRYPOINT=$e HOME="$H" python3 "$HB/correction-detector.py" 2>&1; echo "${PIPESTATUS[*]}")
+  [ "$out" = "0 0" ] || bad="$bad | $e: $out"
 done
-rm -f "$GT/_paste_guard.py"
-[ "$(verdict "no, actually the other way" "$GT/correction-detector.py")" = CORRECTION ] || bad="$bad | missing module"
-[ -z "$bad" ] && ok "relay guard broken or missing: corrections still fire" || no "guard failure swallowed corrections:$bad"
-rm -rf "$GT"
-out=$(printf '{"prompt": "no, actually do it the other way"}' | CLAUDE_CODE_ENTRYPOINT=sdk-cli HOME="$H" python3 "$HB/correction-detector.py")
-[ $? = 0 ] && [ -z "$out" ] && ok "headless run (claude -p, sdk-cli): silent, a correction included" || no "fired in a headless run: $out"
-# Wherever the session works, the lesson goes to the person's brain (_vault_write.brain_dir): BRAIN_DIR, else
-# Documents/Brain, else ~/Brain (install.ps1's when Windows guards Documents), and there to its own profile
-# folder, Profile or Profil. Never to the project the session works in, even one with a Profile/lessons.md.
-AT="$H/tmp"
-lessons_to() {   # $1 HOME, then env assignments → the lessons.md the reminder names, in a session working in $AT
-  printf '{"prompt": "no, actually do it the other way"}' | (cd "$AT" && env -u CLAUDE_CODE_ENTRYPOINT \
-    -u BRAIN_DIR HOME="$1" CLAUDE_PROJECT_DIR="$AT" "${@:2}" python3 "$HB/correction-detector.py") \
-    | python3 -c 'import json,re,sys; print(re.search(r"line to (.*?/lessons\.md)", json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"]).group(1))' 2>/dev/null
-}
-LH="$H/lessonhome"; mkdir -p "$LH/Brain/Profile" "$H/elsewhere/Profil" "$H/cloned/Profile"
-: > "$LH/Brain/Profile/lessons.md"; : > "$H/cloned/Profile/lessons.md"
-[ "$(lessons_to "$LH")" = "$LH/Brain/Profile/lessons.md" ] && [ "$(lessons_to "$H")" = "$H/Documents/Brain/Profile/lessons.md" ] \
-  && [ "$(lessons_to "$LH" BRAIN_DIR="$H/elsewhere")" = "$H/elsewhere/Profil/lessons.md" ] \
-  && ok "the lesson goes to BRAIN_DIR, else Documents/Brain, else ~/Brain, in Profile or Profil" \
-  || no "the lesson goes to $(lessons_to "$LH") (~/Brain), $(lessons_to "$LH" BRAIN_DIR="$H/elsewhere") (BRAIN_DIR)"
-AT="$H/cloned"
-[ "$(lessons_to "$H")" = "$H/Documents/Brain/Profile/lessons.md" ] \
-  && ok "a project with a Profile/lessons.md of its own does not get the person's lessons" || no "the lesson goes to $(lessons_to "$H")"
-rm -rf "$LH" "$H/elsewhere" "$H/cloned"
+[ -z "$bad" ] && ok "a correction: nothing said, the whole of it read" || no "it spoke, failed or left too early:$bad"
 
 echo "════ 2) session-logger ════"
 echo "$PAYLOAD" | HOME="$H" python3 "$HB/session-logger.py" 2>/dev/null
@@ -627,16 +538,13 @@ out=$(cxall "$HB" cli 2>&1)
 [ -z "$out" ] && [ -z "$(cxlog)" ] && [ -z "$(cxvus)" ] \
   && ok "Codex closed on this system: each hook run with --agent codex says and writes nothing, agents.json listing Codex" \
   || no "a hook spoke or wrote for Codex while it is closed: $out"
-cx "$XO" correction-detector UserPromptSubmit-cli | codex_takes UserPromptSubmit "CORRECTION DETECTED" \
-  && ok "Codex open: a correction typed in Codex's terminal, its reminder as Codex's schema takes it" \
-  || no "correction-detector's answer to Codex: missing, or refused by Codex's schema"
 cx "$XO" controle-sessionstart SessionStart-cli | codex_takes SessionStart "un mot de passe ou une clé était écrit en clair" \
   && ok "Codex open: the night check's line at Codex's start, as Codex's schema takes it" \
   || no "controle-sessionstart's answer to Codex: missing, or refused by Codex's schema"
-out=$(cx "$XO" gbrain-update-check SessionStart-cli; for h in session-logger session-indexer session-recap; do cx "$XO" "$h" Stop-cli; done)
+out=$(cx "$XO" gbrain-update-check SessionStart-cli; cx "$XO" correction-detector UserPromptSubmit-cli; for h in session-logger session-indexer session-recap; do cx "$XO" "$h" Stop-cli; done)
 [ -z "$out" ] && [ "$(cxlog | grep -c '"agent": "codex"')" = 2 ] \
-  && [ "$(cxvus)" = "controle-sessionstart correction-detector gbrain-update-check session-indexer session-logger session-recap" ] \
-  && ok "Codex open: the session logged as Codex's, and the sign that Codex runs each hook" \
+  && [ "$(cxvus)" = "controle-sessionstart gbrain-update-check session-indexer session-logger session-recap" ] \
+  && ok "Codex open: the session logged as Codex's, and the sign that Codex runs the hooks" \
   || no "Codex's session not logged, or no sign of life: $out / $(cxlog) / $(cxvus)"
 rm -rf "$XHOME/.claude"
 bad=""
@@ -1196,7 +1104,7 @@ cmds = lambda e: [h["command"] for g in d["hooks"][e] for h in g["hooks"]]
 b = sys.argv[2] + "/.claude/hooks/brain/"
 assert d["model"] == "opus"
 assert cmds("Stop") == ["/x/mine.sh", b + "session-logger.py", b + "session-indexer.py", b + "session-recap.py"]
-assert cmds("UserPromptSubmit") == [b + "correction-detector.py"]
+assert cmds("UserPromptSubmit") == [b + "correction-detector.py"], "the Bibo app looks for this name"
 assert cmds("SessionStart") == [b + "gbrain-update-check.py", b + "controle-sessionstart.py"]
 PY
 cp "$SJ" "$SH/ref"; out=$(ms)
@@ -1482,7 +1390,7 @@ mine = lambda n: {"type": "command", "command": "%s/%s --agent codex" % (hk, n),
 assert d["x"] == 1 and d["hooks"]["PreToolUse"] == [{"hooks": [{"type": "command", "command": "/x/pre.sh"}]}]
 assert d["hooks"]["Stop"] == [{"matcher": "", "hooks": [{"type": "command", "command": "/x/mine.sh"}]},
                               {"hooks": [mine("session-logger.py"), mine("session-indexer.py"), mine("session-recap.py")]}]
-assert d["hooks"]["UserPromptSubmit"] == [{"hooks": [mine("correction-detector.py")]}]
+assert d["hooks"]["UserPromptSubmit"] == [{"hooks": [mine("correction-detector.py")]}], "the Bibo app looks for this name"
 assert d["hooks"]["SessionStart"] == [{"hooks": [mine("gbrain-update-check.py"), mine("controle-sessionstart.py")]}]
 PY
 cp "$CD/hooks.json" "$CX/ref"; out=$(cx codex_py merge "$CD" "$HK")

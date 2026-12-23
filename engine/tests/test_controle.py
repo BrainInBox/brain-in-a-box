@@ -842,6 +842,14 @@ class Lessons(unittest.TestCase):
                      "نوشته\u200cها را کوتاه کن", "أجب بالعربية\u200f.", "תמיד בעברית\u200e.", "शक्\u200dति"):
             self.assertFalse(held_back("- **[x]** -> rule: %s (when: always)" % text, "2026-10-01"), text)
 
+    def test_what_a_machine_wrote_is_told_from_what_they_typed(self):
+        for text in ('<task-notification>\nAgent "fix login" finished.\n</task-notification>',
+                     "worker result\n```\n[E2E] / ..... OK\n[E2E] /buy .. OK\n[E2E] api ... not reachable\n```",
+                     "what is this?\n```\n%s\n```" % ("x" * 400)):
+            self.assertTrue(rules.is_relayed(text), text)
+        for text in ("no, not that: ```const x = 1``` the other way round", "do it again, one page at a time. " * 20):
+            self.assertFalse(rules.is_relayed(text), text)
+
     def test_a_sentence_the_evening_quoted_is_never_set_aside_as_a_pasted_text(self):
         said, ctx = "ne touche plus jamais à node_modules/ sans me le dire", rules.Context(date(2026, 10, 14))
         for line, found in (("- " + said, 1), ('- "%s"' % said, 0), ('- ~~"%s"~~' % said, 0)):

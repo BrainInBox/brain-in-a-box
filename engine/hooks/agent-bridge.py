@@ -4,17 +4,15 @@ and Antigravity. Each has its own way to call a hook; this turns it into the kit
 
     agent-bridge.py --agent hermes|opencode|gemini|antigravity      (its JSON on stdin)
 
-What a session gets, from the same scripts as Claude Code's:
-- when it starts, where the brain is, the language to speak, the rules, the latest lessons, the names of the
-  latest notes, how to search them and what to write down (controle-sessionstart.py), and the night's work,
-  when it was missed (gbrain-update-check.py);
-- on a message that corrects the agent, the reminder to write the rule down (correction-detector.py).
+What a session gets when it starts, from the same scripts as Claude Code's: where the brain is, the language to
+speak, the rules, the latest lessons, the names of the latest notes, how to search them and what to write down
+(controle-sessionstart.py), and the night's work, when it was missed (gbrain-update-check.py).
 What the brain gets: one block per session in the day's journal (its first message, its folder), and, from
 OpenCode, Gemini CLI and Antigravity, the person's messages, kept a week for the evening's reflection. Gemini
 CLI and Antigravity send a command's text as if it had been typed: theirs are for the journal only.
 
 Hermes and OpenCode are called by the kit's own plugins (engine/harness/), with
-{"session_id", "prompt", "cwd", "start"}, and get {"brain", "reminder"}. OpenCode's adds "keep": whether
+{"session_id", "prompt", "cwd", "start"}, and get {"brain"}. OpenCode's adds "keep": whether
 this message may be kept, in the journal too. Gemini CLI and Antigravity call it themselves (wired by
 engine/harness/wire.py) and get the answer their documentation asks for.
 
@@ -37,8 +35,6 @@ NAMES = {"hermes": "hermes", "opencode": "opencode", "gemini": "gemini", "antigr
 HOOK_CONTEXT = re.compile(r"\A\s*<hook_context>.*?</hook_context>\s*", re.S)
 SID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 HOOK_TIMEOUT = 6
-# Hermes writes a longer answer to a file and shows the agent its beginning only.
-TOTAL_MAX = 9_900
 SEEN_DAYS, KEPT_DAYS = 30, 7
 KEPT_MAX = 4_000   # characters of a message: a longer one is a paste
 
@@ -53,10 +49,9 @@ def load(name):
 
 def hook(name, payload, cwd):
     """What a hook of the kit's adds to the session ("" for nothing)."""
-    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
     try:
         r = subprocess.run([sys.executable, os.path.join(HERE, name + ".py")], input=json.dumps(payload).encode(),
-                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=HOOK_TIMEOUT, env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=HOOK_TIMEOUT,
                            cwd=cwd if cwd and os.path.isdir(cwd) else None)
         text = json.loads(r.stdout.decode("utf-8"))["hookSpecificOutput"]["additionalContext"]
         return text if isinstance(text, str) else ""
@@ -71,10 +66,6 @@ def brain(cwd, source="startup"):
     if text:
         hook("gbrain-update-check", {}, cwd)
     return text
-
-
-def reminder(prompt, cwd):
-    return hook("correction-detector", {"prompt": prompt, "cwd": cwd}, cwd) if prompt else ""
 
 
 def session_file(name, sid):
@@ -173,28 +164,18 @@ def text_of(d, *keys):
     return ""
 
 
-def joined(*parts):
-    """The parts that fit, the first ones first."""
-    out = ""
-    for p in parts:
-        both = out + "\n\n" + p if out and p else out or p
-        out = both if len(both) <= TOTAL_MAX else out
-    return out
-
-
 def plugin(agent, d):
     sid, prompt, cwd = text_of(d, "session_id"), text_of(d, "prompt"), text_of(d, "cwd")
     b = brain(cwd) if d.get("start") is True else ""
-    r = reminder(prompt, cwd)
     keep = agent == "opencode" and d.get("keep") is True   # Hermes's own database is read
     noted(agent, sid, prompt, cwd, said=keep or agent == "hermes")
     if keep:
         kept(agent, sid, prompt, cwd)
-    return {"brain": b, "reminder": r if len(b) + len(r) + 2 <= TOTAL_MAX else ""}
+    return {"brain": b}
 
 
 def gemini(agent, d):
-    event, cwd = text_of(d, "hook_event_name"), text_of(d, "cwd")
+    event, cwd, text = text_of(d, "hook_event_name"), text_of(d, "cwd"), ""
     if event == "SessionStart":
         # A resumed session has it already.
         text = brain(cwd, d["source"]) if d.get("source") in ("startup", "clear") else ""
@@ -202,23 +183,20 @@ def gemini(agent, d):
         # Without a terminal (gemini -p), what SessionStart added comes back in front of the message.
         sid, sent = text_of(d, "session_id"), text_of(d, "prompt")
         prompt = HOOK_CONTEXT.sub("", sent)
-        text = reminder(prompt, cwd)
         noted(agent, sid, prompt, cwd)
         if prompt == sent:   # typed in a terminal
             kept(agent, sid, prompt, cwd)
-    else:
-        text = ""
     return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}} if text else {}
 
 
 def antigravity(agent, d):
     """PreInvocation comes before every call to the model, several times for one message: the brain is
-    given at the first one of a conversation, a reminder at the first one of a message."""
+    given at the first one of a conversation."""
     sid, prompt, cwd = text_of(d, "conversationId"), text_of(d, "lastUserInput"), text_of(d, "cwd")
     if not SID.fullmatch(sid) or text_of(d, "rootConversationId") not in ("", sid):
         return {}
     start, message = seen(agent, sid, prompt)
-    text = joined(brain(cwd) if start else "", reminder(prompt, cwd) if message else "")
+    text = brain(cwd) if start else ""
     noted(agent, sid, prompt, cwd)
     if message:
         kept(agent, sid, prompt, cwd)

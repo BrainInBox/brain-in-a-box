@@ -1,6 +1,5 @@
 // brain-in-a-box for OpenCode: agent-bridge.py says what a session is told of the brain, and this adds
-// it to the system prompt, the same text at each turn. A message that corrects the agent adds the
-// reminder to write the rule down, for that turn. Nothing for a sub-agent's session. Any error adds
+// it to the system prompt, the same text at each turn. Nothing for a sub-agent's session. Any error adds
 // nothing: the session goes on as without the plugin.
 import { spawn } from "node:child_process"
 
@@ -61,13 +60,12 @@ export const BrainInABox = async ({ directory }) => {
       const from = output.message?.model?.providerID || input.model?.providerID
       // "opencode run": a program may have written the message.
       const keep = typed && !process.argv.includes("run") && !atHome(from, settings.provider?.[from])
-      const d = await ask({ session_id: id, prompt, cwd: directory, start: !known?.brain, keep })
-      sessions.set(id, { brain: known?.brain || d.brain || "", reminder: d.reminder || "" })
+      const d = await ask({ session_id: id, prompt, cwd: directory, start: !known, keep })
+      sessions.set(id, known || d.brain || "")
     },
     "experimental.chat.system.transform": async (input, output) => {
-      const s = sessions.get(input.sessionID)
-      if (s?.brain) output.system.push(s.brain)
-      if (s?.reminder) output.system.push(s.reminder)
+      const known = sessions.get(input.sessionID)
+      if (known) output.system.push(known)
     },
   }
 }

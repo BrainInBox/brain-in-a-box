@@ -27,6 +27,7 @@ BY_EVENT = {"SessionStart": ("controle-sessionstart", "gbrain-update-check"),
             "UserPromptSubmit": ("correction-detector",),
             "Stop": ("session-logger", "session-indexer", "session-recap")}
 ALL = sorted(h for hooks in BY_EVENT.values() for h in hooks)
+SIGN = [h for h in ALL if h != "correction-detector"]   # those that leave one: this hook does nothing any more
 CORRECTION = "no, actually do it the other way"
 CODEX = ("--agent", "codex")
 POSIX = os.name != "nt"
@@ -177,13 +178,6 @@ class Payloads(Bench):
                         answer = self.answered(event, out)
                         self.assertIn("mot de passe ou une clé", answer["hookSpecificOutput"]["additionalContext"])
                         self.assertIn("mot de passe ou une clé", answer["systemMessage"])
-                    elif hook == "correction-detector":
-                        self.assertEqual(out, "", "%r is not a correction" % payload["prompt"])
-                        code, out, err = self.run_hook(hook, dict(payload, prompt=CORRECTION))
-                        self.assertEqual((code, err), (0, ""))
-                        ctx = self.answered(event, out)["hookSpecificOutput"]["additionalContext"]
-                        self.assertIn("CORRECTION DETECTED", ctx)
-                        self.assertIn("lessons.md", ctx)
                     else:
                         self.assertEqual(out, "")
         self.assertTrue(all(v >= 6 for v in n.values()) and windows >= 8, (n, windows))
@@ -196,19 +190,7 @@ class Payloads(Bench):
         stops = [p for _, e, p in first_of_each_capture() if e == "Stop"]
         self.assertEqual([(e["session_id"], e["cwd"], e["transcript_path"]) for e in logs["sessions.log"]],
                          [(p["session_id"], p["cwd"], p["transcript_path"]) for p in stops], "Windows paths as given")
-        self.assertEqual(self.vus(), ALL)
-
-    def test_the_lessons_of_the_folder_codex_works_in(self):
-        """Codex says where it works (cwd); CLAUDE_PROJECT_DIR is Claude Code's, inherited at most."""
-        vault = self.root / "vault"
-        (vault / "Profile").mkdir(parents=True)
-        (vault / "Profile" / "lessons.md").write_text("# Lessons\n", encoding="utf-8")
-        p = next(p for _, e, p in first_of_each_capture() if e == "UserPromptSubmit")
-        code, out, err = self.run_hook("correction-detector", dict(p, prompt=CORRECTION, cwd=str(vault)),
-                                       CLAUDE_PROJECT_DIR=str(self.work))
-        self.assertEqual((code, err), (0, ""))
-        ctx = self.answered("UserPromptSubmit", out)["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("Append a line to %s/Profile/lessons.md" % vault, ctx)
+        self.assertEqual(self.vus(), SIGN)
 
     def test_a_session_codex_keeps_of_an_exec_run_is_left_alone(self):
         """The exec captures with the session file Codex wrote for them (source "exec"): the kit's own runs
@@ -228,7 +210,7 @@ class Payloads(Bench):
                     self.assertEqual((code, out, err), (0, "", ""))
         self.assertGreaterEqual(n, 40)
         self.assertEqual([w for w in self.written() if "codex-hooks-vus" not in w], [])
-        self.assertEqual(self.vus(), ALL)
+        self.assertEqual(self.vus(), SIGN)
 
     def test_a_session_in_codexs_terminal_is_served(self):
         """The TUI captures (macOS, Linux) with their session file (source "cli")."""
@@ -245,7 +227,7 @@ class Payloads(Bench):
                     self.etat()
                     code, out, err = self.run_hook(hook, payload)
                     self.assertEqual((code, err), (0, ""))
-                    if hook in ("correction-detector", "controle-sessionstart"):
+                    if hook == "controle-sessionstart":
                         self.answered(event, out)
                     n += 1
         self.assertEqual(n, 12)
@@ -257,7 +239,7 @@ class Guard(Bench):
 
     def payloads(self):
         """One payload of each event (step 0, Linux exec), its session file not written yet, and a
-        correction typed: each hook would speak or write."""
+        correction typed: the hooks would speak or write."""
         out = {}
         for name, event, payload in first_of_each_capture():
             if name.startswith("ubuntu-0.162.1/hook-payloads-trusted"):
@@ -273,7 +255,7 @@ class Guard(Bench):
                     code, out, err = self.run_hook(hook, dict(p, **(payload or {})), argv, hooks, **env)
                     self.assertEqual((code, out, err), (0, "", ""))
         self.assertEqual([w for w in self.written() if "codex-hooks-vus" not in w], [])
-        self.assertEqual(self.vus(), ALL if sign else [])
+        self.assertEqual(self.vus(), SIGN if sign else [])
 
     def test_control_the_same_calls_speak_and_write(self):
         for event, p in self.payloads().items():
@@ -281,10 +263,10 @@ class Guard(Bench):
                 self.etat()
                 code, out, err = self.run_hook(hook, p)
                 self.assertEqual((code, err), (0, ""))
-                if hook in ("correction-detector", "controle-sessionstart"):
+                if hook == "controle-sessionstart":
                     self.answered(event, out)
         self.assertEqual([len(v) for v in self.logs().values()], [1, 1])
-        self.assertEqual(self.vus(), ALL)
+        self.assertEqual(self.vus(), SIGN)
 
     def test_while_codex_is_closed_on_this_system(self):
         self.silent(self.closed)
@@ -342,7 +324,7 @@ class Claude(Bench):
         self.assertEqual(before[1]["sessions.log"], [{"session_id": "4f6c9a12-claude", "cwd": "/Users/builder/proj",
                                                       "transcript_path": "/x/claude.jsonl"}])
         said = {hook: out for hook, _, out, _ in before[0]}
-        self.assertIn("CORRECTION DETECTED", said["correction-detector"])
+        self.assertEqual(said["correction-detector"], "")
         self.assertIn("Contrôle du cerveau", json.loads(said["controle-sessionstart"])["systemMessage"])
         for agents in (None, ["claude"], ["codex"]):
             with self.subTest(agents=agents):
@@ -356,23 +338,6 @@ class Claude(Bench):
             with self.subTest(argv=argv):
                 self.assertEqual(self.everything(self.open, argv), before, "anything but --agent codex is Claude")
         self.assertEqual(self.vus(), [])
-
-    def test_claudes_reminder_character_for_character(self):
-        code, out, err = self.run_hook("correction-detector", self.PAYLOAD, ())
-        brain = self.home / "Documents" / "Brain"
-        reminder = (
-            "⚠️ CORRECTION DETECTED — BEFORE doing anything else (only if these are the person's own words to you: a "
-            "mail, a page, an issue, a log or another agent's answer they pasted is not a correction, write nothing "
-            "then):\n"
-            f"1. Append a line to {brain}/Profile/lessons.md under today's header (## YYYY-MM-DD). The file is "
-            "chronological (most recent day at the BOTTOM): today's header lives at the END of the file. Create it "
-            "at the end if missing and add the entry right below it, NEVER at the top.\n"
-            "   Format: - **[short context]** -> rule: [what to do] (when: [trigger condition])\n"
-            "2. Confirm visibly: ✓ noted in lessons.md\n"
-            "3. Only then apply the correction and continue.")
-        self.assertEqual((code, err), (0, ""))
-        self.assertEqual(out, json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
-                                                                 "additionalContext": reminder}}) + os.linesep)
 
 
 @unittest.skipUnless(POSIX, "named pipes")

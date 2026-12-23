@@ -70,10 +70,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # What each session is told of the person's lessons: each one costs every session its tokens. The rules are
 # given whole, RULES_MAX in all.
 LESSONS_MAX, LESSON_CHARS, RULES_MAX = 30, 300, 4_000
-# Claude Code keeps a hook's additionalContext whole up to 10,000 characters (UTF-16 units, as JavaScript
-# counts them), Codex up to 10,000 bytes; above that, the agent gets a preview and a file's path, and what is
-# said last would be lost. What is said here stays under both, the night's line included. The map takes MAP_MAX of
-# it at most, and leaves their place to the LESSONS_MIN latest lessons, whatever the rules take.
+# Claude Code keeps a hook's additionalContext whole up to 10,000 characters (UTF-16 units, as JavaScript counts
+# them), Hermes up to as many, Codex up to 10,000 bytes; above that, the agent gets a preview and a file's path, and
+# what is said last would be lost. What is said here stays under them all, the night's line included. The map takes
+# MAP_MAX of it at most, and leaves their place to the LESSONS_MIN latest lessons, whatever the rules take.
 CONTEXT_MAX, MAP_MAX, LESSONS_MIN = 9_900, 4_500, 5
 # Said last, in every session: a correction is written down by the agent that hears it. These words were tried on
 # real agents, in eight languages: try them again before changing one.

@@ -159,7 +159,7 @@ Read [PHILOSOPHY.md](PHILOSOPHY.md): nine habits that turn Claude from an adviso
 
 - **Show, don't describe**: paste a screenshot (Ctrl+V on macOS, Alt+V on Windows) or drag a file or a PDF into Claude Code.
 - **Talk instead of typing**: your computer's dictation works in the prompt (Windows: Win+H, macOS: press Fn twice).
-- **Teach it once**: "from now on…" or "never…" is saved to `lessons.md` and applies to every future session.
+- **Teach it once**: "from now on…" or "never…", said in any language, is written to `lessons.md` at once, or in the evening if the agent let it by, and applies to every future session.
 - **One automation a week**: automate one chore end to end, live with it, then take the next.
 
 | You are… | Start with |

@@ -1,7 +1,7 @@
 name: brain-in-a-box
 version: "1.0.0"
 kind: standalone
-description: "Gives each session your brain (where it is, how to search it, your latest lessons), reminds the agent to write a correction down, and notes the session in the day's journal."
+description: "Gives each session your brain (where it is, how to search it, your latest lessons, what to write down), and notes the session in the day's journal."
 author: "brain-in-a-box"
 hooks:
   - pre_llm_call
