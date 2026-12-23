@@ -44,4 +44,4 @@ leurs options d'avant ne changent pas.
 - `terrain.yml`, chaque nuit : installation neuve et mise à jour sur macOS, Windows et Linux, sept nuits
   d'entretien, `brain-verify`, le vrai Claude Code. Le parcours de l'application est parti avec elle.
 - La recherche par le sens demande une clé Voyage : la CI la teste contre un faux serveur, et sur une
-  vraie machine `brain-verify` dit combien de passages sont prêts.
+  vraie machine `brain-verify` dit si elle marche.

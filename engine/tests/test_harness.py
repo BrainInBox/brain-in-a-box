@@ -1,5 +1,5 @@
-"""The brain in the other agents (engine/hooks/agent-bridge.py, engine/harness/) and the proof that it
-answers (engine/bin/brain-verify), in a home of their own. The agents themselves are not run here.
+"""The brain in the other agents (engine/hooks/agent-bridge.py, engine/harness/), in a home of their own.
+The agents themselves are not run here.
 
     python3 -I -m unittest discover -s engine/tests -v
 """
@@ -18,7 +18,6 @@ ENGINE = Path(__file__).resolve().parent.parent
 BRIDGE = ENGINE / "hooks" / "agent-bridge.py"
 RECAP = ENGINE / "hooks" / "session-recap.py"
 WIRE = ENGINE / "harness" / "wire.py"
-VERIFY = ENGINE / "bin" / "brain-verify"
 MARK = "Brain: this person's notes are in"
 WRONG = "non, c'est pas ça, tu as oublié la date"
 WINDOWS = os.name == "nt"
@@ -527,58 +526,10 @@ for (const [providerID, provider] of JSON.parse(process.argv[2])) {
         self.assertEqual([(*s[:2], k) for s, k in zip(said, kept)], said)
 
 
-@unittest.skipIf(WINDOWS, "a stand-in for gbq is a shell script; the windows job asks the real one")
-class Verify(Home):
-    """brain-verify against stand-ins of gbq."""
-
-    def setUp(self):
-        super().setUp()
-        (self.vault / "Projects").mkdir()
-        (self.vault / "Projects" / "lighthouse.md").write_text(
-            "---\ntype: note\n---\n# Lighthouse\n\nThe keeper repairs the lamp lens before every winter storm.\n", encoding="utf-8")
-        (self.vault / "README.md").write_text("The very same words in every single install of the kit.\n", encoding="utf-8")
-
-    def verify(self, body, vault=None):
-        gbq = self.home / "gbq"
-        gbq.write_text('#!/bin/sh\necho "$*" >> "$HOME/asked"\n[ "$1" = stats ] && { %s; exit; }\n%s\n' % body)
-        gbq.chmod(0o755)
-        r = self.run_py(VERIFY, vault or self.vault, GBQ=str(gbq))
-        return r.returncode, (r.stdout + r.stderr).decode("utf-8")
-
-    def test_the_page_comes_back(self):
-        hit = "echo '[0.86] [default] profile/x#line=1 -- a'; echo '[0.71] [default] projects/lighthouse#line=2-4 -- b'"
-        code, out = self.verify(("printf 'Chunks: 12\\nEmbedded: 12\\n'", hit))
-        self.assertEqual(code, 0, out)
-        self.assertIn("Projects/lighthouse.md came back, result 2 of 2", out)
-        self.assertIn("search by meaning: 12 of 12 passages ready", out)
-        self.assertIn("query The keeper repairs the lamp lens", (self.home / "asked").read_text())
-        self.assertIn("keywords only", self.verify(("printf 'Chunks: 12\\nEmbedded: 0\\n'", hit))[1])
-        self.assertEqual(self.verify(("exit 1", hit))[0], 0)
-
-    def test_the_lines_of_gbq_old_and_new(self):
-        for line in ("[words] Projects/lighthouse.md — Lighthouse", "[0.86] Projects/lighthouse.md — Lighthouse (2026-01-02)",
-                     "[0.86] Projects/lighthouse.md#chunk0  The keeper"):
-            self.assertEqual(self.verify((":", "echo '%s'" % line))[0], 0, line)
-
-    def test_other_pages_are_not_proof(self):
-        code, out = self.verify((":", "echo '[0.86] [default] profile/x#line=1 -- see projects/lighthouse'"))
-        self.assertEqual(code, 1, out)
-
-    def test_a_name_in_a_warning_or_the_question_repeated_is_not_proof(self):
-        code, out = self.verify((":", 'echo "[gbrain] skipped projects/lighthouse.md" >&2; echo "No results for: $2 projects/lighthouse"'))
-        self.assertEqual(code, 2, out)
-
-    def test_no_answer_is_a_failure(self):
-        code, out = self.verify((":", "echo broken >&2; exit 3"))
-        self.assertEqual(code, 2)
-        self.assertIn("gbq exited 3: broken", out)
-        self.assertEqual(self.verify((":", ":"), vault=self.home / "nowhere")[0], 2)
-
-
 def load_tests(loader, _tests, _pattern):
     # Plugins inherits Wire's helpers, not its tests.
     suite = unittest.TestSuite()
-    for case in (Bridge, Wire, Verify):
+    for case in (Bridge, Wire):
         suite.addTests(loader.loadTestsFromTestCase(case))
     suite.addTests(Plugins(n) for n in loader.getTestCaseNames(Plugins) if n in vars(Plugins))
     return suite

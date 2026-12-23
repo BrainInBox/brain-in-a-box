@@ -2,8 +2,9 @@
 # before it stops, which the app turns into one sentence that says what to do), the cause of a missing
 # Python is the one someone can act on (no winget, a company rule, a proxy, an antivirus, the network);
 # winget's install for all accounts only on an administrator's account (a standard one would be asked a
-# password it does not have); Bun installed even without Git; a Documents an antivirus closes sends a new
-# brain to the profile's folder; a proxy offered the Windows login; the PC kept awake, and let go on any stop.
+# password it does not have); Bun installed even without Git; a brain in Postgres never left for an empty one;
+# a Documents an antivirus closes sends a new brain to the profile's folder; a proxy offered the Windows login;
+# the PC kept awake, and let go on any stop.
 # Under pwsh on macOS, Linux and Windows; install.ps1 whole runs in test.yml.
 #   pwsh -NoProfile -File .github/ci/install-ps1-arrets.ps1
 $ErrorActionPreference = "Stop"
@@ -171,6 +172,40 @@ try {
     $out = Said { $script:r = Install-Gbrain }
     Check (-not $r -and $BunThere -and $Logged.Count -eq 1 -and $out -match "\[OK\] bun 1\.4\.3" -and $out -match "gbrain a besoin de Git") `
           "no Git: Bun installed anyway, gbrain waits for Git: $($Logged -join ' | ') ; $($out.Trim() -replace '\r?\n', ' / ')"
+
+    # A brain kept elsewhere than in ~\.gbrain\brain.pglite (Postgres...) is never left for an empty one (`gbrain init
+    # --pglite`), with a new key or none, whatever its model: a key Voyage accepts is only written there. Voyage is asked
+    # about the key a brain has for a model of its own alone. In Postgres, which other computers may share, its settings
+    # for the notes stay too. Each case: new key, questions to Voyage, inits, config.json.
+    $start = $ps1.IndexOf('$cfg = Read-GbrainConfig'); $end = $ps1.IndexOf("# 2. Vault skeleton")
+    $keyStep = [scriptblock]::Create($ps1.Substring($start, $end - $start))
+    function Test-Interactive { return $false }
+    function Test-VoyageKey([string]$Key, [string]$Base) { $script:Asked++; if ($Key -ceq "good") { return 200 }; return 401 }
+    $Git = "git"; $BunThere = $true; $LastOut = "gbrain 0.60"
+    $Py = (Get-Command $(if ($Win) { "python" } else { "python3" }) -CommandType Application | Select-Object -First 1).Source
+    $GREPO = Join-Path $T "gbrain"; $GDATA = Join-Path $T "gdata"; $BrainDir = Join-Path $T "vault"
+    New-Item -ItemType Directory -Path (Join-Path $GREPO ".git"), $GDATA -Force | Out-Null
+    $pg = '"engine": "postgres", "database_url": "postgresql://db.example/brain"'; $old = '"embedding_model": "voyage:voyage-4", "voyage_api_key": "old"'
+    $away = '"engine": "pglite", "database_path": ' + (ConvertTo-Json (Join-Path $T "notes.pglite"))
+    foreach ($case in @("", 0, 1, "{}"), @("", 0, 0, "{$pg}"), @("good", 1, 0, "{$pg}"), @("", 1, 0, "{$pg, $old}"), @("good", 2, 0, "{$pg, $old}"),
+                      @("good", 1, 0, "{$away}"), @("", 0, 1, '{"engine": "pglite", "embedding_model": "openai:text-embedding-3-large", "voyage_api_key": "old"}'),
+                      @("", 0, 0, '{"engine": "rust"}')) {
+        $key, $asks, $inits, $conf = $case
+        $want = $conf | ConvertFrom-Json
+        if ($key) { $want | Add-Member voyage_api_key $key -Force }
+        [IO.File]::WriteAllText((Join-Path $GDATA "config.json"), $conf)
+        $env:VOYAGE_API_KEY = $key; $script:Asked = 0; $script:Logged = @()
+        $out = Said { . $keyStep; $script:r = Install-Gbrain }
+        $did = @($Logged | Where-Object { $_ -like "init --pglite*" }).Count
+        $settings = if ($conf -like "*postgres*") { 0 } else { 3 }
+        $set = @($Logged | Where-Object { $_ -like "sources mirror-readonly*" -or $_ -like "config set cycle.*" }).Count
+        Check ($r -and $Asked -eq $asks -and $did -eq $inits -and $set -eq $settings -and (ConvertTo-Json (Read-GbrainConfig)) -ceq (ConvertTo-Json $want)) `
+              "a brain that says $conf, new key '$key': $asks question(s) to Voyage, $inits init, $settings settings: $Asked, $did, $set ; $($out.Trim() -replace '\r?\n', ' / ')"
+    }
+    $env:GBRAIN_DATABASE_URL = "postgresql://db.example/brain"; $script:Logged = @()
+    $null = Said { . $keyStep; $script:r = Install-Gbrain }
+    Check ($r -and -not ($Logged -match "mirror-readonly|config set cycle")) "a brain in Postgres that the environment names: its settings stay: $($Logged -join ' | ')"
+    Remove-Item Env:VOYAGE_API_KEY, Env:GBRAIN_DATABASE_URL -ErrorAction SilentlyContinue
     $env:PATH = $pathBefore
     if (-not $Win) { if ($null -eq $pathMixed) { Remove-Item Env:Path -ErrorAction SilentlyContinue } else { $env:Path = $pathMixed } }
 

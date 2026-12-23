@@ -13,6 +13,7 @@ rest in Profile/controle.md for the user to look at.
     controle.py sauvegarde [--copie-ailleurs] the night's backup, now (vault_backup.py)
     controle.py statut | pause | reprendre | lecons
     controle.py gbrain [maintenant|reprendre]
+    controle.py recherche                     whether the search answers, and what to do when it does not
 
 Run by the nightly (nuit) and by the /controle skill. Never pushes, never
 rewrites history, never follows a link, never writes outside the vault and its
@@ -2048,6 +2049,19 @@ def cmd_gbrain(opts):
     return 0
 
 
+def cmd_search(vault):
+    for folder in (home() / ".brain-search", home() / ".local" / "bin"):   # Windows has it in the first
+        if (folder / "brain-verify").is_file():
+            p = subprocess.run([sys.executable, "-I", str(folder / "brain-verify"), str(vault)], creationflags=NO_WINDOW,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            sys.stdout.flush()
+            sys.stdout.buffer.write(p.stdout)   # by us: Windows shows nothing of a program without a window
+            sys.stdout.buffer.flush()
+            return p.returncode
+    print("brain-verify n'est pas installé : relance l'installation.")
+    return 1
+
+
 class Parser(argparse.ArgumentParser):
     """--sans-ia and its alias --sans-claude are one option: a prefix of both (--sans) is the
     abbreviation it was before the alias, not an ambiguous one. Same for --avec-*.
@@ -2106,6 +2120,7 @@ def parser():
     p.add_argument("cible", nargs="?", metavar="ID")
     p = sub.add_parser("gbrain", parents=[common], help="gbrain's version and updates")
     p.add_argument("cible", nargs="?", choices=["maintenant", "reprendre"])
+    sub.add_parser("recherche", parents=[common], help="whether the search answers")
     return ap
 
 
@@ -2138,6 +2153,8 @@ def main(argv=None):
         return cmd_keep_lesson(opts)
     if opts.cmd == "gbrain":
         return cmd_gbrain(opts)
+    if opts.cmd == "recherche":
+        return cmd_search(vault_dir(opts))
     parser().print_help()
     return 0
 

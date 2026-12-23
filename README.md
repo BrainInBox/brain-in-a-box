@@ -12,7 +12,7 @@ Everyone gets the **same engine**, with **their own data** — everything stays 
 | **Skills** (`~/.claude/skills`) | `brain-boost` (what the setup does, how to grow it safely) · `controle` (the night check: what it fixed, undo, GBrain updates) · `importer-memoire` (what ChatGPT or Claude knows of you, from their export or a copy-paste, into the brain) · `quick-research` · `html-artifact` · `convert-documents-to-markdown`. Installed with the box; a skill of yours with the same name, or one you edited, is never overwritten |
 | **Hooks** (`~/.claude/hooks/brain`) | Auto-capture: corrections → `lessons.md`, sessions → `Journal/`, summaries → `memory.md` |
 | **The search** (`gbq query "..."`) | Two at once: by words, always there and up to date with the note written a minute ago (`~/.brain-search`); by meaning, with [GBrain](https://github.com/garrytan/gbrain) (`~/.gbrain`) and a Voyage AI key. When one of them is down, the other answers and the first line says so |
-| **Nightly** (launchd 04:00; Linux: a systemd user timer, else cron) | update GBrain → night check → back up the vault → sync → dream cycle (dedup, facts, consolidation). Windows (Task Scheduler 04:00, catches up when the PC wakes): update GBrain → night check → back up the vault → sync → embed |
+| **Nightly** (launchd 04:00; Linux: a systemd user timer, else cron) | update GBrain → night check → back up the vault → sync → embed → proof that the notes changed last come back. Windows: Task Scheduler 04:00, catches up when the PC wakes |
 | **Backup** (in the nightly) | your notes are committed in the vault's git, joined with what another computer sent, and pushed to its `origin` when it has one. A text file with a password or a key in it (a note, a `.env`, a browser's export of passwords) stays out, as it is on your disk, and the next session names it; Word, Excel and PDF files are not read. It refuses to push to a repository anyone can read. Two versions of the same lines wait for you, both untouched |
 | **GBrain updates** (in the nightly) | the newest release this machine has known for at least 7 days: never master, never lower, with the exact Bun gbrain's release uses (checksum verified). Code, Bun, config and brain are snapshotted first; if `gbrain doctor` fails after the switch, all of it is restored. A new install starts at the release CI tests (`engine/gbrain-pin.json`) |
 | **Night check** (in the nightly, `/controle`) | Fixes what is safe by itself, one git commit per fix: masks passwords and keys written in clear (the value stays in a local quarantine, outside the vault, never pushed, 30 days or as long as its mask is in a note), puts a warning above commands that erase things, removes hidden characters, moves `memory.md` entries older than 15 days to `Profile/Archive/`, sets aside duplicate or pasted lessons, deletes exact copies (frontmatter included) and notes that never had any text, title or property of yours, unless something links to them, repairs broken frontmatter. A note that lost most of its text is pointed out, never removed. With Claude Code logged in, Claude (no tools, masked excerpts) also points out contradictions and replaced decisions; the script checks its quotes and writes the warnings. The rest is listed in `Profile/controle.md`. A vault without git, or in the middle of a merge or rebase, is left untouched |
@@ -36,9 +36,10 @@ Obsidian, GBrain, the nightly, and the hooks of Claude Code, then:
   is made before a file is changed), and nothing is added to an agent that is not there. Orca runs these
   agents: it has nothing of its own to wire. `--harness none` wires none of them, `--harness hermes,gemini`
   only those (Windows: `-Harness`; both: `BIAB_HARNESS`). Codex is not open yet.
-- **the memory is asked a real question**, and the page that answers it must come back. When it does not,
-  the installer's last lines say so, with the reason and the command to run again: `brain-verify`. It also
-  says how much of the vault can be found by meaning.
+- **the memory is asked for your latest notes**, and they must come back. When they do not, the installer's
+  last lines say so, with the reason and the command to run again: `brain-verify`. It also says whether the
+  search by meaning works, and what to do when it is down. Every night asks again: after two bad ones in a
+  row, Claude's first line of the morning says it.
 
 The window that installs without a terminal (the macOS, Windows and Linux app, in French) is a separate
 product, on a branch of its own: `app`.
@@ -140,7 +141,7 @@ cd ~/Documents/BrainCo
 # edit/add a .md (decision, project note, client sheet)
 git add -A && git commit -m "decision X" && git push
 ```
-Each member's nightly pulls the team's contributions + re-indexes. The dream cycle dedups/consolidates.
+Each member's nightly pulls the team's contributions + re-indexes.
 
 ## Daily usage
 
@@ -148,7 +149,7 @@ Each member's nightly pulls the team's contributions + re-indexes. The dream cyc
 - **Recall**: `gbq query "what did we decide about X?"` → answer from your memory, with the source.
 - **Skills**: ask Claude to write down a way of working you repeat, or one found in an article. Keep it in `~/Documents/Brain/Skills/` (searchable), and copy it to `~/.claude/skills/<name>/SKILL.md` when Claude Code should use it on its own. The `brain-boost` skill walks you through it.
 - **Code search**: `gbq code-def <symbol>` / `code-refs <symbol>` (when you indexed a code repo as a source). Any other gbrain command works through `gbq` too; those that write with a model, such as `gbq brainstorm "<question>"`, need a key for it, which the installer does not ask for.
-- **In the morning**: the dream cycle deduped/consolidated overnight. Claude's first line speaks of it only when something needs you. `/controle` says what the night check did; `/controle annuler <ID>` undoes one fix (the IDs are in `Profile/controle.md`), `/controle annuler derniere-nuit` the whole night (masked secrets stay masked: each one comes back on its own, by its ID), `/controle pause` stops the fixes and keeps the report.
+- **In the morning**: Claude's first line speaks of the night only when something needs you. `/controle` says what the night check did; `/controle annuler <ID>` undoes one fix (the IDs are in `Profile/controle.md`), `/controle annuler derniere-nuit` the whole night (masked secrets stay masked: each one comes back on its own, by its ID), `/controle pause` stops the fixes and keeps the report.
 
 ## Get the most out of it
 

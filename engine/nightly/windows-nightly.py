@@ -4,8 +4,8 @@ the counterpart of gbrain-nightly.sh on macOS:
 
   gbrain update (newest release at least 7 days old) -> night check of the vault
   -> commit the vault, send it to origin if there is one (vault_backup.py)
-  -> gbrain sync -> gbrain embed --stale --max-usd 0.10
-  -> rebuild the keyword index (brain_search) that gbq falls back to.
+  -> gbrain sync (gbrain-sync-vault.py) -> gbrain embed
+  -> index of the search by words (brain_search) -> proof that the search answers (brain-verify).
 
 The gbrain steps run only when install.ps1 set gbrain up; the night check only
 once controle.py is installed next to this script; the keyword index is always
@@ -175,16 +175,17 @@ def main():
     step("backup", HERE / "vault_backup.py", [str(vault)] + git_arg, 10800, gb_env)
 
     if engine == "gbrain" and gbrain.is_file():
-        rc = run([str(gbrain), "sync", "--source", "vault", "--no-pull", "--no-embed"], timeout=7200, env=gb_env)
-        log(f"[sync] exit {rc}")
-        # Since gbrain 0.60.106 a paid run needs a cap; a keyword brain declines cleanly.
-        rc = run([str(gbrain), "embed", "--stale", "--max-usd", "0.10"], timeout=3600, env=gb_env)
+        step("sync", HERE / "gbrain-sync-vault.py", [str(vault)], 7200, gb_env)
+        # Since gbrain 0.60.106 a paid run needs a cap, and above it nothing is embedded: the install's
+        # cap, for the day hundreds of notes come in at once. A keyword brain declines cleanly.
+        rc = run([str(gbrain), "embed", "--stale", "--max-usd", "1"], timeout=3600, env=gb_env)
         log(f"[embed] exit {rc}")
     elif engine == "gbrain":
         log("[gbrain] not found: keyword index only (re-run the installer to repair)")
 
     rc = run([sys.executable, str(BSDIR / "brain_search.py"), "index", "--brain", str(vault)])
     log(f"[brain_search] exit {rc}")
+    step("proof", BSDIR / "brain-verify", ["--night", str(vault)], 900, gb_env)
     log(f"===== {time.strftime('%Y-%m-%d %H:%M:%S')} nightly done =====")
 
 

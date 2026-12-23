@@ -12,7 +12,7 @@
   - ⚠️ Always `gbq`, never `gbrain query` directly: busy or broken, gbrain alone answers nothing
 - By words: `~/.brain-search/` (no key, up to date at every question)
 - By meaning: GBrain, `~/.gbrain/brain.pglite` (Voyage AI embeddings when a key is set); its code is `~/DEV/gbrain` (clone of garrytan/gbrain)
-- **Nightly** (04:00; launchd `com.{{USER}}.gbrain-nightly` on macOS, the `gbrain-nightly` systemd user timer or cron on Linux): commit vault → sync → dream cycle (dedup, facts, consolidation) → self-update GBrain (smoke-tested, auto-rollback if broken)
+- **Nightly** (04:00; launchd `com.{{USER}}.gbrain-nightly` on macOS, the `gbrain-nightly` systemd user timer or cron on Linux): self-update GBrain (smoke-tested, auto-rollback if broken) → night check → commit vault → sync → embed → `brain-verify`: the notes changed last must come back
 - **Self-update catch-up** (SessionStart hook, once/day): if the machine missed the 04:00 run, the first Claude Code session of the day triggers it in the background — see `Profile/memory.md` for the last result
 - Voyage AI key: in `~/.gbrain/config.json` (field `voyage_api_key`, file mode 600); older installs use `zeroentropy_api_key`
 
