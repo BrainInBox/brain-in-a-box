@@ -1917,6 +1917,8 @@ gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi
 
 OBJ = "\ufffc"     # a child element inside a text: the text is not a leaf
+# The system names the roles: 24.04's "push button" is "button" on 26.04 (at-spi2-core 2.52, 2.60).
+BUTTONS = ("push button", "button", "toggle button")
 
 
 def norm(s):
@@ -1955,9 +1957,9 @@ def node(o, depth, budget):
         attrs = {}
     if attrs.get("live"):
         n["l"] = attrs["live"]
-    if role in ("push button", "toggle button", "frame", "document web", "document text", "dialog", "alert"):
+    if role in BUTTONS + ("frame", "document web", "document text", "dialog", "alert"):
         n["x"] = rect(o)
-    if role in ("push button", "toggle button"):
+    if role in BUTTONS:
         n["e"] = o.get_state_set().contains(Atspi.StateType.ENABLED)
         return n
     t = text(o)
@@ -2024,7 +2026,7 @@ def rapide(req):
 def chercher(o, label, depth=0):
     if o is None or depth > 40:
         return None
-    if o.get_role_name() in ("push button", "toggle button"):
+    if o.get_role_name() in BUTTONS:
         return o if norm(o.get_name()) == label else None
     for i in range(o.get_child_count()):
         found = chercher(o.get_child_at_index(i), label, depth + 1)
@@ -2076,10 +2078,12 @@ sys.stdout.write(json.dumps(out, ensure_ascii=True) + "\n")
 '''
 
 # AT-SPI's roles, as the roles of the tree ecran_depuis_arbre() reads (macOS's words). The AppImage
-# built on 22.04 reaches Ubuntu 24.04's AT-SPI with some roles one below their own: its page reads
-# « document text » (« document web »), a paragraph « footer », a landmark « article ».
+# built on 22.04 reaches the AT-SPI of Ubuntu 24.04 and 26.04 with some roles one below their own: its
+# page reads « document text » (« document web »), a paragraph « footer », a landmark « article ».
+# 26.04 calls 24.04's « push button » « button »; no other role read here changed its name.
 ATSPI_ROLES = {"frame": "AXWindow", "dialog": "AXWindow", "alert": "AXWindow", "document web": "AXWebArea",
-               "document text": "AXWebArea", "push button": "AXButton", "toggle button": "AXCheckBox"}
+               "document text": "AXWebArea", "push button": "AXButton", "button": "AXButton",
+               "toggle button": "AXCheckBox"}
 DECALES = {"document text": "document web", "footer": "paragraph", "article": "landmark"}
 
 
