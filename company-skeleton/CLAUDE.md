@@ -21,7 +21,7 @@ cd ~/Documents/BrainCo
 # edit/add a .md
 git add -A && git commit -m "add decision X / project note Y" && git push
 ```
-Each member's nightly `git pull`s this vault + re-indexes. The dream cycle dedups/consolidates.
+Each member's nightly `git pull`s this vault + re-indexes.
 
 ## Rules
 - **Zero secrets** (shared vault + on GitHub). Locations only.

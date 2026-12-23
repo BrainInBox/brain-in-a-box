@@ -44,17 +44,16 @@ brain-in-a-box installable and runnable for a **solo user on Windows**. Team mod
 >   first: gbrain reads it through git, and Windows installs before this one
 >   never committed it.
 > - **`gbq`** (`gbq.cmd`, and `gbq` for Git Bash, Claude Code's Bash tool) runs
->   `engine/search/gbq.py`: gbrain when `~\.brain-search\engine` says so;
->   a busy brain (`pglite_busy`, a long write holds PGLite's single writer for
->   more than 30 s) is retried once; a missing, broken or still-busy gbrain,
->   or a read still running after 60 s (killed with its Bun process), is
->   answered from **brain_search**, the offline keyword index, which is
->   always installed and rebuilt. If gbrain cannot be installed at all, the
->   install still succeeds in keyword mode.
+>   `engine/search/gbq.py`, the same as on macOS and Linux: each question goes
+>   to gbrain (unless `~\.brain-search\engine` says it is not installed, or it
+>   has no key) and to **brain_search**, the offline index by words. A gbrain
+>   that is missing, broken, busy, or silent for 25 s (then stopped with its
+>   Bun process) is said, and the words answer. If gbrain cannot be installed
+>   at all, the install still succeeds in keyword mode.
 > - **BrainNightly** (Task Scheduler 04:00, S4U, runs at wake-up when missed,
 >   on battery too): `engine/nightly/windows-nightly.py` commits the vault,
->   runs `sync` and `embed --stale --max-usd 0.10`, then rebuilds the keyword
->   index. It replaces `BrainSearchReindex`. No dream cycle, no weekly lint yet.
+>   runs `sync` and `embed --stale --max-usd 1`, rebuilds the keyword index,
+>   then asks for the notes changed last (`brain-verify`). It replaces `BrainSearchReindex`. No dream cycle, no weekly lint yet.
 >
 > Not covered by CI: third-party antivirus, SmartScreen, a non-admin account,
 > Windows Home, real traffic to api.voyageai.com from Bun (corporate proxy or

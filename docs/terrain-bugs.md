@@ -41,7 +41,7 @@ Une entrée :
 - Pourquoi les tests ne l'avaient pas vu : `test-hooks.sh` remplaçait gbrain par un script
   `#!/usr/bin/env bash`, et la CI lançait gbq depuis un shell qui avait déjà Bun dans son PATH.
 - Correctif : `engine/bin/gbq` ajoute `~/.bun/bin` à son PATH (PR des tests de terrain).
-- Test de non-régression : `test-hooks.sh`, « gbq: finds Bun without ~/.bun/bin on the PATH »
+- Test de non-régression : `engine/tests/test_gbq.py`, `test_a_terminal_that_does_not_know_bun`
   (faux gbrain en `#!/usr/bin/env bun`, PATH sans Bun ; rouge avant : `env: bun: No such file`).
 - Catégorie à surveiller : PATH et premier lancement.
 

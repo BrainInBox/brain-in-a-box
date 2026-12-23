@@ -13,8 +13,8 @@ permissions:
 jobs:
   hooks:
     runs-on: macos-latest
-    # The hooks and the whole Python suite: 9 to 10 minutes on the runner since phase 5.
-    timeout-minutes: 20
+    # The hooks and the whole Python suite: 9 to 10 minutes on the runner since phase 5; then a real install.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
@@ -57,6 +57,9 @@ jobs:
 
       - name: launchd templates are well-formed plists
         run: for f in engine/nightly/*.plist.template; do plutil -lint "$f"; done
+
+      - name: Fresh install, then a Voyage key turns on search by meaning, is refused, and is replaced (fake Voyage, no secret)
+        run: bash .github/ci/search-by-meaning.sh
 
   # The kit on Linux (ubuntu-latest: Ubuntu 24.04), installed with no terminal, as an app or a
   # script runs it: no question, so nothing as root. A CI runner has no session for the user's
@@ -211,10 +214,11 @@ jobs:
           out=$(PATH="$HOME/.bun/bin:$PATH" ~/.bun/bin/gbrain --version 2>&1) || true
           [ -f witness ] || { echo "$out"; echo "::error::control: gbrain started from this folder did not run its preload, so this step proves nothing"; exit 1; }
           rm witness
+          # --brut: this brain has no key, and gbq starts gbrain for its own output only.
           for c in query search; do
-            out=$(~/.local/bin/gbq "$c" "captured corrections" 2>&1); echo "$out"
+            out=$(~/.local/bin/gbq "$c" "captured corrections" --brut 2>&1); echo "$out"
             [ ! -e witness ] || { echo "::error::gbq $c ran the folder's preload"; exit 1; }
-            echo "$out" | grep -qi 'lessons' || { echo "::error::gbq $c from / found nothing"; exit 1; }
+            echo "$out" | grep -q 'profile/lessons' || { echo "::error::gbq $c: gbrain, from /, found nothing"; exit 1; }
           done
 
       - name: Codex is refused on this system (option or BIAB_AGENTS), before anything changes
@@ -241,6 +245,7 @@ jobs:
           cat ~/.gbrain/nightly.log
           grep -q '^\[controle\] exit 0$' ~/.gbrain/nightly.log
           grep -q 'nightly done' ~/.gbrain/nightly.log
+          grep -q '^brain-verify: ok, .*Journal/lighthouse.md' ~/.gbrain/nightly.log
           git -C ~/Documents/Brain log -1 --format=%s -- Journal/lighthouse.md | grep -q '^nightly '
           out=$(~/.local/bin/gbq query "lighthouse keeper storm"); echo "$out"; echo "$out" | grep -qi lighthouse
 
@@ -308,6 +313,9 @@ jobs:
           [ "$(grep -c '<!-- brain-in-a-box -->' "$H/.claude/CLAUDE.md")" = 1 ]
           test ! -e "$H/.brain-in-a-box/agents.json"
           [ "$(systemctl --user show -p NextElapseUSecRealtime --value gbrain-nightly.timer | grep -c '05:30')" = 1 ]
+
+      - name: A Voyage key added later turns on search by meaning, is refused, and is replaced (fake Voyage, no secret)
+        run: bash .github/ci/search-by-meaning.sh
 
       - name: The 7-day gbrain update, dry run against the real GitHub (reads, decides, changes nothing)
         run: |
@@ -657,10 +665,12 @@ jobs:
           if (-not $cfg.embedding_disabled) { throw 'a brain without a key should be keyword-only' }
           $src = (& $gb sources list) -join "`n"; $src
           if ($src -notmatch '(?m)^\s+vault\s') { throw 'the vault is not a gbrain source' }
-          # gbrain skips README.md files; Profile/lessons.md is a page.
+          # Without a key the words answer, and nothing is said to be down.
           $q = (& "$H\.local\bin\gbq.cmd" query "captured corrections") -join "`n"; $q
-          if ($LASTEXITCODE) { throw "gbq.cmd query exited $LASTEXITCODE" }
-          if ($q -notmatch '(?i)profile/lessons' -or $q -match '#chunk') { throw 'gbq.cmd query was not answered by gbrain' }
+          if ($LASTEXITCODE -or $q -notmatch '\A(Found|Nothing sure) by words alone in ' -or $q -notmatch '(?m)^\[words\] Profile/lessons\.md ') { throw "gbq.cmd query exited $LASTEXITCODE, or lost Profile/lessons.md" }
+          # gbrain knows the vault too: its pages are in lower case (README.md files are none).
+          $q = (& "$H\.local\bin\gbq.cmd" query "captured corrections" --brut) -join "`n"; $q
+          if ($LASTEXITCODE -or $q -cnotmatch 'profile/lessons') { throw 'gbq.cmd query --brut was not answered by gbrain' }
           # The onboarding's re-index, verbatim.
           & "$H\.local\bin\gbq.cmd" sync --repo "$H\Documents\Brain" --no-pull --no-embed; if ($LASTEXITCODE) { throw 'gbq.cmd sync failed' }
           & "$H\.local\bin\gbq.cmd" embed --stale --max-usd 0.10; if ($LASTEXITCODE) { throw 'gbq.cmd embed failed on a keyword brain' }
@@ -678,9 +688,9 @@ jobs:
           if (-not (Test-Path $w)) { throw 'control: gbrain.exe started from this folder did not run its preload, so this step proves nothing' }
           Remove-Item $w
           foreach ($c in 'query', 'search') {
-            $q = (& "$H\.local\bin\gbq.cmd" $c "captured corrections" 2>&1) -join "`n"; $q
+            $q = (& "$H\.local\bin\gbq.cmd" $c "captured corrections" --brut 2>&1) -join "`n"; $q
             if (Test-Path $w) { throw "gbq.cmd $c ran the folder's preload" }
-            if ($q -notmatch '(?i)lessons') { throw "gbq.cmd $c from its own folder found nothing" }
+            if ($q -cnotmatch 'profile/lessons') { throw "gbq.cmd ${c}: gbrain, from gbq.py's folder, found nothing" }
           }
 
       - name: A hook runs the way Claude Code spawns it (exec form)
@@ -744,7 +754,7 @@ jobs:
           Get-Content "$H\.gbrain\nightly.log"
           if ($info.LastTaskResult -ne 0) { throw "BrainNightly LastTaskResult $($info.LastTaskResult)" }
           $log = Get-Content "$H\.gbrain\nightly.log" -Raw
-          foreach ($want in '[gbrain-update] exit 0', '[controle] exit 0', '[sync] exit 0', '[embed] exit 0', '[brain_search] exit 0', 'nightly done') {
+          foreach ($want in '[gbrain-update] exit 0', '[controle] exit 0', '[sync] exit 0', '[embed] exit 0', '[brain_search] exit 0', '[proof] exit 0', 'nightly done') {
             if (-not $log.Contains($want)) { throw "nightly.log lacks '$want'" }
           }
           $at = '[gbrain-update] exit', '[controle] exit', '[sync] exit' | ForEach-Object { $log.IndexOf($_) }
@@ -754,8 +764,8 @@ jobs:
           if ((git -C "$H\Documents\Brain" log -1 --format=%s -- Journal/lighthouse.md) -notmatch '^nightly ') { throw "today's note was not committed by the nightly" }
           $lu = Get-Content "$H\.gbrain\last-update.json" -Raw | ConvertFrom-Json
           if ($lu.status -ne 'paused' -or -not $lu.derniere_verif_ok) { throw "update step: status $($lu.status), last check $($lu.derniere_verif_ok)" }
-          $q = (& "$H\.local\bin\gbq.cmd" query "lighthouse keeper storm") -join "`n"; $q
-          if ($q -notmatch '(?i)lighthouse' -or $q -match '#chunk') { throw 'the note written today is not in gbrain after the nightly' }
+          $q = (& "$H\.local\bin\gbq.cmd" query "lighthouse keeper storm" --brut) -join "`n"; $q
+          if ($q -cnotmatch 'journal/lighthouse') { throw 'the note written today is not in gbrain after the nightly' }
           # The session's first line, spawned the way Claude Code does: its JSON or nothing, and never twice for one run.
           $cs = @(@((Get-Content "$H\.claude\settings.json" -Raw | ConvertFrom-Json).hooks.SessionStart.hooks) | Where-Object { "$($_.args)" -like '*controle-sessionstart.py*' })[0]
           $first = ('{"source": "startup", "session_id": "ci"}' | & $cs.command @($cs.args)) -join "`n"; $first
@@ -839,8 +849,8 @@ jobs:
           if (Test-Path "$H\.brain-in-a-box\agents.json") { throw 'nothing was chosen, yet agents.json was written' }
           if (Get-ScheduledTask -TaskName BrainSearchReindex -ErrorAction SilentlyContinue) { throw 'the old BrainSearchReindex task is still there' }
           if ([IO.File]::ReadAllText("$H\Documents\Brain\Journal\lighthouse.md") -ne $note) { throw 'a note changed' }
-          $q = (& "$H\.local\bin\gbq.cmd" query "lighthouse keeper storm") -join "`n"
-          if ($q -notmatch '(?i)lighthouse' -or $q -match '#chunk') { throw 'gbrain lost the note on a second run' }
+          $q = (& "$H\.local\bin\gbq.cmd" query "lighthouse keeper storm" --brut) -join "`n"
+          if ($q -cnotmatch 'journal/lighthouse') { throw 'gbrain lost the note on a second run' }
           $j = Get-Content "$env:USERPROFILE\.claude\settings.json" -Raw | ConvertFrom-Json
           $all = @(@($j.hooks.UserPromptSubmit.hooks) + @($j.hooks.Stop.hooks) + @($j.hooks.SessionStart.hooks))
           foreach ($h in 'correction-detector', 'session-logger', 'session-indexer', 'session-recap', 'gbrain-update-check', 'controle-sessionstart') {
@@ -868,12 +878,14 @@ jobs:
           if (Test-Path "$env:USERPROFILE\.brain-in-a-box\agents.json") { throw 'nothing was chosen, yet agents.json was written' }
           if ((Get-Content "$env:RUNNER_TEMP\install-iex.txt" -Raw) -match 'agents IA') { throw 'a line about agents with nothing chosen' }
 
-      - name: A Voyage key added later turns on search by meaning (fake Voyage, no secret)
+      # The same on macOS and Linux: .github/ci/search-by-meaning.sh.
+      - name: A Voyage key added later turns on search by meaning, is refused, and is replaced (fake Voyage, no secret)
         run: |
           $H = $env:USERPROFILE
           $py = (@((Get-Content "$H\.claude\settings.json" -Raw | ConvertFrom-Json).hooks.UserPromptSubmit.hooks)[0]).command
           $flog = "$env:RUNNER_TEMP\fake-voyage.log"
-          Start-Process $py -ArgumentList @('-I', "$PWD\.github\ci\fake_voyage.py", '8899') -RedirectStandardOutput $flog -RedirectStandardError "$flog.err"
+          $mood = "$env:RUNNER_TEMP\fake-voyage.mood"; Set-Content $mood 'well' -Encoding ascii
+          Start-Process $py -ArgumentList @('-I', "$PWD\.github\ci\fake_voyage.py", '8899', $mood) -RedirectStandardOutput $flog -RedirectStandardError "$flog.err"
           Start-Sleep -Seconds 2
           # What a proxy setup looks like: gbrain, and the installer's key check, go to the stand-in.
           $cfgPath = "$H\.gbrain\config.json"
@@ -900,18 +912,34 @@ jobs:
           if (-not $emb -or [int]$emb -lt 3) { throw "only '$emb' chunks embedded" }
           $before = @(Select-String -Path $flog -Pattern 'embeddings n=').Count
           $q = (& "$H\.local\bin\gbq.cmd" query "storm keeper lamp") -join "`n"; $q
-          if ($q -notmatch '(?i)lighthouse') { throw 'query by meaning missed the lighthouse note' }
+          if ($q -notmatch '\AFound by meaning, then by words, in ' -or $q -notmatch '(?m)^\[\d\.\d\d\] Journal/lighthouse\.md ') { throw 'query by meaning missed the lighthouse note' }
           $after = @(Select-String -Path $flog -Pattern 'embeddings n=').Count
           Get-Content $flog
           if ($after -le $before) { throw 'the query was not embedded (no vector search)' }
+          # Voyage takes that key back: the words answer, the proof says why, and the installer asks for another one.
+          Set-Content $mood '401 ci-fake-key-not-a-secret' -Encoding ascii
+          $q = (& "$H\.local\bin\gbq.cmd" query "storm keeper lamp") -join "`n"; $q
+          if ($LASTEXITCODE -or $q -notmatch '\AFound by words alone \(search by meaning is down: its key was refused\) in [\s\S]*\n\[words\] Journal/lighthouse\.md ') { throw 'a refused key: not said, or the words did not answer' }
+          $v = (& $py -I "$H\.brain-search\brain-verify") -join "`n"; $v
+          if ($LASTEXITCODE -or $v -notmatch 'search by meaning is down: its key was refused') { throw 'brain-verify does not say that the key was refused' }
+          $env:VOYAGE_API_KEY = 'ci-fake-key-number-two'
+          powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File install.ps1 *>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\install-voyage-2.txt"
+          if ($LASTEXITCODE) { exit 1 }
+          Remove-Item Env:VOYAGE_API_KEY
+          $out = Get-Content "$env:RUNNER_TEMP\install-voyage-2.txt" -Raw
+          if ($out -notmatch 'Voyage refuse la cle de ce cerveau' -or $out -notmatch 'cle acceptee par Voyage') { throw 'the refused key was not said, or another one not taken' }
+          if ($out -match 'recherche par le sens est en panne : |ci-fake-key') { throw 'the new key does not work, or a key leaked' }
+          $q = (& "$H\.local\bin\gbq.cmd" query "storm keeper lamp") -join "`n"; $q
+          if ($q -notmatch '\AFound by meaning, then by words, in ') { throw 'no search by meaning with the new key' }
 
       - name: Fallback - gbrain gone or impossible to install, keyword search stays
         run: |
           $H = $env:USERPROFILE
-          # gbrain removed behind the installer's back: gbq answers from the keyword index.
+          # gbrain removed behind the installer's back: the words answer, and the first line says why.
           Rename-Item "$H\.bun\bin\gbrain.exe" gbrain.exe.off
+          $alone = '\AFound by words alone \(gbrain is not installed\) in [\s\S]*\n\[words\] Journal/lighthouse\.md '
           $q = (& "$H\.local\bin\gbq.cmd" query "lighthouse keeper storm" 2>&1) -join "`n"; $q
-          if ($LASTEXITCODE -or $q -notmatch 'lighthouse.md#chunk') { throw 'no keyword fallback with gbrain missing' }
+          if ($LASTEXITCODE -or $q -notmatch $alone) { throw 'the words did not answer with gbrain missing' }
           # A re-run that cannot install gbrain (its folder is not a gbrain clone): the install still
           # succeeds, in keyword mode, and the nightly keeps the keyword index fresh.
           Rename-Item "$H\DEV\gbrain" gbrain.off
@@ -922,7 +950,7 @@ jobs:
           if ((Get-Content "$H\.brain-search\engine").Trim() -ne 'brain_search') { throw 'engine is not brain_search after a failed gbrain install' }
           & "$H\.local\bin\gbq.cmd" sync; if ($LASTEXITCODE) { throw 'gbq sync (reindex) failed in fallback mode' }
           $q = (& "$H\.local\bin\gbq.cmd" query "lighthouse keeper storm") -join "`n"; $q
-          if ($LASTEXITCODE -or $q -notmatch 'lighthouse.md#chunk') { throw 'gbq.cmd query failed in fallback mode' }
+          if ($LASTEXITCODE -or $q -notmatch $alone) { throw 'gbq.cmd query failed in fallback mode' }
           Start-ScheduledTask -TaskName BrainNightly
           Start-Sleep -Seconds 3
           $sw = [Diagnostics.Stopwatch]::StartNew()

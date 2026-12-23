@@ -712,9 +712,9 @@ rm -rf "$NH"
 done
 
 echo "════ 9bis) gbrain-sync-vault.py — the vault's source, read from gbrain sources list ════"
-# A stub gbrain: `sources list --json` prints $HOME/sources.json (no file: it fails),
-# `list --source-id X` prints $HOME/pages-X.json, sources.default is $HOME/default-set,
-# sync exits with $SYNC_RC. Every call is recorded in $HOME/calls.
+# A stub gbrain: `sources list --json` prints $HOME/sources.json (no file: it fails), `sources writer
+# status --json` $HOME/writer.json, `list --source-id X` $HOME/pages-X.json, sources.default is
+# $HOME/default-set, sync exits with $SYNC_RC. Every call is recorded in $HOME/calls.
 SV="$H/sync-vault"
 sv_home() {  # sv_home <name>: T = a throwaway HOME, V = its vault; CD = gbrain's own folder there
   T="$SV/$1"; V="$T/Documents/Brain"; CD="$T/.gbrain/content/b1/default"
@@ -724,6 +724,7 @@ sv_home() {  # sv_home <name>: T = a throwaway HOME, V = its vault; CD = gbrain'
 echo "gbrain $*" >> "$HOME/calls"
 case "$1 $2" in
   "sources list") [ -f "$HOME/sources.json" ] && cat "$HOME/sources.json" || exit 1;;
+  "sources writer") [ "$3" = status ] || exit "${DISOWN_RC:-0}"; cat "$HOME/writer.json" 2>/dev/null || exit 1;;
   "config get") [ -f "$HOME/default-set" ] && cat "$HOME/default-set" || { echo "Config key not found: $3" >&2; exit 1; };;
   "list --source-id") cat "$HOME/pages-$3.json";;
   "sync --"*) exit "${SYNC_RC:-0}";;
@@ -751,7 +752,7 @@ called() { grep -qxF "gbrain $1" "$T/calls" 2>/dev/null; }
 never() { ! grep -q "^gbrain $1" "$T/calls" 2>/dev/null; }
 
 sv_home old; mkdir -p "$T/Brain"; ln -s "$T/Brain" "$V"; sv_sources "default $T/Brain 12"; sv_run
-[ "$SVRC" = 0 ] && called "sync --repo $V --no-pull --no-embed" && [ "$(wc -l < "$T/calls")" -eq 2 ] \
+[ "$SVRC" = 0 ] && called "sync --repo $V --no-pull --no-embed" && [ "$(wc -l < "$T/calls")" -eq 3 ] \
   && ok "sync-vault: 'default' is the vault (through a symlink): sync --repo as always, nothing else" || no "sync-vault: old install not left as is: $(tr '\n' '|' < "$T/calls")"
 sv_home never-synced; mkdir -p "$V"; sv_sources "default - 12"; sv_run
 [ "$SVRC" = 0 ] && called "sync --repo $V --no-pull --no-embed" && never "sources add" \
@@ -785,155 +786,76 @@ sv_home taken; mkdir -p "$V" "$T/elsewhere"; sv_sources "default $CD 0" "vault $
 [ "$SVRC" = 1 ] && never "sources add" && never "sync" && grep -q "already points to" "$T/out" \
   && ok "sync-vault: a 'vault' source pointing elsewhere is left alone, and said" || no "sync-vault: hijacked another 'vault' source"
 
+sv_home owner; mkdir -p "$V"; sv_sources "default $V 12"
+echo '{"enabled": true, "mode": "managed", "admin_state": "a1"}' > "$T/writer.json"
+sv_run; first="$SVRC $(sed -n 2p "$T/calls")"; DISOWN_RC=1 sv_run
+[ "$first" = "0 gbrain sources writer deactivate --admin-intent writer_deactivate --expected-state a1" ] \
+  && [ "$SVRC" = 0 ] && grep -q "keeps itself the owner" "$T/out" && [ "$(grep -c "^gbrain sync " "$T/calls")" = 2 ] \
+  && ok "sync-vault: gbrain stops owning the vault before it reads it; when it refuses, the vault is synced all the same" || no "sync-vault: gbrain still owns the vault: $(tr '\n' '|' < "$T/calls")"
+
 # The nightly hands the vault to it, without install.sh: an install from before this fix
 # that imported the vault into gbrain's folder is repaired by the next 04:00 run.
 sv_home nightly; mkdir -p "$T/nightly" "$V"; sv_sources "default $CD 1"; sv_pages default a; sv_pages vault a
 printf '#!/bin/sh\nexit 0\n' > "$T/.bun/bin/sleep"; printf '#!/bin/sh\nexit 0\n' > "$T/nightly/gbrain-selfupdate.sh"
 cp "$REPO/engine/nightly/gbrain-nightly.sh" "$REPO/engine/nightly/gbrain-sync-vault.py" "$T/nightly/"
-chmod +x "$T/.bun/bin/sleep" "$T/nightly/"*
+mkdir -p "$T/.local/bin"; printf '#!/bin/sh\necho "proof $*" >> "$HOME/calls"\n' > "$T/.local/bin/brain-verify"
+chmod +x "$T/.bun/bin/sleep" "$T/nightly/"* "$T/.local/bin/brain-verify"
 ( cd "$V" && git init -q && echo note > a.md )
 HOME="$T" bash "$T/nightly/gbrain-nightly.sh" 2>/dev/null   # zsh: section 9
 [ -z "$(git -C "$V" status --porcelain)" ] && called "sources add vault --path $V --federated" \
   && called "sync --source vault --no-pull --no-embed" && called "delete a --source-id default --force" \
   && grep -q "^\[vault\] vault registered" "$T/.gbrain/nightly.log" \
   && ok "nightly: commits, then repairs a brain whose vault sat in gbrain's folder" || no "nightly: did not hand the vault to gbrain-sync-vault.py: $(tr '\n' '|' < "$T/calls")"
+[ "$(tail -3 "$T/calls")" = "$(printf 'gbrain embed --stale --max-usd 1\ngbrain dream --phase extract --phase purge\nproof --night %s' "$V")" ] \
+  && ok "nightly: then embeds under a cap, links the notes (nothing of gbrain's that rewrites one) and proves that the search answers" \
+  || no "nightly: after the sync: $(tail -4 "$T/calls" | tr '\n' '|')"
 
 echo "════ 10) gbq + brain_search ════"
-# gbq against a stub gbrain: sync exits with $GBQ_STUB_RC; query prints a hit, then
-# either exits with $GBQ_STUB_RC or hangs like the real PGLite read does.
-GQ="$H/gbq-home"; mkdir -p "$GQ/.bun/bin" "$GQ/.gbrain/brain.pglite"
-cat > "$GQ/.bun/bin/gbrain" <<'STUB'
-#!/usr/bin/env bash
-case "$1" in
-  sync)  exit "${GBQ_STUB_RC:-0}";;
-  query) echo "hit: pricing.md"; [ -n "$GBQ_STUB_RC" ] && exit "$GBQ_STUB_RC"; exec sleep 60;;
-esac
-STUB
-chmod +x "$GQ/.bun/bin/gbrain"
-HOME="$GQ" GBQ_STUB_RC=3 bash "$REPO/engine/bin/gbq" sync >/dev/null 2>&1; rc=$?
-[ "$rc" = 3 ] && ok "gbq: a write returns gbrain's exit code" || no "gbq: write returned $rc, want 3"
-t0=$(date +%s); out=$(HOME="$GQ" bash "$REPO/engine/bin/gbq" query pricing 2>&1); rc=$?; took=$(( $(date +%s) - t0 ))
-[ "$rc" = 0 ] && echo "$out" | grep -q "hit: pricing.md" && [ "$took" -lt 15 ] \
-  && ok "gbq: a read that never exits is cut once its output settles (${took}s)" || no "gbq: hung read not handled (rc=$rc, ${took}s)"
-HOME="$GQ" GBQ_STUB_RC=2 bash "$REPO/engine/bin/gbq" query pricing >/dev/null 2>&1; rc=$?
-[ "$rc" = 2 ] && ok "gbq: a read that fails on its own reports the failure" || no "gbq: failing read returned $rc, want 2"
-# gbrain warns on stderr seconds before it answers: the warning is not the answer, and gbq used to
-# stop there, with no result and exit code 0.
-GW="$H/gbq-warn-home"; mkdir -p "$GW/.bun/bin" "$GW/.gbrain"
-cat > "$GW/.bun/bin/gbrain" <<'STUB'
-#!/usr/bin/env bash
-echo "[gbrain] a warning" >&2
-[ "$2" = silent ] && exec sleep 60
-sleep 5; echo "hit: pricing.md"; exec sleep 60
-STUB
-chmod +x "$GW/.bun/bin/gbrain"
-out=$(HOME="$GW" bash "$REPO/engine/bin/gbq" query pricing 2>"$H/gbq-warn.err"); rc=$?
-[ "$rc" = 0 ] && [ "$out" = "hit: pricing.md" ] && grep -q "a warning" "$H/gbq-warn.err" \
-  && ok "gbq: a warning seconds before the results does not cut them off" || no "gbq: a warning cut the results off (rc=$rc): $out"
-# Nothing at all until the cap (its 90 waits made short here): a failure, said.
-printf '#!/bin/sh\nexit 0\n' > "$GW/.bun/bin/sleep"; sed 's#exec sleep 60#exec /bin/sleep 60#' "$GW/.bun/bin/gbrain" > "$GW/g" && cat "$GW/g" > "$GW/.bun/bin/gbrain"; chmod +x "$GW/.bun/bin/sleep"
-out=$(HOME="$GW" bash "$REPO/engine/bin/gbq" query silent 2>&1); rc=$?
-[ "$rc" = 124 ] && echo "$out" | grep -q "did not answer in time" \
-  && ok "gbq: a read that never answers is a failure, and says so" || no "gbq: a read that never answers: rc=$rc, $out"
-# The real gbrain is a script run by `#!/usr/bin/env bun`: a shell opened before Bun was installed
-# (or Claude Code started then) has no ~/.bun/bin on its PATH, and gbq used to fail with 127.
-GB="$H/gbq-bun-home"; mkdir -p "$GB/.bun/bin" "$GB/.gbrain"
-printf '#!/bin/sh\necho "bun ran $(basename "$1") $2"\n' > "$GB/.bun/bin/bun"
-printf '#!/usr/bin/env bun\n' > "$GB/.bun/bin/gbrain"
-chmod +x "$GB/.bun/bin/bun" "$GB/.bun/bin/gbrain"
-out=$(HOME="$GB" PATH="/usr/bin:/bin" bash "$REPO/engine/bin/gbq" sync 2>&1); rc=$?
-[ "$rc" = 0 ] && echo "$out" | grep -q "bun ran gbrain sync" \
-  && ok "gbq: finds Bun without ~/.bun/bin on the PATH (a terminal opened before the install)" \
-  || no "gbq: without ~/.bun/bin on the PATH: rc=$rc, $out"
-# Its reads start gbrain from /, which no session can write to: Bun reads a bunfig.toml (its preload
-# runs first), a .env and a tsconfig.json where it starts, and Codex runs gbq query and gbq search
-# outside its sandbox from a session's folder. A write keeps the caller's (gbq import ./notes).
+# gbq through its launcher, on this machine; every breakdown of gbrain's: engine/tests/test_gbq.py.
+# Bun reads a bunfig.toml (its preload runs first), a .env and a tsconfig.json where it starts, and Codex
+# runs gbq query and gbq search outside its sandbox from a session's folder: they start gbrain from /.
 # With the real Bun: the linux and windows jobs of test.yml.
-GC="$H/gbq-cwd-home"; GS="$H/gbq-session"; mkdir -p "$GC/.bun/bin" "$GC/.gbrain" "$GS"
-printf '#!/bin/sh\npwd -P > "$HOME/cwd-$1"\n' > "$GC/.bun/bin/gbrain"; chmod +x "$GC/.bun/bin/gbrain"
-for c in query search ask graph-query sync import; do (cd "$GS" && HOME="$GC" bash "$REPO/engine/bin/gbq" "$c" x >/dev/null 2>&1); done
-here=$(cd "$GS" && pwd -P); bad=""
-for c in query search ask graph-query; do [ "$(cat "$GC/cwd-$c" 2>/dev/null)" = / ] || bad="$bad $c:$(cat "$GC/cwd-$c" 2>/dev/null)"; done
-for c in sync import; do [ "$(cat "$GC/cwd-$c" 2>/dev/null)" = "$here" ] || bad="$bad $c:$(cat "$GC/cwd-$c" 2>/dev/null)"; done
-[ -z "$bad" ] && ok "gbq: a read starts gbrain from / (nothing of the caller's folder reaches Bun), a write from the caller's folder" \
-  || no "gbq: gbrain started from the wrong folder:$bad"
+GQ="$H/gbq-home"; GS="$H/gbq-session"; mkdir -p "$GQ/.bun/bin" "$GQ/.brain-search" "$GQ/Documents/Brain" "$GS"
+cp "$REPO/engine/search/gbq.py" "$REPO/engine/search/brain_search.py" "$GQ/.brain-search/"
+printf '# Pricing\n\nWe chose the annual plan.\n' > "$GQ/Documents/Brain/pricing.md"
+printf '#!/bin/sh\npwd -P > "$HOME/cwd-$1"; exit 3\n' > "$GQ/.bun/bin/gbrain"; chmod +x "$GQ/.bun/bin/gbrain"
+gq(){ (cd "$GS" && env -u BUN_INSTALL -u GBRAIN_HOME -u BRAIN_DIR -u BRAIN_SEARCH_INDEX HOME="$GQ" bash "$REPO/engine/bin/gbq" "$@" 2>&1); }
+out=$(gq query "Which plan did we choose?"); rc=$?
+[ "$rc" = 0 ] && echo "$out" | head -1 | grep -q "by words alone (gbrain failed)" && echo "$out" | grep -q "^\[words\] pricing.md " \
+  && ok "gbq: gbrain fails, the words answer, and the first line says so" || no "gbq: gbrain fails: rc=$rc, $out"
+out=$(gq sync); rc=$?
+[ "$rc" = 3 ] && ok "gbq: any other command is gbrain's, exit code included" || no "gbq: sync returned $rc, want 3: $out"
+[ "$(cat "$GQ/cwd-query" 2>/dev/null)" = / ] && [ "$(cat "$GQ/cwd-sync" 2>/dev/null)" = "$(cd "$GS" && pwd -P)" ] \
+  && ok "gbq: a question starts gbrain from / (nothing of the caller's folder reaches Bun), the rest from the caller's folder" \
+  || no "gbq: gbrain started from the wrong folder: $(cat "$GQ/cwd-query" "$GQ/cwd-sync" 2>&1 | tr '\n' ' ')"
 
-BV="$H/bs-vault"; BSI="$H/bs-index.json"; BS="$REPO/engine/search/brain_search.py"
+BV="$H/bs-vault"; BSI="$H/bs-index.db"; BS="$REPO/engine/search/brain_search.py"
 mkdir -p "$BV/Decisions"
 printf '# Pricing\n\nWe chose the annual plan → cheaper for small teams.\n' > "$BV/Decisions/pricing.md"
 printf '# Lunch\n\nNotes about the cafeteria menu.\n' > "$BV/lunch.md"
 BRAIN_SEARCH_INDEX="$BSI" python3 "$BS" index --brain "$BV" >/dev/null 2>&1
-out=$(BRAIN_SEARCH_INDEX="$BSI" python3 "$BS" query "annual plan" --json 2>/dev/null)
+out=$(BRAIN_DIR="$BV" BRAIN_SEARCH_INDEX="$BSI" python3 "$BS" query "annual plan" --json 2>/dev/null)
 python3 -c 'import json,sys; h=json.loads(sys.argv[1])["hits"]; sys.exit(0 if h and h[0]["path"]=="Decisions/pricing.md" else 1)' "$out" 2>/dev/null \
   && ok "brain_search: indexes the vault and ranks the right note first" || no "brain_search: wrong or no ranking"
-BRAIN_SEARCH_INDEX="$BSI" PYTHONIOENCODING=ascii python3 "$BS" query "annual plan" >/dev/null 2>&1 \
+BRAIN_DIR="$BV" BRAIN_SEARCH_INDEX="$BSI" PYTHONIOENCODING=ascii python3 "$BS" query "annual plan" >/dev/null 2>&1 \
   && ok "brain_search: a non-UTF-8 console does not crash on '→'" || no "brain_search: crashed on a non-UTF-8 console"
 
-# Windows gbq (engine/search/gbq.py) against a stub gbrain: busy N times, then answers.
-GW="$H/gbqw-home"; mkdir -p "$GW/.bun/bin" "$GW/bs"
-cp "$REPO/engine/search/gbq.py" "$BS" "$GW/bs/"
-cat > "$GW/.bun/bin/gbrain" <<'STUB'
-#!/usr/bin/env bash
-case "$1" in
-  query|search)
-    n=$(cat "$HOME/calls" 2>/dev/null || echo 0); echo $((n + 1)) > "$HOME/calls"
-    [ "$n" -lt "${GBQ_BUSY:-0}" ] && { echo "Error [pglite_busy]: The brain is busy." >&2; exit 1; }
-    [ -n "${GBQ_FAIL:-}" ] && { echo "boom" >&2; exit 2; }
-    [ -n "${GBQ_HANG:-}" ] && exec sleep 30
-    echo "[0.91] decisions/pricing -- from gbrain"; exit 0;;
-  sync) exit "${GBQ_STUB_RC:-0}";;
-esac
-STUB
-chmod +x "$GW/.bun/bin/gbrain"
-# env -u: a BUN_INSTALL or GBRAIN_HOME from your shell would point at your real gbrain.
-gw(){ rm -f "$GW/calls"; env -u BUN_INSTALL -u GBRAIN_HOME HOME="$GW" BRAIN_DIR="$BV" BRAIN_SEARCH_INDEX="$BSI" python3 "$GW/bs/gbq.py" "$@"; }
-echo gbrain > "$GW/bs/engine"
-out=$(gw query "annual plan" 2>/dev/null); rc=$?
-[ "$rc" = 0 ] && echo "$out" | grep -q "from gbrain" && ok "gbq.py: a read goes to gbrain" || no "gbq.py: read not sent to gbrain (rc=$rc)"
-out=$(GBQ_BUSY=1 gw query "annual plan" 2>&1); rc=$?
-[ "$rc" = 0 ] && echo "$out" | grep -q "from gbrain" && echo "$out" | grep -q "se met a jour" \
-  && ok "gbq.py: a busy brain (pglite_busy) is retried once" || no "gbq.py: busy brain not retried (rc=$rc)"
-out=$(GBQ_BUSY=9 gw query "annual plan" 2>/dev/null); rc=$?
-[ "$rc" = 0 ] && echo "$out" | grep -q "Decisions/pricing.md" \
-  && ok "gbq.py: still busy after a retry -> keyword results" || no "gbq.py: no fallback when busy (rc=$rc)"
-out=$(GBQ_FAIL=1 gw query "annual plan" 2>/dev/null); rc=$?
-[ "$rc" = 0 ] && echo "$out" | grep -q "Decisions/pricing.md" \
-  && ok "gbq.py: a failing gbrain read -> keyword results" || no "gbq.py: no fallback on failure (rc=$rc)"
-t0=$(date +%s); out=$(GBQ_HANG=1 GBQ_READ_TIMEOUT=2 gw query "annual plan" 2>/dev/null); rc=$?; t1=$(date +%s)
-[ "$rc" = 0 ] && echo "$out" | grep -q "Decisions/pricing.md" && [ $((t1 - t0)) -lt 15 ] \
-  && ok "gbq.py: a gbrain read that hangs is killed -> keyword results" || no "gbq.py: hanging read not cut (rc=$rc, $((t1 - t0)) s)"
-GBQ_STUB_RC=3 gw sync >/dev/null 2>&1; rc=$?
-[ "$rc" = 3 ] && ok "gbq.py: a write returns gbrain's exit code" || no "gbq.py: write returned $rc, want 3"
-mv "$GW/.bun/bin/gbrain" "$GW/gbrain.off"
-out=$(gw query "annual plan" 2>/dev/null); rc=$?
-[ "$rc" = 0 ] && echo "$out" | grep -q "Decisions/pricing.md" \
-  && ok "gbq.py: gbrain gone -> keyword results" || no "gbq.py: gbrain gone, no fallback (rc=$rc)"
-mv "$GW/gbrain.off" "$GW/.bun/bin/gbrain"
-echo brain_search > "$GW/bs/engine"
-out=$(gw query "annual plan" 2>/dev/null); rc=$?
-[ "$rc" = 0 ] && echo "$out" | grep -q "Decisions/pricing.md" && [ ! -f "$GW/calls" ] \
-  && ok "gbq.py: keyword mode never calls gbrain" || no "gbq.py: keyword mode wrong (rc=$rc)"
-gw embed --stale --max-usd 0.10 >/dev/null 2>&1 && ok "gbq.py: keyword mode maps sync/embed to a reindex" || no "gbq.py: keyword-mode embed failed"
-# As gbq: a read starts gbrain from gbq.py's own folder (the kit's, no session's), a write from the caller's.
-echo gbrain > "$GW/bs/engine"
-printf '#!/bin/sh\npwd -P > "$HOME/cwd-$1"\necho "[0.91] decisions/pricing -- from gbrain"\n' > "$GW/.bun/bin/gbrain"
-for c in query search sync; do (cd "$GS" && gw "$c" x >/dev/null 2>&1); done
-mine=$(cd "$GW/bs" && pwd -P); bad=""
-for c in query search; do [ "$(cat "$GW/cwd-$c" 2>/dev/null)" = "$mine" ] || bad="$bad $c:$(cat "$GW/cwd-$c" 2>/dev/null)"; done
-[ "$(cat "$GW/cwd-sync" 2>/dev/null)" = "$here" ] || bad="$bad sync:$(cat "$GW/cwd-sync" 2>/dev/null)"
-[ -z "$bad" ] && ok "gbq.py: a read starts gbrain from gbq.py's folder, a write from the caller's" \
-  || no "gbq.py: gbrain started from the wrong folder:$bad"
-
 # Windows nightly (engine/nightly/windows-nightly.py), installed next to the hooks as install.ps1 does:
-# gbrain update, night check, then commits the vault, syncs, embeds, reindexes. The update and
+# gbrain update, night check, then commits the vault, syncs, embeds, reindexes, proves. The update and
 # the check are stubs that record how and when they ran; the check crashes (exit 3). The
 # nightly has a *KEY* variable and git settings in its environment (as a Claude Code session
 # passes them): neither reaches the update or the check, and git still works for them.
 NW="$H/nightly-home"; NV="$NW/Brain"; NWB="$NW/.claude/hooks/brain"; GIT="$(command -v git)"
-mkdir -p "$NW/.bun/bin" "$NW/.brain-search" "$NV" "$NWB"
-cp "$BS" "$NW/.brain-search/"; echo gbrain > "$NW/.brain-search/engine"
-cp "$REPO/engine/nightly/windows-nightly.py" "$NWB/"
-printf '#!/usr/bin/env bash\necho "gbrain $*" >> "$HOME/gbrain-calls"\n[ -z "$CLAUDE_CODE_OAUTH_TOKEN" ] || echo "gbrain $1" >> "$HOME/gbrain-saw-token"\n' > "$NW/.bun/bin/gbrain"; chmod +x "$NW/.bun/bin/gbrain"
+mkdir -p "$NW/.bun/bin" "$NW/.brain-search" "$NW/.local/bin" "$NV" "$NWB"
+cp "$BS" "$REPO/engine/search/gbq.py" "$REPO/engine/bin/brain-verify" "$NW/.brain-search/"; echo gbrain > "$NW/.brain-search/engine"
+cp "$REPO/engine/nightly/windows-nightly.py" "$REPO/engine/nightly/gbrain-sync-vault.py" "$NWB/"; cp "$REPO/engine/bin/gbq" "$NW/.local/bin/"
+cat > "$NW/.bun/bin/gbrain" <<STUB
+#!/usr/bin/env bash
+echo "gbrain \$*" >> "$NW/gbrain-calls"
+[ -z "\$CLAUDE_CODE_OAUTH_TOKEN" ] || echo "gbrain \$1" >> "$NW/gbrain-saw-token"
+[ "\$1 \$2" != "sources list" ] || echo '{"sources": [{"id": "vault", "local_path": "$NV"}]}'
+STUB
+chmod +x "$NW/.bun/bin/gbrain"
 for st in gbrain_update:0 controle:3; do
   cat > "$NWB/${st%:*}.py" <<STUB
 import os, subprocess, sys
@@ -950,7 +872,7 @@ done
 ( cd "$NV" && git init -q && printf '# A\n' > a.md && git add -A && git -c user.email=t@t -c user.name=t commit -qm init )
 printf '# Lighthouse\n\nThe keeper logs every storm.\n' > "$NV/lighthouse.md"
 nightly_win(){ env -u BUN_INSTALL -u GBRAIN_HOME HOME="$NW" FAKE_API_KEY=canari CLAUDE_CODE_OAUTH_TOKEN=canari-claude-token GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader \
-  GIT_CONFIG_VALUE_0="Authorization: Bearer canari" BRAIN_SEARCH_INDEX="$NW/index.json" python3 "$NWB/windows-nightly.py" --brain "$NV" --git "$GIT"; }
+  GIT_CONFIG_VALUE_0="Authorization: Bearer canari" BRAIN_SEARCH_INDEX="$NW/index.db" python3 "$NWB/windows-nightly.py" --brain "$NV" --git "$GIT"; }
 nightly_win
 [ -z "$(git -C "$NV" status --porcelain)" ] && git -C "$NV" log -1 --format=%s | grep -q nightly \
   && ok "windows nightly: commits the day's notes, even though the night check crashed" || no "windows nightly: vault not committed"
@@ -959,7 +881,7 @@ nightly_win
   || { no "windows nightly: update/check not run as expected"; cat "$NW/steps" 2>/dev/null; }
 NL="$NW/.gbrain/nightly.log"
 grep -q "^\[gbrain-update\] exit 0$" "$NL" && grep -q "^\[controle\] exit 3$" "$NL" \
-  && grep -q "gbrain_update wrote its own line" "$NL" && grep -q "gbrain_update printed this" "$NL" \
+  && grep -q "gbrain_update wrote its own line" "$NL" && grep -q "gbrain_update printed this" "$NL" && grep -q "^\[proof\] exit 0$" "$NL" \
   && ok "windows nightly: each step's exit code and output in nightly.log" || no "windows nightly: step results missing from the log"
 rm -f "$NW/steps" "$NWB/controle.py"; echo brain_search > "$NW/.brain-search/engine"
 nightly_win
@@ -967,11 +889,11 @@ nightly_win
   && ok "windows nightly: no update on a keyword brain, no check before controle.py is installed" || no "windows nightly: a step ran that should not"
 echo gbrain > "$NW/.brain-search/engine"
 grep -q "gbrain sync --source vault --no-pull --no-embed" "$NW/gbrain-calls" 2>/dev/null \
-  && grep -q "gbrain embed --stale --max-usd 0.10" "$NW/gbrain-calls" \
+  && grep -q "gbrain embed --stale --max-usd 1$" "$NW/gbrain-calls" \
   && ok "windows nightly: gbrain sync + embed with a spend cap" || no "windows nightly: gbrain steps missing"
 [ ! -f "$NW/gbrain-saw-token" ] && ok "windows nightly: gbrain never gets the Claude token" \
   || no "windows nightly: gbrain got the Claude token ($(tr '\n' ' ' < "$NW/gbrain-saw-token"))"
-grep -q "lighthouse.md" "$NW/index.json" 2>/dev/null && grep -q "nightly done" "$NW/.gbrain/nightly.log" \
+BRAIN_SEARCH_INDEX="$NW/index.db" python3 "$BS" health | grep -q '"count": 2' && grep -q "nightly done" "$NW/.gbrain/nightly.log" \
   && ok "windows nightly: keyword index rebuilt, run logged" || no "windows nightly: no reindex or no log"
 
 echo "════ 11) skills → ~/.claude/skills ════"
@@ -1658,7 +1580,8 @@ ix(){ ixhome; ixrun "$@"; }
 ixtree(){ python3 - "$IX/home" <<'PY'
 import hashlib, os, stat, sys
 root = sys.argv[1]
-skip = {os.path.join(root, "Documents", "Brain", ".git"), os.path.join(root, ".brain-in-a-box", "install.log")}
+skip = {os.path.join(root, *p) for p in (("Documents", "Brain", ".git"), (".brain-in-a-box", "install.log"),
+                                         (".brain-search", "index.db"), (".brain-search", "__pycache__"))}   # every question writes there
 lines = []
 for d, dirs, files in os.walk(root):
     dirs[:] = [x for x in dirs if os.path.join(d, x) not in skip]
@@ -1903,15 +1826,14 @@ if git -C "$REPO" rev-parse -q --verify origin/master >/dev/null 2>&1 \
     printf '^  ✓ %s( → .*)?$\n' "$(smesc "$n")" >> "$IX/sm-added"
   done
   for n in $added_skills; do printf '^  (installed|up to date) +%s$\n' "$(smesc "$n")" >> "$IX/sm-added"; done
-  # The proof's lines, until master has them.
-  if ! grep -q 'bin/brain-verify' "$MK/install.sh"; then
-    printf '^▶ Proof — the memory answers a question$\n' >> "$IX/sm-added"
-    printf '^  (✓ the memory answers:|⚠ (the search |no page |no vault |gbq )).*$\n' >> "$IX/sm-added"
-    printf '^⚠ But the memory does not answer yet: .*$\n^  [^ ]*/brain-verify ".*"$\n^  Why: .*$\n' >> "$IX/sm-added"
-  fi
+  # gbq's Python, until master's install.sh puts it there.
+  grep -q 'engine/search' "$MK/install.sh" || printf '^  ✓ (brain_search|gbq)\\.py$\n' >> "$IX/sm-added"
   smmine(){ if [ -s "$IX/sm-added" ]; then grep -Ev -f "$IX/sm-added" "$1"; else cat "$1"; fi; }
-  # The kits' folders, and mktemp's names (install.sh hands crontab a file of its own).
-  smnorm(){ sed -E -e "s#$MK#<kit>#g" -e "s#$KIT#<kit>#g" -e 's#/tmp\.[A-Za-z0-9]{6,}/#/tmp.<x>/#g'; }
+  # The kits' folders, and mktemp's names (install.sh hands crontab a file of its own). What the proof
+  # asks and answers is the search's, not install.sh's.
+  smnorm(){ sed -E -e "s#$MK#<kit>#g" -e "s#$KIT#<kit>#g" -e 's#/tmp\.[A-Za-z0-9]{6,}/#/tmp.<x>/#g' \
+    -e '/^  (✓|⚠) (the memory answers:|asked for, |no note to ask for |the search |no page |no vault |gbq )/d' \
+    -e '/^⚠ But the memory does not answer yet: |^  [^ ]*\/brain-verify "|^  Why: |^gbrain (query|stats)( |$)/d'; }
   smrun(){ local name="$1" kit="$2" log="$IX/home/.brain-in-a-box/install.log" from; shift 2
     from=$(( $( [ -f "$log" ] && wc -c < "$log" || echo 0) + 1 ))
     rm -f "$IX/calls"; ixrun "$kit" "$@"; echo "$?" > "$IX/sm-$name.rc"

@@ -1,17 +1,16 @@
 <#
 .SYNOPSIS
   brain-in-a-box - installeur Windows natif (second cerveau perso).
-  Equivalent de install.sh : la memoire est gbrain (PGLite + pgvector), avec une cle
-  Voyage AI optionnelle pour chercher par le sens ; sans cle, par mots-cles.
-  Si gbrain ne s'installe pas, la recherche reste assuree par brain_search (BM25 pur
-  Python, hors ligne), qui sert aussi de repli quand gbrain ne repond pas.
+  Equivalent de install.sh : gbrain (PGLite + pgvector) cherche par le sens, avec une cle
+  Voyage AI optionnelle ; brain_search (Python seul, hors ligne) cherche par les mots, a
+  chaque question, avec ou sans gbrain.
   Idempotent et non-destructif (ne remplace jamais un vault/CLAUDE.md existant).
   Installe ce qui manque : Python, Git, Bun, Claude Code, Obsidian, et Codex quand il est choisi (sans admin
   quand c'est possible).
 
 .NOTES
   Scheduler = Task Scheduler (vs launchd). gbq.cmd et gbq (Git Bash) passent par
-  engine/search/gbq.py : gbrain, ou brain_search en repli. CLAUDE.md inchange.
+  engine/search/gbq.py, qui interroge gbrain et brain_search. CLAUDE.md inchange.
   Une installation neuve de gbrain part de la version testee en CI (engine\gbrain-pin.json). Ensuite la
   tache de nuit le met a jour (gbrain_update.py : version publiee depuis au moins 7 jours, jamais plus bas).
   La tache de nuit fait aussi le controle du cerveau (controle.py, un commit par correction, annulable) ;
@@ -513,7 +512,7 @@ function Read-GbrainConfig {
 
 # La verification d'install.sh : une requete d'un token, la cle dans un en-tete de ce processus.
 # .NET plutot qu'Invoke-WebRequest : la journalisation des modules PowerShell (GPO d'entreprise)
-# enregistre les parametres des cmdlets, en-tete Authorization compris.
+# enregistre les parametres des cmdlets, en-tete Authorization compris. Rend le code HTTP, 0 sans reponse.
 function Test-VoyageKey([string]$Key, [string]$Base) {
     try {
         $req = [Net.WebRequest]::Create("$Base/embeddings")
@@ -525,8 +524,8 @@ function Test-VoyageKey([string]$Key, [string]$Base) {
         $stream = $req.GetRequestStream()
         try { $stream.Write($body, 0, $body.Length) } finally { $stream.Close() }
         $resp = $req.GetResponse()
-        try { return ([int]$resp.StatusCode -eq 200) } finally { $resp.Close() }
-    } catch { return $false }
+        try { return [int]$resp.StatusCode } finally { $resp.Close() }
+    } catch { return [int]$_.Exception.InnerException.Response.StatusCode }
 }
 
 # "v0.60.210.0" ou "0.60.212" -> [version] a 4 nombres (0 si absent), comme gbrain_update.py ; $null sinon.
@@ -859,7 +858,9 @@ $EmbedModel = if ($cfg -and $cfg.embedding_model -and -not $cfg.embedding_disabl
 # provider_base_urls.voyage (un proxy) : la cle est verifiee la ou gbrain l'utilisera.
 $VoyageBase = if ($cfg -and $cfg.provider_base_urls -and $cfg.provider_base_urls.voyage) { ([string]$cfg.provider_base_urls.voyage).TrimEnd("/") } else { "https://api.voyageai.com/v1" }
 $VoyageKey = ""
-if ($EmbedModel) {
+$KeyRefused = $EmbedModel -and $cfg.voyage_api_key -and (Test-VoyageKey ([string]$cfg.voyage_api_key) $VoyageBase) -eq 401
+if ($KeyRefused) { Warn "Voyage refuse la cle de ce cerveau : la recherche par le sens est en panne tant qu'il n'en a pas une autre" }
+if ($EmbedModel -and -not $KeyRefused) {
     Ok "deja configuree ($EmbedModel), on n'y touche pas"
 } elseif ($env:VOYAGE_API_KEY) {
     $VoyageKey = $env:VOYAGE_API_KEY.Trim()
@@ -885,7 +886,7 @@ if ($EmbedModel) {
 $ss = $null
 $KeyMasks = @(@($VoyageKey, "$env:VOYAGE_API_KEY".Trim(), $(if ($cfg) { [string]$cfg.voyage_api_key })) | Where-Object { $_ })
 if ($VoyageKey) {
-    if (Test-VoyageKey $VoyageKey $VoyageBase) {
+    if ((Test-VoyageKey $VoyageKey $VoyageBase) -eq 200) {
         Ok "cle acceptee par Voyage"
     } else {
         Warn "Voyage n'a pas accepte cette cle (cle fausse, ou pas de reseau) : recherche par mots-cles pour l'instant. Corrige-la, puis relance la meme commande."
@@ -932,20 +933,21 @@ if ($hasContent) {
 # 3. Hooks (cross-platform ; une version differente est sauvegardee avant d'etre remplacee)
 Say "Brain hooks ($HOOKS)"
 New-Item -ItemType Directory -Path $HOOKS -Force | Out-Null
-foreach ($f in @(Get-ChildItem -LiteralPath "$REPO\engine\hooks" -Filter *.py -File) + @(Get-Item -LiteralPath "$REPO\engine\nightly\windows-nightly.py")) {
+foreach ($f in @(Get-ChildItem -LiteralPath "$REPO\engine\hooks" -Filter *.py -File) + @(Get-Item -LiteralPath "$REPO\engine\nightly\windows-nightly.py", "$REPO\engine\nightly\gbrain-sync-vault.py")) {
     Place-File (Join-Path $HOOKS $f.Name) ([IO.File]::ReadAllBytes($f.FullName))
 }
 Ok "hooks copies"
 
-# 4. brain_search (mots-cles, hors ligne : le repli quand gbrain manque ou ne repond pas) + shims gbq
+# 4. brain_search (la recherche par mots, hors ligne : gbq l'interroge a chaque question) + shims gbq
 Say "Recherche par mots-cles (brain_search, toujours la en repli)"
 New-Item -ItemType Directory -Path $BSDIR -Force | Out-Null
 New-Item -ItemType Directory -Path $BIN -Force | Out-Null
 foreach ($n in "brain_search.py", "gbq.py") { Place-File "$BSDIR\$n" ([IO.File]::ReadAllBytes("$REPO\engine\search\$n")) }
+Place-File "$BSDIR\brain-verify" ([IO.File]::ReadAllBytes("$REPO\engine\bin\brain-verify"))   # la preuve de chaque nuit
 $env:BRAIN_DIR = $BrainDir
 Invoke-Native { & $Py "$BSDIR\brain_search.py" index --brain $BrainDir }
-if ($LASTEXITCODE -ne 0) { Warn "indexation : echec (code $LASTEXITCODE) - la recherche sera vide jusqu'au reindex de 04:00" }
-# gbq.cmd et gbq (Git Bash) -> gbq.py : gbrain quand il est installe, brain_search sinon.
+if ($LASTEXITCODE -ne 0) { Warn "indexation : echec (code $LASTEXITCODE) - gbq la refait a chaque question" }
+# gbq.cmd et gbq (Git Bash) -> gbq.py : gbrain et brain_search a la fois.
 $pyCmd = To-CmdPath $Py
 $gbq = "@echo off`r`nsetlocal`r`nset `"BRAIN_DIR=$(To-CmdPath $BrainDir)`"`r`n" +
        "`"$pyCmd`" `"$(To-CmdPath "$BSDIR\gbq.py")`" %*`r`nexit /b %ERRORLEVEL%`r`n"
@@ -1131,7 +1133,7 @@ if (-not $Git) {
 }
 
 # 8. gbrain, la meme memoire que sur Mac : Bun + gbrain (PGLite + pgvector) + le vault comme source.
-# Chaque echec laisse la recherche par mots-cles en place : gbq passe alors par brain_search.
+# Chaque echec laisse la recherche par mots en place : gbq repond alors par elle seule.
 Say "Memoire gbrain (2 a 5 minutes la premiere fois)"
 function Install-Gbrain {
     # Bun, le moteur de gbrain : installeur officiel, par utilisateur, la version testee en CI.
@@ -1230,8 +1232,10 @@ os.replace(p + ".tmp", p)
 '@
         $env:BIAB_VOYAGE_KEY = $VoyageKey
         try { Invoke-Native { $setKey | & $Py -I - $GDATA } } finally { Remove-Item Env:BIAB_VOYAGE_KEY -ErrorAction SilentlyContinue }
-        if ($LASTEXITCODE -eq 0) { $model = "voyage:voyage-4"; $dims = "1024" } else { Warn "cle Voyage : $GDATA\config.json illisible, recherche par mots-cles" }
-    } elseif ($EmbedModel -and -not $pglite) {
+        if ($LASTEXITCODE) { Warn "cle Voyage : $GDATA\config.json illisible, recherche par mots-cles" }
+        elseif (-not $EmbedModel) { $model = "voyage:voyage-4"; $dims = "1024" }
+    }
+    if ($EmbedModel -and -not $pglite) {
         $model = $EmbedModel
         if ($cfg.embedding_dimensions) { $dims = [string]$cfg.embedding_dimensions }
     }
@@ -1277,7 +1281,7 @@ os.replace(p + ".tmp", p)
     Write-Host "  ... cerveau : indexation du vault"
     if ((Invoke-Logged $gb @("sync", "--source", "vault", "--no-pull", "--no-embed")) -ne 0) { Warn "gbrain sync a echoue (details : $LOG)"; return $false }
     Ok "vault indexe"
-    if ($model -or $EmbedModel) {
+    if ($model -or ($EmbedModel -and ($VoyageKey -or -not $KeyRefused))) {
         Write-Host "  ... recherche par le sens : calcul des embeddings (1 a 2 minutes)"
         if ((Invoke-Logged $gb @("embed", "--stale", "--max-usd", "1")) -eq 0) { Ok "embeddings a jour" }
         else { Warn "embeddings pas termines (pas encore de carte sur Voyage ? sans carte, 3 requetes par minute). La nuit les rattrapera." }
@@ -1302,13 +1306,14 @@ if ($GbrainOk) {
 }
 [IO.File]::WriteAllText("$BSDIR\engine", "$Engine`n")
 
-# 8bis. La preuve : une phrase d'une page du cerveau, demandee par gbq, doit ramener cette page.
+# 8bis. La preuve : les dernieres notes ecrites, demandees par gbq, doivent revenir.
 Say "Preuve : la memoire repond"
 $env:PYTHONIOENCODING = "utf-8"
 $proof = "$(Invoke-Native { & $Py -I "$REPO\engine\bin\brain-verify" $BrainDir 2>&1 })"
 $MemoryOk = $LASTEXITCODE -eq 0
 Remove-Item Env:PYTHONIOENCODING -ErrorAction SilentlyContinue
 if ($MemoryOk) { Ok "la memoire repond : une de tes pages est revenue" } else { Warn "la memoire ne repond pas : $proof" }
+if ($proof -match ' is down: (.*)') { Warn "la recherche par le sens est en panne : $($Matches[1])" }
 
 # 9. Task Scheduler (nuit 04:00 + reflection 12h/23h)
 Say "Task Scheduler (nuit 04:00 + reflection 12:00/23:00)"
@@ -1371,7 +1376,7 @@ if (-not (Find-Obsidian)) { $null = Winget-Install "Obsidian.Obsidian" "Obsidian
 $Obsidian = Find-Obsidian
 if ($Obsidian) { Ok "Obsidian ($Obsidian)" } else { Warn "Obsidian non installe (optionnel, pour voir ton cerveau) : gratuit sur https://obsidian.md" }
 
-# 11. Verifier la recherche (l'index par mots-cles sert aussi de repli a gbrain)
+# 11. Verifier la recherche par mots
 Say "Verification"
 Invoke-Native { & $Py "$BSDIR\brain_search.py" health }
 if ($LASTEXITCODE -ne 0) { Warn "brain_search health : code $LASTEXITCODE" }

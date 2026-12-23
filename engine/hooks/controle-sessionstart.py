@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""SessionStart: one line about the night check and gbrain's updates, at most, then the brain.
+"""SessionStart: one line about the night check, the search and gbrain's updates, at most, then the brain.
 
-The night check's line. Reads two state files: etat.json, written by controle.py in
-~/.brain-in-a-box/controle (or $BRAIN_CONTROLE_DIR), and last-update.json,
-written by gbrain_update.py in ~/.gbrain (or $GBRAIN_HOME/.gbrain). Never the
+The night check's line. Reads three state files: etat.json, written by controle.py in
+~/.brain-in-a-box/controle (or $BRAIN_CONTROLE_DIR), last-update.json, written by
+gbrain_update.py in ~/.gbrain (or $GBRAIN_HOME/.gbrain), and search.json, written by
+brain-verify in ~/.brain-in-a-box. Never the
 vault, never the network, never Claude. The line is made of fixed sentences
 with numbers and checked version strings in them: no text from a note, nor
 from Claude, can reach the session through it.
@@ -197,6 +198,20 @@ def update_lines(info, now):
     return reds
 
 
+def search_lines(proof):
+    """The red from search.json, from the second bad night in a row on: one night proves little."""
+    down, n = (proof or {}).get("down"), num((proof or {}).get("nights"))
+    why = {"key": "Voyage refuse ta clé", "service": "Voyage ne répond pas, ou ton crédit est épuisé",
+           "gbrain": "le problème vient de gbrain"}
+    if n > 1 and down == "notes":
+        return [("search", "La recherche ne retrouve plus tes dernières notes, depuis %d nuits — tape /controle "
+                           "recherche." % n)]
+    if n > 1 and down in why:
+        return [("search", "La recherche par le sens est en panne depuis %d nuits : %s. Celle par les mots marche — "
+                           "tape /controle recherche." % (n, why[down]))]
+    return []
+
+
 def write_shown(path, shown):
     fd, tmp = tempfile.mkstemp(prefix=".shown-", dir=os.path.dirname(path))
     try:
@@ -307,6 +322,7 @@ def check_part(home):
     info = read_json(os.path.join(gbrain, "last-update.json"))
     reds, line, run = check_lines(etat, datetime.now(), home)
     reds += update_lines(info, datetime.now(timezone.utc))
+    reds += search_lines(read_json(os.path.join(home, ".brain-in-a-box", "search.json")))
 
     shown_path = os.path.join(state, "shown.json")
     shown = read_json(shown_path) or {}

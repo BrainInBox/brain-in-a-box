@@ -364,7 +364,7 @@ missing_packages() {  # Debian package names of what the kit needs and this mach
   command -v python3 >/dev/null 2>&1 || p="$p python3"
   command -v git >/dev/null 2>&1 || p="$p git"
   command -v curl >/dev/null 2>&1 || p="$p curl"
-  command -v pgrep >/dev/null 2>&1 || p="$p procps"     # gbq and the nightly tell a running gbrain from a stale lock
+  command -v pgrep >/dev/null 2>&1 || p="$p procps"     # the nightly tells a running gbrain from a stale lock
   command -v bun >/dev/null 2>&1 || [ -x "$H/.bun/bin/bun" ] || command -v unzip >/dev/null 2>&1 || p="$p unzip"  # Bun's installer
   if debian_like && [ ! -s "$CA_BUNDLE" ]; then p="$p ca-certificates"; fi
   echo "${p# }"
@@ -626,9 +626,21 @@ ok "deps OK"
 # ZeroEntropy). Without a key, search works on keywords; re-run to add one.
 say "Search by meaning (Voyage AI key, optional)"
 EMBED_MODEL="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("embedding_model") or "")' "$GDATA/config.json" 2>/dev/null || true)"
-VOYAGE_STORED="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("voyage_api_key") or "")' "$GDATA/config.json" 2>/dev/null || true)"  # only to mask it in the log
+VOYAGE_STORED="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("voyage_api_key") or "")' "$GDATA/config.json" 2>/dev/null || true)"  # masked in the log, and checked below
+# provider_base_urls.voyage (a proxy): a key is checked where gbrain will use it.
+VOYAGE_BASE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["provider_base_urls"]["voyage"].rstrip("/"))' "$GDATA/config.json" 2>/dev/null || true)"
 VOYAGE="$(printf '%s' "${VOYAGE_API_KEY:-}" | tr -d '[:space:]')"  # trimmed as config.json stores it: the log mask then matches what gbrain prints
-if [ -n "$EMBED_MODEL" ]; then
+# One-token request; says the HTTP code. The key reaches curl through stdin (printf is a builtin), never argv;
+# -q first, so a ~/.curlrc (trace, proxy…) never applies to it.
+voyage_check() {
+  printf 'header = "Authorization: Bearer %s"\n' "$1" | curl -q -s -m 20 -o /dev/null -w '%{http_code}' -K - \
+    -H 'Content-Type: application/json' -d '{"input":["ok"],"model":"voyage-4"}' "${VOYAGE_BASE:-https://api.voyageai.com/v1}/embeddings" || true
+}
+NEW_KEY=""
+if [ -n "$EMBED_MODEL" ] && [ -n "$VOYAGE_STORED" ] && [ "$(voyage_check "$VOYAGE_STORED")" = 401 ]; then
+  NEW_KEY=1; warn "Voyage refuses the key this brain has: search by meaning is down until it gets another one"
+fi
+if [ -n "$EMBED_MODEL" ] && [ -z "$NEW_KEY" ]; then
   ok "already set up ($EMBED_MODEL), kept as is"
 elif [ -n "$VOYAGE" ]; then
   ok "key taken from VOYAGE_API_KEY"
@@ -799,6 +811,8 @@ done
 # ── 6. gbq, controle + nightly ──────────────────────────────────────────────
 say "gbq, controle + nightly"
 mkdir -p "$BIN"
+[ -d "$H/.brain-search" ] || mkdir -m 700 "$H/.brain-search"   # the index of the search by words goes there too: it holds the notes' text
+for f in brain_search.py gbq.py; do place "$REPO/engine/search/$f" "$H/.brain-search/$f"; done
 place "$REPO/engine/bin/gbq" "$BIN/gbq" "gbq → $BIN/gbq"
 place "$REPO/engine/bin/brain-verify" "$BIN/brain-verify" "brain-verify → $BIN/brain-verify"
 place "$REPO/engine/bin/controle" "$BIN/controle" "controle → $BIN/controle"
@@ -902,14 +916,8 @@ fi
 # ── 11. GBrain init + key + vault indexing + embed ──────────────────────────
 say "GBrain init + indexing the vault"
 mkdir -p "$GDATA"
-# One-token request. The key reaches curl through stdin (printf is a builtin), never argv;
-# -q first, so a ~/.curlrc (trace, proxy…) never applies to it.
-voyage_check() {
-  printf 'header = "Authorization: Bearer %s"\n' "$1" | curl -q -s -m 20 -o /dev/null -w '%{http_code}' -K - \
-    -H 'Content-Type: application/json' -d '{"input":["ok"],"model":"voyage-4"}' https://api.voyageai.com/v1/embeddings || true
-}
 EMBED=""
-if [ -n "$EMBED_MODEL" ]; then
+if [ -n "$EMBED_MODEL" ] && [ -z "$NEW_KEY" ]; then
   EMBED=1; ok "brain already initialized ($EMBED_MODEL)"
 elif [ -n "$VOYAGE" ] && [ "$(voyage_check "$VOYAGE")" = 200 ]; then
   # Same path for the key: stdin, and the file is born 0600.
@@ -922,7 +930,9 @@ fd = os.open(p + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
 with os.fdopen(fd, "w") as f:
     json.dump(d, f)
 os.replace(p + ".tmp", p)' "$GDATA"
-  if logged "$GBQ_BIN" init --pglite --embedding-model voyage:voyage-4 --embedding-dimensions 1024 --search-mode balanced; then
+  if [ -n "$EMBED_MODEL" ]; then
+    EMBED=1; ok "the new key is in place ($EMBED_MODEL)"
+  elif logged "$GBQ_BIN" init --pglite --embedding-model voyage:voyage-4 --embedding-dimensions 1024 --search-mode balanced; then
     EMBED=1; ok "brain initialized (Voyage: search by meaning)"
     # rerank-3-lite is inside Voyage's free tokens; gbrain's default (rerank-2.5) is billed from the first search.
     "$GBQ_BIN" config set search.reranker.model voyage:rerank-3-lite >/dev/null 2>&1 || true
@@ -970,7 +980,8 @@ fi
 say "Proof — the memory answers a question"
 MEMORY_OK=1
 if vout="$("$BIN/brain-verify" "$BRAIN" 2>&1)"; then
-  vout="${vout//$'\n'brain-verify:/;}"; ok "the memory answers:${vout#brain-verify: ok,}"
+  vout="${vout//$'\n'brain-verify:/;}"; vout="the memory answers:${vout#brain-verify: ok,}"
+  case "$vout" in *" is down: "*) warn "$vout" ;; *) ok "$vout" ;; esac
 else
   MEMORY_OK=""; warn "${vout#brain-verify: }"
 fi
