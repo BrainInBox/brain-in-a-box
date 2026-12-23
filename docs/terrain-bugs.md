@@ -201,3 +201,13 @@ Une entrée :
 - Test de non-régression : `install-ps1-secours.ps1`, « pins » (le tag d'une version à quatre nombres) et le job
   `windows-winget-casse` de `test.yml`, qui installe réellement Git 2.56.1.2 par l'installeur officiel.
 - Catégorie à surveiller : dépendances en amont, épingles.
+
+## 2026-12-22 · Windows · Python 3.14.11 passe les 14 jours
+- Symptôme : le contrôle des épingles avertissait depuis le 2026-12-08 ; il devient rouge le 2026-12-22 à 15:41 UTC.
+- Cause : une nouvelle version en amont. Pas un bug du kit.
+- Pourquoi les tests ne l'avaient pas vu : `epingles.py` l'a vu, comme prévu.
+- Correctif : 3.14.10 → 3.14.11 dans `install.ps1`, `install-ps1-secours.ps1` et `test.yml`. SHA-256 x64
+  `6151191b…39dabae` et ARM64 `8cdefcf2…e2742e` : API de python.org, manifeste winget `Python.Python.3.14`
+  3.14.11 et fichier téléchargé, identiques. Git for Windows : 2.56.1.2 est toujours la dernière.
+- Test de non-régression : le job `epingles` de `terrain.yml` et `windows-winget-casse` de `test.yml`.
+- Catégorie à surveiller : dépendances en amont, épingles.

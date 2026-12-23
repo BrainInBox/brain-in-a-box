@@ -1,6 +1,6 @@
 # Skills — tes procédures
 
-Une note par tâche que Claude sait refaire pour toi : quand la faire, et ses étapes. Claude les écrit quand tu lui apprends une tâche que tu refais souvent. Les procédures que Bibo t'a montrées dans un logiciel sont dans le dossier `Guides`.
+Une note par tâche que Claude sait refaire pour toi : quand la faire, et ses étapes. Claude les écrit quand tu lui apprends une tâche que tu refais souvent. Les marches à suivre dans un logiciel, montrées pas à pas par Claude ou par l'application Bibo, sont dans le dossier `Guides`.
 
 ## In English
 

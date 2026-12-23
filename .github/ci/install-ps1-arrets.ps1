@@ -183,7 +183,11 @@ try {
         function Test-FolderGuard { return $false }
         $REPO = Join-Path $T "kit"
         New-Item -ItemType Directory -Path (Join-Path $REPO (Join-Path "vault-skeleton" "Profile")) -Force | Out-Null
-        Set-Content -LiteralPath (Join-Path $REPO (Join-Path "vault-skeleton" "CLAUDE.md")) -Value "# brain" -Encoding ascii
+        Set-Content -LiteralPath (Join-Path $REPO (Join-Path "vault-skeleton" "CLAUDE.md")) -Value "Run ~/.local/bin/gbq query" -Encoding ascii
+        # A new brain's notes go through the kit's _kit.py, with the Python install.ps1 finds.
+        $Py = Find-Python
+        New-Item -ItemType Directory -Path "$REPO\engine\hooks" -Force | Out-Null
+        Copy-Item -LiteralPath "$Kit\engine\hooks\_kit.py" -Destination "$REPO\engine\hooks"
         function Close([string]$Dir) {
             New-Item -ItemType Directory -Path $Dir -Force | Out-Null
             $null = & icacls.exe $Dir /deny "$($env:USERNAME):(OI)(CI)(W,AD,WD)"
@@ -199,12 +203,26 @@ try {
         Check (-not $thrown -and $VaultDir -ceq "$H\Brain" -and (Test-Path -LiteralPath (Join-Path $H (Join-Path "Brain" "CLAUDE.md"))) -and
                -not (Test-Path -LiteralPath (Join-Path $docs "Brain")) -and $out -match "Documents est protege") `
               "Documents closed by an antivirus: the new brain goes to the profile's folder: $VaultDir ; $thrown ; $($out.Trim() -replace '\r?\n', ' / ')"
+        $note = "$(Get-Content -LiteralPath "$H\Brain\CLAUDE.md" -ErrorAction SilentlyContinue)"
+        Check ($note -ceq "Run gbq query") "a new brain's notes name gbq without its folder, as PowerShell runs it: $note"
         New-Home; Close (Join-Path $H "closed"); $env:BRAIN_DIR = Join-Path (Join-Path $H "closed") "Brain"
         $BrainDir = ""
         $out = Try-Said { . $vaultStep }; $thrown = $Thrown
         Open (Join-Path $H "closed"); Remove-Item Env:BRAIN_DIR
         Check ($thrown -match "installation arretee" -and $out -match "(?m)^BIAB_ARRET=acces_documents_refuse\r?$" -and -not (Test-Path -LiteralPath (Join-Path $H "Brain"))) `
               "a folder the user chose, closed: BIAB_ARRET=acces_documents_refuse, nothing put elsewhere: $thrown"
+        # A brain already in the profile's folder (its own profile folder named in French too), or where BRAIN_DIR
+        # says it is with a "~": never a second and empty one beside it.
+        foreach ($at in "Brain\Profile", "Brain\Profil", "my notes\Profile") {
+            New-Home; $own = Split-Path -Parent (Join-Path $H $at)
+            New-Item -ItemType Directory -Path (Join-Path $H $at) -Force | Out-Null
+            if ($at -like "my notes*") { $env:BRAIN_DIR = "~\my notes" }
+            $BrainDir = ""; $script:VaultDir = ""
+            $out = Try-Said { . $vaultStep; $script:VaultDir = $BrainDir }; $thrown = $Thrown
+            Remove-Item Env:BRAIN_DIR -ErrorAction SilentlyContinue
+            Check (-not $thrown -and $VaultDir -ceq $own -and @(Get-ChildItem -LiteralPath $own).Count -eq 1 -and -not (Test-Path -LiteralPath (Join-Path $H "Documents"))) `
+                  "a brain in ${at}: kept there, no second one: $VaultDir ; $thrown ; $($out.Trim() -replace '\r?\n', ' / ')"
+        }
     } else { Write-Output "skip  a Documents an antivirus closes (Windows only)" }
 
     # _agents.py that does not answer: its sources are damaged (the app downloads them again), not the user's choice.

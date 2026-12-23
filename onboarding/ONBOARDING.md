@@ -17,7 +17,6 @@ Replace every `{{PLACEHOLDER}}` in:
 - `Profile/business.md` (their work)
 - `Profile/soul.md` (language, tone)
 - `Profile/stack.md` (their tools)
-- Path B only: your global instructions, in the brain-in-a-box block (after `<!-- brain-in-a-box -->`): `~/.claude/CLAUDE.md` for Claude Code, `~/.codex/AGENTS.md` for Codex (`AGENTS.override.md` there when it has text; `$CODEX_HOME` instead of `~/.codex` when set). It holds {{NAME}}; the language goes in `soul.md`. On Path A, leave it: it is outside the brain, and Claude Code would ask again.
 
 Write these notes in the person's language, headings and explanations included. Keep the file and folder names as they are: programs look for them. In `soul.md`, the language stays under its own heading, the word for "language" in theirs (« ## Langue »), and the line below names it (« Français »): the journal and every session take it from there. Remove the sections that do not apply and the lines left empty. If they do not read French, rewrite `Commence ici.md` (their map of the brain) in their language too, under the same name.
 
@@ -71,7 +70,7 @@ Each of these folders ships a `README.md` (purpose) + `_template.md` (schema). C
 
 ## After the interview (both paths)
 1. **Edit** each Profile file, replacing the `{{...}}` with real answers. Remove irrelevant empty sections.
-2. **Verify**: no `{{` left in `Profile/` (Path B: nor in your global instructions, `~/.claude/CLAUDE.md`; Codex: the `AGENTS.md` above). Read or search the files with your own tools, not a shell command: reading asks nothing.
+2. **Verify**: no `{{` left in `Profile/`. Read or search the files with your own tools, not a shell command: reading asks nothing.
 3. **Save + re-index** — Path A: skip this step and show no command; the night saves and indexes the notes. Path B, with the brain's full path for `<brain>`:
    ```bash
    git -C "<brain>" add -A && git -C "<brain>" commit -q -m "onboarding: profile filled"
@@ -81,7 +80,7 @@ Each of these folders ships a `README.md` (purpose) + `_template.md` (schema). C
    ```
    One that fails is said in one sentence, then you go on: the notes are written, and the night indexes them.
 4. **Confirm**, in their language:
-   - Path A, in a few plain sentences, for example: « C'est fait : je te connais maintenant. Ce que je sais de toi est dans tes notes, dossier Profile : Bibo les ouvre dans Obsidian. Commence par la note « Commence ici ». Quand je me trompe, corrige-moi : je note la leçon et j'évite de refaire l'erreur. Chaque jour où on se parle, je résume nos conversations dans ton journal (à midi et le soir, si ton ordinateur est allumé). Et Bibo peut te guider pas à pas dans un logiciel. »
+   - Path A, in a few plain sentences, for example: « C'est fait : je te connais maintenant. Ce que je sais de toi est dans tes notes, dossier Profile : Obsidian les ouvre. Commence par la note « Commence ici ». Quand je me trompe, corrige-moi : je note la leçon et j'évite de refaire l'erreur. Chaque jour où on se parle, je résume nos conversations dans ton journal (à midi et le soir, si ton ordinateur est allumé). Et si un logiciel te résiste, dis-moi « guide-moi » : je t'aide pas à pas. »
    - Path B: profile filled, memory active, next step = just live (the hooks capture corrections + sessions, the nightly consolidates at 4am).
 
 ## Rules

@@ -134,6 +134,7 @@ ALERT_TEXT = {
     "agents": "Le choix d'IA (~/.brain-in-a-box/agents.json) n'est pas fiable ({x}) : la réflexion et la relecture "
               "ne demandent plus rien à une IA. Relance l'installation.",
     "codex_hooks": "Les hooks Codex ne tournent pas : ouvre Codex, tape /hooks et approuve-les.",
+    **_agents.DIT,
 }
 AGENTS_ETAT = {"illisible": "fichier illisible", "invalide": "contenu invalide", "droits": "modifiable par un autre "
                "compte", "ferme": "Codex n'est pas encore ouvert sur ce système"}
@@ -547,7 +548,7 @@ class Run:
         self.writes = mode != "essai"
         self.t0 = time.time()
         self.actions, self.would, self.skipped = [], [], []
-        self.points, self.alerts = [], []
+        self.points, self.alerts, self.muets = [], [], []
         self.touched, self.quarantine = set(), {}
         self.cause, self.claude = None, "saute:sans-claude"
         # Who the review may ask, read once. The engine is named (etat.json, journal, report) only
@@ -752,6 +753,12 @@ class Run:
         elif "codex" in choix.agents and _agents.hooks_muets(choix.codex_home):
             # Codex kept sessions since install.sh wired its hooks, and ran none of them.
             self.alert("orange", "codex_hooks")
+        for agent, wired in _agents.branches(home()).items():
+            if wired.get("night") == self.today.isoformat() and _agents.etat_hook(agent, home(), os.environ) == "on":
+                self.alert("orange", "agent_branche", _agents.LABEL[agent])
+        self.muets = _agents.muets(home()) if self.writes else []
+        for agent in self.muets:
+            self.alert("orange", "agent_muet", _agents.LABEL[agent])
         if self.tracked:
             for pair in rules.case_collisions(self.tracked):
                 self.points.append(("dossiers_casse", pair[0], " et ".join(p + "/" for p in pair)))
@@ -771,7 +778,8 @@ class Run:
                                         "%s %s, mais c'est %s qui est installé" % (tool, written, actual[tool])))
         pending = home() / ".brain-in-a-box" / "pending"
         try:
-            if pending.is_dir() and any(pending.iterdir()):
+            # A block of instructions the person changed waits there too (CLAUDE.md, GEMINI.md): no script.
+            if pending.is_dir() and any(p.suffix != ".md" for p in pending.iterdir()):
                 self.alert("rouge", "attente_installeur")
         except OSError:
             pass
@@ -1413,7 +1421,7 @@ class Run:
                     "secrets_ids": self.to_change,
                     "rapport": report_rel or prev.get("rapport"), "rapport_reecrit": bool(report_rel),
                     "claude": self.claude, "cause": self.cause,
-                    "alertes": [{"niveau": lv, "code": code} for lv, code, _ in self.alerts]}
+                    "alertes": [{"niveau": lv, "code": code} for lv, code, _ in self.alerts], "muets": self.muets}
             if self.nomme:
                 etat["moteur"] = self.moteur
             self.state.save("etat.json", etat)

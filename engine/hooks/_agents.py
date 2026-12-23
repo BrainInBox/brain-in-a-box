@@ -19,7 +19,8 @@ refused there, and a file that lists it there is not trusted.
 
 The hooks Codex runs (hooks.json, --agent codex) ask codex_hook() whether to act; Claude Code's
 never load this module. install.sh notes when it wired them (pose_hooks()), and the night check
-says when Codex has kept sessions since without running any of them (hooks_muets()).
+says when Codex has kept sessions since without running any of them (hooks_muets()). For the other
+agents and Claude Code, it says when one is used without being given the brain any more (muets()).
 
 Not a hook: installed next to them, never registered in settings.json.
 """
@@ -36,6 +37,7 @@ import tempfile
 import time
 from collections import namedtuple
 from contextlib import contextmanager
+from pathlib import Path
 
 try:
     import fcntl
@@ -55,6 +57,40 @@ HARNAIS = (
     ("antigravity", "agy", (".gemini/config", ".gemini/antigravity", ".gemini/antigravity-cli", ".gemini/antigravity-ide")),
     ("orca", "orca", (".orca",)),
 )
+# Seen here, but the kit cannot give them the brain yet: the installers say so.
+PAS_ENCORE = (
+    ("codex", "codex", (".codex",)),
+    ("copilot", "copilot", (".copilot",)),
+    ("cursor", "cursor-agent", (".cursor",)),
+)
+LABEL = {"claude": "Claude Code", "codex": "Codex", "hermes": "Hermes", "opencode": "OpenCode", "gemini": "Gemini CLI",
+         "antigravity": "Antigravity", "orca": "Orca", "copilot": "GitHub Copilot", "cursor": "Cursor"}
+# Where the kit's hook is in each agent: the files, each with the hook's name in it ("": the file is enough).
+# The person turns it off in the last one.
+TEMOINS = {
+    "claude": ((".claude/settings.json", "controle-sessionstart.py"),),
+    "hermes": ((".hermes/plugins/brain-in-a-box/__init__.py", ""), (".hermes/config.yaml", "brain-in-a-box")),
+    "opencode": ((".config/opencode/plugins/brain-in-a-box.js", "agent-bridge.py"),),
+    "gemini": ((".gemini/settings.json", "agent-bridge.py"),),
+    "antigravity": ((".gemini/config/hooks.json", "agent-bridge.py"),),
+}
+# The variable that moves that folder, for the two agents that have one.
+AILLEURS = {"hermes": ("HERMES_HOME", ".hermes/"), "opencode": ("XDG_CONFIG_HOME", ".config/")}
+# Turned off there: this hook alone (Hermes' YAML, Gemini CLI's JSON, Antigravity's group), or every hook
+# (Gemini CLI, Claude Code).
+ETEINT = re.compile(r'\bdisabled"?\s*:[^:}\]]*\bbrain-in-a-box\b'
+                    r'|"brain-in-a-box"\s*:\s*\{(?:[^{}]|\{[^{}]*\})*"enabled"\s*:\s*false\b'
+                    r'|"hooksConfig"\s*:\s*\{[^{}]*"enabled"\s*:\s*false\b'
+                    r'|"disableAllHooks"\s*:\s*true\b')
+# What the person is told of one of these agents ({x}: its LABEL), in the night's report and in the morning.
+DIT = {
+    "agent_muet": "{x} ne reçoit plus ton cerveau, alors que tu t'en sers : relance l'installation, puis {x}. "
+                  "Si ça continue, mets-le à jour.",
+    "agent_branche": "{x} a été branché à ton cerveau pendant la nuit : il reçoit maintenant tes règles et tes "
+                     "dernières leçons, et l'entreprise qui fait tourner son modèle les lit aussi. Si tu n'en veux "
+                     "pas, demande à Claude de le débrancher : il le restera.",
+}
+MUET_J, RECENT_J = 3, 7
 # The systems Codex can be chosen on: macOS and Linux open in phase 6, Windows in phase 7.
 CODEX_OUVERT = frozenset()
 FICHIER_MAX = 64 * 1024
@@ -197,12 +233,12 @@ def codex_home(env=None, home=None):
     return os.path.normpath(h)
 
 
-def harnais(home=None, env=None):
-    """The other agents found on this machine, in HARNAIS order: what they leave in the home folder
+def harnais(home=None, env=None, table=HARNAIS):
+    """The other agents found on this machine, in the table's order: what they leave in the home folder
     or their command is enough, as for the agents."""
     home = home or os.path.expanduser("~")
     env = os.environ if env is None else env
-    return tuple(nom for nom, commande, traces in HARNAIS
+    return tuple(nom for nom, commande, traces in table
                  if any(os.path.exists(os.path.join(home, *t.split("/"))) for t in traces)
                  or shutil.which(commande, path=env.get("PATH", "")))
 
@@ -484,6 +520,117 @@ def hooks_muets(codex_home, home=None):
             if stat.S_ISREG(st.st_mode) and st.st_mtime > depuis:
                 return True
     return False
+
+
+def branches(home):
+    """What engine/harness/wire.py remembers of each agent it gave the brain to."""
+    import _kit
+    w = _kit.read(os.path.join(home, ".brain-in-a-box", "harness.json")).get("wired")
+    return {a: d for a, d in w.items() if isinstance(d, dict)} if isinstance(w, dict) else {}
+
+
+def chemins(agent, home, env=None):
+    """This agent's files of TEMOINS, where it keeps them (env: what may have moved them)."""
+    variable, dossier = AILLEURS.get(agent, ("", ""))
+    ailleurs = (env or {}).get(variable, "").strip()
+    return [os.path.join(ailleurs or home, *(rel[len(dossier):] if ailleurs else rel).split("/"))
+            for rel, _ in TEMOINS.get(agent, ())]
+
+
+def etat_hook(agent, home, env=None):
+    """What the agent's own settings say of the kit's hook: "on", "off" (there, but the person turned it
+    off) or "" (not there: never put, taken out, or gone with the agent's settings)."""
+    etat = ""
+    for (_, marque), chemin in zip(TEMOINS.get(agent, ()), chemins(agent, home, env)):
+        try:
+            with open(chemin, encoding="utf-8", errors="replace") as f:
+                texte = re.sub(r"(?m)^[ \t]*(?://|#).*", "", f.read())   # a line commented out does not count
+        except OSError:
+            return ""
+        if marque not in texte:
+            return ""
+        etat = "off" if ETEINT.search(texte) else "on"
+    return etat
+
+
+def _trouve(base, requete, depuis):
+    """Whether the query finds a row in another agent's SQLite file, opened read-only. In WAL mode that
+    fails once the agent has closed: the file no longer changes then, and is read as immutable."""
+    import sqlite3
+    for mode in ("ro", "ro&immutable=1"):
+        try:
+            con = sqlite3.connect(Path(base).as_uri() + "?mode=" + mode, uri=True, timeout=10)
+            try:
+                return con.execute(requete, (depuis,)).fetchone() is not None
+            finally:
+                con.close()
+        except sqlite3.Error:
+            continue
+    return False
+
+
+def _debut_claude(p):
+    """When a Claude Code transcript began, 0 for one no person opened: claude -p, a program's, or one that
+    does not say what opened it."""
+    with open(p, encoding="utf-8", errors="replace") as f:
+        for ligne in f:
+            d = json.loads(ligne)
+            if d.get("type") == "user":
+                if str(d.get("entrypoint") or "sdk").startswith("sdk"):
+                    return 0
+                return calendar.timegm(time.strptime(d["timestamp"][:19], "%Y-%m-%dT%H:%M:%S"))
+    return 0
+
+
+def _servi(agent, home, depuis):
+    """Whether a person began a conversation with this agent after `depuis`, from what it keeps itself.
+    Its start, not its last message: a long one was given the brain when it began. Never for Antigravity:
+    the form of its conversations is not documented."""
+    if agent == "claude":
+        for p in glob.glob(os.path.join(glob.escape(home), ".claude", "projects", "*", "*.jsonl")):
+            try:
+                if os.path.getmtime(p) > depuis and _debut_claude(p) > depuis:
+                    return True
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                continue
+    elif agent == "hermes":   # answered: Hermes notes a session as soon as it opens
+        return _trouve(os.path.join(home, ".hermes", "state.db"),
+                       "SELECT 1 FROM sessions s WHERE started_at > ? AND parent_session_id IS NULL"
+                       " AND coalesce(source, '') <> 'cron' AND EXISTS"
+                       " (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.role = 'assistant')", depuis)
+    elif agent == "opencode":
+        base = os.path.join(home, ".local", "share", "opencode", "opencode.db")
+        return any(_trouve(base, "SELECT 1 FROM %s WHERE parent_id IS NULL AND time_created > ? * 1000" % table, depuis)
+                   for table in ("session", "session_v2"))   # OpenCode 1, OpenCode 2
+    elif agent == "gemini":   # session-2026-10-15T14-05-<id>.json, in UTC
+        nom = time.strftime("session-%Y-%m-%dT%H-%M", time.gmtime(depuis))
+        return any(os.path.basename(p) > nom for p in glob.glob(
+            os.path.join(glob.escape(home), ".gemini", "tmp", "*", "chats", "session-*.json*")))
+    return False
+
+
+def muets(home=None):
+    """The agents a person still talks to that are no longer given the brain, though the kit's hook is on:
+    a conversation began MUET_J days or more after the last one that got it (received/<agent>, dated by
+    controle-sessionstart.py). One never seen counts from the first night it is looked at."""
+    home = home or os.path.expanduser("~")
+    poses, out = branches(home), []
+    for agent in TEMOINS:
+        if agent != "claude" and (agent not in poses or poses[agent].get("off")):
+            continue
+        if etat_hook(agent, home) != "on":   # the person's choice
+            continue
+        recu = os.path.join(home, ".brain-in-a-box", "received", agent)
+        try:
+            if not os.path.exists(recu):
+                os.makedirs(os.path.dirname(recu), mode=0o700, exist_ok=True)
+                open(recu, "w").close()
+            depuis = os.path.getmtime(recu) + MUET_J * 86400
+        except OSError:
+            continue
+        if _servi(agent, home, max(depuis, time.time() - RECENT_J * 86400)):
+            out.append(agent)
+    return out
 
 
 def main(argv):

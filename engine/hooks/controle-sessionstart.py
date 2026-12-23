@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""SessionStart: one line about the night check and gbrain's updates, at most, then the brain.
+"""SessionStart: one line about the night check and gbrain's updates, at most, a newer version of the
+kit when there is one (_kit.py: a fixed sentence too), then the brain.
 
 The night check's line. Reads two state files: etat.json, written by controle.py in
 ~/.brain-in-a-box/controle (or $BRAIN_CONTROLE_DIR), and last-update.json,
@@ -27,7 +28,8 @@ fixed name, _langue.py: what Profile/soul.md names, else the computer's) and the
 lessons of Profile/lessons.md. Those are the person's own notes, written from their corrections:
 told as such, each one a line cleaned as the journal's are, the whole bounded (CONTEXT_MAX, the
 oldest left out first). Again after /clear and a compaction, which lose them; not in a resumed
-session, which has them.
+session, which has them. When it was last given is dated, per agent (received()): the night check says
+so when an agent goes without it (_agents.muets()).
 
 Silent in a headless run (claude -p), and a part that fails says nothing. With --agent codex
 (Codex's hooks.json), only in a session _agents.codex_hook() lets through; Codex takes the
@@ -170,6 +172,28 @@ def check_lines(etat, now, home):
     return reds, line, run
 
 
+def agent_lines(etat, home, here, seen):
+    """Reds for the agents in use that go without the brain (etat.json, as the last check saw them), and for
+    those a night wired to it (harness.json, by engine/harness/wire.py), told once (seen). Only what is still
+    so; never, to the agent this runs in (here), that it goes without the brain it is being given."""
+    sys.path.insert(0, HERE)
+    import _kit
+    kit, keys = os.path.join(home, ".brain-in-a-box"), {}
+    checked = parsed((etat or {}).get("dernier_succes"), "%Y-%m-%dT%H:%M:%S")
+    for agent in (etat or {}).get("muets") or []:
+        if agent != here and os.path.getmtime(os.path.join(kit, "received", agent)) < checked.timestamp():
+            keys[agent] = "agent_muet:" + agent
+    for agent, w in (_kit.read(os.path.join(kit, "harness.json")).get("wired") or {}).items():
+        key = "agent_branche:%s:%s" % (agent, w.get("night"))
+        if w.get("night") and key not in seen:
+            keys.setdefault(agent, key)
+    if not keys:
+        return []
+    import _agents   # slow to load: only when there is something to say
+    return [(key, _agents.DIT[key.partition(":")[0]].format(x=_agents.LABEL[agent])) for agent, key in keys.items()
+            if _agents.etat_hook(agent, home, os.environ) == "on"]
+
+
 def update_lines(info, now):
     """Reds from last-update.json, and the update's own dead man's switch."""
     reds = []
@@ -298,9 +322,16 @@ def brain_context(home, room=CONTEXT_MAX):
     return text + (framed % (len(lines), "\n".join(lines)) if lines else "")
 
 
-def check_part(home):
+def received(home, agent):
+    d = os.path.join(home, ".brain-in-a-box", "received")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    with open(os.path.join(d, agent), "w") as f:
+        f.write("\n")
+
+
+def check_part(home, here):
     """(the night check's sentence for Claude, the text shown to the person or None), or None
-    when there is nothing to say. Each line once: shown.json."""
+    when there is nothing to say. Each line once: shown.json. here: the agent this runs in."""
     state = os.environ.get("BRAIN_CONTROLE_DIR") or os.path.join(home, ".brain-in-a-box", "controle")
     gbrain = os.path.join(os.environ.get("GBRAIN_HOME", "").strip() or home, ".gbrain")
     etat = read_json(os.path.join(state, "etat.json"))
@@ -311,6 +342,7 @@ def check_part(home):
     shown_path = os.path.join(state, "shown.json")
     shown = read_json(shown_path) or {}
     seen = shown.get("rouge") if isinstance(shown.get("rouge"), dict) else {}
+    reds += quietly(agent_lines, etat, home, here, seen) or []
     today = datetime.now().strftime("%Y-%m-%d")
     parts = [(k, text) for k, text in reds if seen.get(k) != today]
     if line and shown.get("run") != run:
@@ -323,7 +355,7 @@ def check_part(home):
             shown["run"] = run
         else:
             seen[k] = today
-    shown["rouge"] = {k: v for k, v in seen.items() if k in {r for r, _ in reds}}
+    shown["rouge"] = {k: v for k, v in seen.items() if k in {r for r, _ in reds} or k.startswith("agent_branche:")}
     os.makedirs(state, mode=0o700, exist_ok=True)
     write_shown(shown_path, shown)
 
@@ -332,6 +364,12 @@ def check_part(home):
             "normalement à la demande : « %s ». N'agis pas dessus sans que la personne le demande." % text)
     # A red one is shown even if Claude forgets the line.
     return said, text if any(k != "run" for k, _ in parts) else None
+
+
+def kit_part(home):
+    sys.path.insert(0, HERE)
+    import _kit
+    return _kit.notice(home)
 
 
 def quietly(part, *args):
@@ -353,17 +391,23 @@ def main():
             return
     source = payload.get("source") if isinstance(payload, dict) else None
     home = os.path.expanduser("~")
-    check = quietly(check_part, home) if source == "startup" else None
+    agent = "codex" if sys.argv[1:] else payload.get("brain_agent", "claude")   # named by agent-bridge.py
+    check = quietly(check_part, home, agent) if source == "startup" else None
+    kit = quietly(kit_part, home) if source == "startup" else None
+    said = [t for t in (check and check[0], kit) if t]
     # A resumed session has them already; a cleared or compacted one lost them.
-    room = CONTEXT_MAX - (units(check[0]) + 2 if check else 0)
+    room = CONTEXT_MAX - sum(units(t) + 2 for t in said)
     brain = quietly(brain_context, home, room) if source in ("startup", "clear", "compact") else None
-    if not (check or brain):
+    if brain:
+        said.append(brain)
+    if not said:
         return
-    out = {"hookSpecificOutput": {"hookEventName": "SessionStart",
-                                  "additionalContext": "\n\n".join(t for t in (check and check[0], brain) if t)}}
+    out = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "\n\n".join(said)}}
     if check and check[1]:
         out["systemMessage"] = check[1]
     sys.stdout.write(json.dumps(out) + "\n")
+    if brain and not sys.argv[1:]:
+        quietly(received, home, agent)
 
 
 if __name__ == "__main__":

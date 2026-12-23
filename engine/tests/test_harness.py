@@ -6,6 +6,7 @@ answers (engine/bin/brain-verify), in a home of their own. The agents themselves
 import importlib.util
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -93,6 +94,19 @@ class Bridge(Home):
         self.assertEqual(self.ask("antigravity", {**say, "conversationId": "a2", "lastUserInput": "x"}), {})
         self.assertEqual(self.journal().count("sid:`"), 1)
 
+    def test_when_each_agent_was_last_given_the_brain_is_dated_for_the_night_check(self):
+        got = self.home / ".brain-in-a-box" / "received"
+        self.ask("hermes", {"session_id": "s1", "prompt": "a", "cwd": "/srv/x", "start": False})
+        self.assertFalse(got.exists())
+        self.ask("hermes", {"session_id": "s1", "prompt": "a", "cwd": "/srv/x", "start": True})
+        self.assertEqual(os.listdir(got), ["hermes"])
+        os.utime(got / "hermes", (1, 1))
+        self.run_py(ENGINE / "hooks" / "controle-sessionstart.py", stdin='{"source": "startup"}')   # Claude Code's own
+        self.assertEqual(sorted(os.listdir(got)), ["claude", "hermes"])
+        self.assertEqual((got / "hermes").stat().st_mtime, 1)
+        self.ask("hermes", {"session_id": "s2", "prompt": "a", "cwd": "/srv/x", "start": True})
+        self.assertGreater((got / "hermes").stat().st_mtime, 1)
+
     def test_silent_without_a_person_and_on_anything_unexpected(self):
         whole = {"session_id": "s1", "prompt": WRONG, "cwd": "/srv/x", "start": True}
         self.assertEqual(self.ask("hermes", whole, BRAIN_HEADLESS="1"), {})
@@ -126,16 +140,204 @@ class Wire(Home):
         for d in dirs:
             (self.home / d).mkdir(parents=True, exist_ok=True)
 
+    def has_gemini(self):
+        self.has(".gemini")
+        (self.home / ".gemini/settings.json").write_text("{}", encoding="utf-8")
+
+    def has_hermes(self):
+        """A stand-in that notes the plugin on or off in Hermes' settings, as Hermes does."""
+        self.has(".hermes")
+        exe = self.bin / "hermes"
+        exe.write_text('#!/bin/sh\necho "$*" >> "$HOME/calls"\n[ "$2" = enable ] && is=enabled || is=disabled\n'
+                       'printf "plugins:\\n  $is:\\n  - brain-in-a-box\\n" > "$HOME/.hermes/config.yaml"\n')
+        exe.chmod(0o755)
+
     def files(self):
         return sorted(str(p.relative_to(self.home)).replace("\\", "/") for p in self.home.rglob("*") if p.is_file())
 
+    def bytes(self):
+        """What each file holds, but what the kit remembers."""
+        return {f: (self.home / f).read_bytes() for f in self.files() if f != ".brain-in-a-box/harness.json"}
+
+    def state(self):
+        return json.loads((self.home / ".brain-in-a-box/harness.json").read_text(encoding="utf-8"))
+
+    def said(self, which=""):
+        """Its lines, with the paths as on macOS and Linux."""
+        return [line.replace("\\", "/") for line in self.wire(which)]
+
     def test_nothing_here_nothing_said_nothing_written(self):
         before = self.files()
-        self.assertEqual(self.wire(), [])
+        for which in ("", "auto", "new"):
+            self.assertEqual(self.wire(which), [])
         self.has(".hermes", ".config/opencode")
-        self.assertEqual(self.wire("none"), [])
         self.assertEqual(self.wire("hermes,nobody", code=2), [])
         self.assertEqual(self.files(), before)
+
+    def test_the_agents_left_out_stay_out_until_asked_for(self):
+        self.has_gemini()
+        self.has(".config/opencode")
+        before = self.files()
+        kit = shlex.quote(str(ENGINE.parent / "install.sh"))
+        self.assertEqual(self.wire("none"), ["ok OpenCode, Gemini CLI: not wired, as you chose. To wire: %s --harness auto" % kit])
+        for which in ("", "new"):   # an update, then the night
+            self.wire(which)
+            self.assertEqual(set(self.files()) - set(before), {".brain-in-a-box/harness.json"})
+        self.wire("opencode")
+        for which in ("", "new"):
+            self.wire(which)
+            self.assertEqual((self.home / ".gemini/settings.json").read_text(encoding="utf-8"), "{}")
+        self.assertRegex("|".join(self.wire()), "^ok OpenCode: already.*Gemini CLI: not wired, as you chose")
+        self.assertRegex("|".join(self.wire("auto")), "ok Gemini CLI: gets your brain")
+
+    def test_an_agent_left_out_of_the_list_still_gets_the_brain_until_the_person_takes_it_out(self):
+        self.has_gemini()
+        self.has(".gemini/config", ".config/opencode")
+        agents_md, js = self.home / ".config/opencode/AGENTS.md", self.home / ".config/opencode/plugins/brain-in-a-box.js"
+        agents_md.write_text("Mine.\n", encoding="utf-8")
+        self.wire()
+        before = self.bytes()
+        opencode = ("ok OpenCode: still gets your brain. To take it out: delete ~/.config/opencode/plugins/brain-in-a-box.js"
+                    " and the brain-in-a-box block in ~/.config/opencode/AGENTS.md")
+        still = "ok %s: still gets your brain. To take it out: delete the brain-in-a-box entries in ~/.gemini/%s" \
+                " and the brain-in-a-box block in ~/.gemini/GEMINI.md (%s reads it too)"
+        antigravity = still % ("Antigravity", "config/hooks.json", "Gemini CLI")
+        for which in ("gemini", ""):   # the list, then an update
+            self.assertEqual(self.said(which)[:-1], ["ok Gemini CLI: already gets your brain", opencode, antigravity])
+        self.assertEqual(self.state()["only"], ["gemini"])
+        self.assertEqual(self.said("none")[:-1], [opencode, still % ("Gemini CLI", "settings.json", "Antigravity"), antigravity])
+        self.assertEqual(self.bytes(), before, "nothing is unplugged")
+        js.unlink()
+        agents_md.write_text("Mine.\n", encoding="utf-8")
+        for f in (".gemini/settings.json", ".gemini/config/hooks.json"):
+            (self.home / f).write_text("{}", encoding="utf-8")
+        (self.home / ".gemini/GEMINI.md").unlink()
+        self.assertNotRegex("|".join(self.wire()), "still|sent")
+
+    @unittest.skipIf(WINDOWS, "a stand-in for hermes is a shell script")
+    def test_hermes_left_out_of_the_list_is_given_the_command_that_takes_it_out(self):
+        self.has_hermes()
+        self.has_gemini()
+        self.wire()
+        line = self.wire("gemini")[1]
+        self.assertRegex(line, "^ok Hermes: still gets your brain. To take it out: hermes plugins disable brain-in-a-box$")
+        subprocess.run([str(self.bin / "hermes"), *line.rpartition(": hermes ")[2].split()], env=self.env, check=True)
+        self.assertEqual(self.wire()[1], "ok Hermes: your brain is turned off in ~/.hermes/config.yaml, left so")
+
+    def test_putting_back_an_agent_taken_out_leaves_the_choice_of_the_others_as_it_was(self):
+        self.has_gemini()
+        self.wire()
+        self.has_gemini()   # the hooks taken out
+        self.assertRegex(self.wire("gemini")[0], "^ok Gemini CLI: gets")
+        self.assertNotIn("only", self.state())
+        self.has(".config/opencode")
+        self.assertRegex(self.wire("new")[0], "^ok OpenCode: gets")
+        self.wire("opencode")
+        self.has_gemini()
+        self.wire("gemini")
+        self.assertEqual(self.state()["only"], ["opencode", "gemini"])
+
+    def test_one_turned_off_in_its_own_settings_is_not_said_to_get_the_brain(self):
+        self.has_gemini()
+        self.has(".gemini/config")
+        self.wire()
+        settings, group = self.home / ".gemini/settings.json", self.home / ".gemini/config/hooks.json"
+        d = json.loads(settings.read_text(encoding="utf-8"))
+        settings.write_text(json.dumps({**d, "hooksConfig": {"enabled": False}}), encoding="utf-8")
+        d = json.loads(group.read_text(encoding="utf-8"))
+        d["brain-in-a-box"]["enabled"] = False
+        group.write_text(json.dumps(d), encoding="utf-8")
+        off = ["ok Gemini CLI: your brain is turned off in ~/.gemini/settings.json, left so",
+               "ok Antigravity: your brain is turned off in ~/.gemini/config/hooks.json, left so"]
+        self.assertEqual(self.said(), off + [
+            "ok %s: still told to read your notes. To stop that, delete the brain-in-a-box block in ~/.gemini/GEMINI.md" % a
+            for a in ("Gemini CLI", "Antigravity")])
+        (self.home / ".gemini/GEMINI.md").unlink()
+        self.assertEqual(self.said(), off)
+
+    def test_the_readme_and_the_skill_say_to_delete_the_block_too(self):
+        for rel in ("README.md", "skills/controle/SKILL.md"):
+            text = (ENGINE.parent / rel).read_text(encoding="utf-8")
+            line = [line for line in text.splitlines() if "hermes plugins disable brain-in-a-box" in line][0]
+            for said in ("<!-- brain-in-a-box -->", "<!-- /brain-in-a-box -->", "~/.gemini/GEMINI.md", "~/.config/opencode/AGENTS.md"):
+                self.assertIn(said, line, rel)
+
+    def test_the_night_dates_an_agent_even_beside_a_block_they_changed(self):
+        self.has(".gemini/config")
+        self.wire()
+        md = self.home / ".gemini/GEMINI.md"
+        md.write_text(md.read_text(encoding="utf-8").replace("## Memory", "## My memory"), encoding="utf-8")
+        self.has_gemini()
+        today = time.strftime("%Y-%m-%d")
+        self.assertRegex(self.wire("new")[0], "^warn Gemini CLI: you changed the kit's block")
+        self.assertEqual(self.state()["wired"]["gemini"].get("night"), today)
+        self.wire()   # an update, before the person was told
+        self.assertEqual(self.state()["wired"]["gemini"].get("night"), today)
+        self.wire("gemini")   # asked for by name: nothing left to tell
+        self.assertNotIn("night", self.state()["wired"]["gemini"])
+
+    def test_an_agent_installed_again_without_the_brain_is_said_with_the_way_to_put_it_back(self):
+        self.has_gemini()
+        self.wire()
+        shutil.rmtree(self.home / ".gemini")
+        self.has_gemini()
+        line, ps1 = self.wire()[0], self.wire(ps1=True)[0]
+        self.assertEqual(line, "ok Gemini CLI: no longer gets your brain. To put it back: %s --harness gemini"
+                         % shlex.quote(str(ENGINE.parent / "install.sh")))
+        self.assertTrue(ps1.endswith(" : $env:BIAB_HARNESS='gemini'; irm https://raw.githubusercontent.com/BrainInBox/"
+                                     "brain-in-a-box/master/install.ps1 | iex"), ps1)
+        self.assertRegex(self.wire(line.rpartition(" ")[2])[0], "^ok Gemini CLI: gets")
+
+    def test_the_night_wires_an_agent_that_came_later_and_never_one_taken_out(self):
+        shutil.copytree(ENGINE / "hooks", self.hooks, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(ENGINE / "harness", self.hooks / "harness", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copy(ENGINE / "CLAUDE.global.template.md", self.hooks)
+        self.has_gemini()
+        self.wire()
+        self.has_gemini()   # the hooks taken out
+        self.has(".config/opencode")
+        r = self.run_py(self.hooks / "harness" / "wire.py", self.hooks, "new")   # the copy the installers leave there
+        self.assertRegex(r.stdout.decode("utf-8"), r"\Aok OpenCode: gets your brain[^\n]*\n\Z")
+        self.assertEqual((self.home / ".gemini/settings.json").read_text(encoding="utf-8"), "{}")
+        wired = json.loads((self.home / ".brain-in-a-box/harness.json").read_text(encoding="utf-8"))["wired"]
+        self.assertEqual({a: w.get("night") for a, w in wired.items()},   # what the night check tells the person
+                         {"gemini": None, "opencode": time.strftime("%Y-%m-%d")})
+        before = {p: p.read_bytes() for p in self.home.rglob("*") if p.is_file()}
+        self.assertEqual(self.wire("new"), [])
+        self.assertEqual({p: p.read_bytes() for p in self.home.rglob("*") if p.is_file()}, before)
+
+    def test_an_agent_the_kit_cannot_wire_is_named(self):
+        self.has(".codex", ".copilot", ".cursor")
+        before = self.files()
+        self.assertRegex("|".join(self.wire()), "^warn Codex, GitHub Copilot, Cursor: seen here, not wired[^|]*$")
+        self.assertEqual(self.files(), before)
+
+    def test_the_instructions_go_where_the_agent_reads_them(self):
+        self.has_gemini()
+        self.has(".config/opencode")
+        gemini, opencode = self.home / ".gemini/GEMINI.md", self.home / ".config/opencode/AGENTS.md"
+        gemini.write_text("Mine.\n", encoding="utf-8")
+        self.wire()
+        text = gemini.read_text(encoding="utf-8")
+        self.assertRegex(text, r"(?s)\AMine\.\n\n<!-- brain-in-a-box -->\n.*lessons\.md.*gbq.*\n<!-- /brain-in-a-box -->\n\Z")
+        self.assertFalse(opencode.exists(), "OpenCode would no longer read ~/.claude/CLAUDE.md")
+        opencode.write_text("Mine.\n", encoding="utf-8")
+        self.assertRegex(self.wire()[0], "^ok OpenCode: .*AGENTS.md")
+        self.assertEqual(opencode.read_text(encoding="utf-8"), text)
+        gemini.write_text(text.replace("## Memory", "## My memory"), encoding="utf-8")
+        self.assertRegex(self.wire()[1], "^warn Gemini CLI: you changed the kit's block in ~.\\.gemini.GEMINI.md")
+        gemini.write_text("Mine.\n", encoding="utf-8")
+        self.assertRegex(self.wire()[1], "^ok Gemini CLI: already")
+        self.assertEqual(gemini.read_text(encoding="utf-8"), "Mine.\n")
+        self.wire("gemini")
+        self.assertEqual(gemini.read_text(encoding="utf-8"), text)
+
+    def test_on_windows_the_instructions_name_gbq_without_its_folder(self):
+        self.has_gemini()
+        self.wire(ps1=True)
+        text = (self.home / ".gemini/GEMINI.md").read_text(encoding="utf-8")
+        self.assertIn('`gbq query "<question>"`', text)
+        self.assertNotIn("~/.local/bin/", text)
 
     def test_orca_needs_nothing(self):
         self.has(".orca")
@@ -155,9 +357,9 @@ class Wire(Home):
         self.assertRegex(self.wire()[0], "^warn .*you changed")
         self.assertTrue(js.read_text(encoding="utf-8").endswith("// mine\n"))
         js.unlink()
-        self.assertRegex(self.wire()[0], "^ok .*you took the brain out")
+        self.assertRegex(self.wire()[0], "^ok .*no longer gets your brain")
         self.assertFalse(js.exists())
-        self.assertRegex(self.wire("opencode")[0], "^ok .*gets your brain")
+        self.assertRegex(self.wire("opencode")[0], "^ok OpenCode: gets your brain")
         self.assertTrue(js.exists())
 
     def test_gemini_cli_settings_are_merged_and_backed_up(self):
@@ -178,7 +380,7 @@ class Wire(Home):
         self.assertRegex(self.wire()[0], "^ok .*already")
         self.assertEqual(len(list(p.parent.glob("settings.json.bak-*"))), 1)
         p.write_text(json.dumps(mine), encoding="utf-8")
-        self.assertRegex(self.wire()[0], "^ok .*you took the brain out")
+        self.assertRegex(self.wire()[0], "^ok .*no longer gets your brain")
         self.assertEqual(json.loads(p.read_text(encoding="utf-8")), mine)
 
     def test_a_settings_file_with_comments_or_of_another_form_is_left_alone(self):
@@ -189,6 +391,16 @@ class Wire(Home):
             self.assertRegex(self.wire()[0], "^warn Gemini CLI: .*left untouched", raw)
             self.assertEqual(p.read_text(encoding="utf-8"), raw)
         self.assertEqual(list(p.parent.glob("*.bak-*")), [])
+
+    def test_beside_comments_the_hooks_are_read_and_the_ones_commented_out_are_not(self):
+        self.has_gemini()
+        self.wire()
+        p = self.home / ".gemini/settings.json"
+        wired = p.read_text(encoding="utf-8")
+        p.write_text("// mine\n" + wired, encoding="utf-8")
+        self.assertEqual(self.wire()[0], "ok Gemini CLI: already gets your brain")
+        p.write_text("// " + wired.replace("\n", "\n// ") + "\n{}\n", encoding="utf-8")
+        self.assertRegex(self.wire()[0], "^warn Gemini CLI: .*left untouched")
 
     def test_antigravity_keeps_the_other_groups_and_a_group_turned_off(self):
         self.has(".gemini/config")
@@ -202,18 +414,35 @@ class Wire(Home):
         self.wire()
         self.assertIs(json.loads(p.read_text(encoding="utf-8"))["brain-in-a-box"]["enabled"], False)
 
+    def test_antigravity_whose_group_was_only_emptied_is_said_and_put_back_the_same_way(self):
+        self.has(".gemini/config")
+        self.wire()
+        p = self.home / ".gemini/config/hooks.json"
+        p.write_text('{"brain-in-a-box": {"PreInvocation": []}}', encoding="utf-8")
+        self.assertRegex(self.wire()[0], "^ok Antigravity: no longer gets your brain.* --harness antigravity$")
+        self.assertRegex(self.wire("antigravity")[0], "^ok Antigravity: gets")
+        self.assertIn("--agent antigravity", p.read_text(encoding="utf-8"))
+
     @unittest.skipIf(WINDOWS, "a stand-in for hermes is a shell script")
     def test_hermes_enabled_once(self):
         self.has(".hermes")
         d = self.home / ".hermes/plugins/brain-in-a-box"
         self.assertRegex(self.wire()[0], "^warn .*hermes plugins enable brain-in-a-box")   # no hermes to run
-        exe = self.bin / "hermes"
-        exe.write_text('#!/bin/sh\necho "$*" >> "$HOME/calls"\n')
-        exe.chmod(0o755)
+        other = self.run_py(WIRE, "--ps1", "/another/python", self.hooks).stdout.decode()
+        self.assertRegex(other, "^warn .*hermes plugins enable", "a newer plugin over the kit's own, not the person's")
+        self.has_hermes()
         self.assertRegex(self.wire()[0], "^ok Hermes: gets")
         self.assertRegex(self.wire()[0], "^ok .*already")
         self.assertEqual((self.home / "calls").read_text(), "plugins enable --no-allow-tool-override brain-in-a-box\n")
         self.assertEqual(sorted(p.name for p in d.iterdir()), ["__init__.py", "plugin.yaml"])
+
+    @unittest.skipIf(WINDOWS, "a stand-in for hermes is a shell script")
+    def test_hermes_whose_settings_no_longer_name_the_plugin_is_said_too(self):
+        self.has_hermes()
+        self.wire()
+        (self.home / ".hermes/config.yaml").write_text("plugins:\n  enabled: []\n", encoding="utf-8")   # its files are still there
+        self.assertRegex(self.wire()[0], "^ok Hermes: no longer gets your brain")
+        self.assertRegex(self.wire("hermes")[0], "^ok Hermes: gets")
 
     def test_a_brain_plugin_of_the_persons_own_is_enough(self):
         self.has(".hermes/plugins/brain")
@@ -221,17 +450,16 @@ class Wire(Home):
         self.assertFalse((self.home / ".hermes/plugins/brain-in-a-box").exists())
 
     def test_for_install_ps1_in_ascii(self):
+        self.has_gemini()
         self.has(".gemini/config", ".config/opencode", ".orca")
-        (self.home / ".gemini/settings.json").write_text("{}")
         lines = self.wire(ps1=True)
-        self.assertEqual(len(lines), 4)
+        self.assertEqual(len(lines), 5)
         self.assertTrue(all(l.isascii() and l.startswith("ok ") for l in lines), lines)
         d = json.loads((self.home / ".gemini/settings.json").read_text(encoding="utf-8"))
         self.assertTrue(d["hooks"]["SessionStart"][0]["hooks"][0]["command"].startswith("& '"))
 
     def test_the_command_written_for_gemini_runs(self):
-        self.has(".gemini")
-        (self.home / ".gemini/settings.json").write_text("{}")
+        self.has_gemini()
         shutil.copytree(ENGINE / "hooks", self.hooks, ignore=shutil.ignore_patterns("__pycache__"))
         self.wire(ps1=WINDOWS)
         cmd = json.loads((self.home / ".gemini/settings.json").read_text(encoding="utf-8"))["hooks"]["SessionStart"][0]["hooks"][0]["command"]
@@ -275,27 +503,49 @@ print(json.dumps([one, f(session_id="s1", user_message="merci", conversation_his
         self.assertEqual((cron, child), (None, None))
         self.assertIn("/srv/project", self.journal())
 
-    @unittest.skipUnless(shutil.which("node"), "no node here")
-    def test_opencode_gives_the_same_system_text_at_each_turn(self):
+    def opencode(self, turn):
+        """What the plugin adds to the system prompt: at three turns, then in a sub-agent's session."""
         self.install(".config/opencode")
         script = self.home / "call.mjs"
         shutil.copy(self.home / ".config/opencode/plugins/brain-in-a-box.js", self.home / "plugin.mjs")
-        script.write_text('''import { BrainInABox } from "./plugin.mjs"
-const h = await BrainInABox({ directory: "/srv/project" })
+        script.write_text('''import plugin from "./plugin.mjs"
+%s
+console.log(JSON.stringify([await turn("s1", "bonjour"), await turn("s1", %s), await turn("s1", "merci"), await turn("child", "bonjour")]))
+''' % (turn, json.dumps(WRONG)), encoding="utf-8")
+        r = subprocess.run([shutil.which("node"), str(script)], capture_output=True, env=self.env, cwd=str(self.home), timeout=60)
+        one, two, three, child = json.loads(r.stdout or r.stderr)
+        self.assertIn(MARK, one[1])
+        self.assertEqual((len(one), two[:2], len(two), three, child), (2, one, 3, one, ["base"]))
+        self.assertIn("lessons.md", two[2])
+
+    @unittest.skipUnless(shutil.which("node"), "no node here")
+    def test_opencode_1_gives_the_same_system_text_at_each_turn(self):
+        self.opencode('''const h = await plugin.server({ directory: "/srv/project" })
 const turn = async (id, text) => {
   await h["chat.message"]({ sessionID: id }, { parts: [{ type: "text", text }] })
   const o = { system: ["base"] }
   await h["experimental.chat.system.transform"]({ sessionID: id }, o)
   return o.system
 }
-await h.event({ event: { type: "session.created", properties: { info: { id: "child", parentID: "s1" } } } })
-console.log(JSON.stringify([await turn("s1", "bonjour"), await turn("s1", %s), await turn("s1", "merci"), await turn("child", "bonjour")]))
-''' % json.dumps(WRONG), encoding="utf-8")
-        r = subprocess.run([shutil.which("node"), str(script)], capture_output=True, env=self.env, cwd=str(self.home), timeout=60)
-        one, two, three, child = json.loads(r.stdout or r.stderr)
-        self.assertIn(MARK, one[1])
-        self.assertEqual((len(one), two[:2], len(two), three, child), (2, one, 3, one, ["base"]))
-        self.assertIn("lessons.md", two[2])
+await h.event({ event: { type: "session.created", properties: { info: { id: "child", parentID: "s1" } } } })''')
+
+    @unittest.skipUnless(shutil.which("node"), "no node here")
+    def test_opencode_2_too_and_an_error_never_costs_the_message(self):
+        self.opencode('''const h = {}
+await plugin.setup({ location: { directory: "/srv/project" }, session: {
+  hook: async (name, f) => { h[name] = f },
+  get: async ({ sessionID }) => {
+    if (sessionID === "broken") throw new Error("not found")
+    return { id: sessionID, ...(sessionID === "child" ? { parentID: "s1" } : {}) }
+  },
+} })
+const turn = async (id, text) => {
+  await h.prompt({ sessionID: id, prompt: { text } })
+  const e = { sessionID: id, system: [{ type: "text", text: "base" }] }
+  await h.context(e)
+  return e.system.map((s) => s.text)
+}
+await turn("broken", "bonjour")''')
 
 
 @unittest.skipIf(WINDOWS, "a stand-in for gbq is a shell script; the windows job asks the real one")

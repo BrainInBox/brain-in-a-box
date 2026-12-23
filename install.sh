@@ -18,34 +18,58 @@ GREPO="$H/DEV/gbrain"
 GDATA="$H/.gbrain"
 STATE="$H/.brain-in-a-box"
 LOG="$STATE/install.log"
-
-# Flags:
-#   --company <git-url>   join a team (clone company vault as 2nd GBrain source)
-#   --with-gstack         also install gstack (Garry Tan's 23 AI specialists for Claude Code)
-#   --agents <list>       the AI agents to wire: claude (the default), codex, claude,codex,
-#                         or auto (each agent found on this machine: its folder or its command)
-#   --prefere <agent>     the one that writes the evening summary when both are chosen
-#                         (or BIAB_AGENTS / BIAB_PREFERE; Codex is not open on any system yet)
-#   --harness <list>      the other agents that get the brain: auto (the default, each one found
-#                         here), none, or hermes,opencode,gemini,antigravity (or BIAB_HARNESS)
-COMPANY_URL=""
-WITH_GSTACK=""
-AGENTS_OPT=""
-PREFERE_OPT=""
-HARNESS="${BIAB_HARNESS:-auto}"
-while [ $# -gt 0 ]; do case "$1" in
-  --company)     COMPANY_URL="${2:-}"; shift 2;;
-  --with-gstack) WITH_GSTACK=1; shift;;
-  --agents)      AGENTS_OPT="${2:-}"; shift; [ $# -eq 0 ] || shift;;
-  --prefere)     PREFERE_OPT="${2:-}"; shift; [ $# -eq 0 ] || shift;;
-  --harness)     HARNESS="${2:-}"; shift; [ $# -eq 0 ] || shift;;
-  *) shift;;
-esac; done
+# The app runs its own copy of the kit, kept there: see engine/claude/wire.py. On Windows it says so itself.
+[ ! "$REPO" -ef "$STATE/src" ] || export BIAB_APP=1
 
 say() { printf "\033[1;36m▶ %s\033[0m\n" "$*"; }
 ok()  { printf "  \033[1;32m✓\033[0m %s\n" "$*"; }
 warn(){ printf "  \033[1;33m⚠\033[0m %s\n" "$*"; }
 die() { printf "\033[1;31m✗ %s\033[0m\n" "$*" >&2; exit 1; }
+
+usage() {
+  cat <<'EOF'
+Installs your brain on this computer (macOS, Linux), or brings it up to date: run it again any time,
+your notes and what you changed are kept.
+
+  ./install.sh [options]
+
+  --agents <list>       the AI agents to wire: claude (the default), codex, claude,codex,
+                        or auto (each agent found on this machine: its folder or its command)
+  --prefere <agent>     the one that writes the evening summary when both are chosen
+                        (or BIAB_AGENTS / BIAB_PREFERE; Codex is not open on any system yet)
+  --harness <list>      the other agents that get the brain: auto (each one found here), none, or
+                        hermes,opencode,gemini,antigravity (or BIAB_HARNESS). Without it, what was
+                        chosen the last time, auto until then
+  --company <git-url>   join a team: its vault becomes a second place your searches look in
+  --with-gstack         also install gstack (Garry Tan's 23 AI specialists for Claude Code)
+  --version             the version of this copy
+  --help                this page
+
+To take a part of it off: README.md, "Undo any part".
+EOF
+}
+COMPANY_URL=""
+WITH_GSTACK=""
+AGENTS_OPT=""
+PREFERE_OPT=""
+HARNESS="${BIAB_HARNESS:-}"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --help|-h) usage; exit 0 ;;
+    --version) echo "brain-in-a-box $(cat "$REPO/VERSION")"; exit 0 ;;
+    --with-gstack) WITH_GSTACK=1; shift; continue ;;
+    --company|--agents|--prefere|--harness) ;;
+    *) die "$1 is not an option of ./install.sh: nothing was installed. See ./install.sh --help" ;;
+  esac
+  case "${2:-}" in ""|-*) die "$1 needs a value: nothing was installed. See ./install.sh --help" ;; esac
+  case "$1" in
+    --company) COMPANY_URL="$2" ;;
+    --agents)  AGENTS_OPT="$2" ;;
+    --prefere) PREFERE_OPT="$2" ;;
+    --harness) HARNESS="$2" ;;
+  esac
+  shift 2
+done
 
 # The output of clone, bun and gbrain goes to $LOG (0600, appended run after run);
 # when one of them fails, its last 15 lines are shown. The Voyage key never
@@ -77,88 +101,23 @@ die_log() { log_tail; die "$*"; }
 # <<< log
 
 # >>> settings
-# Adds our hooks to ~/.claude/settings.json. A file that does not parse is left
-# untouched and stops the install. Otherwise the previous version is kept as
-# settings.json.bak-<date> (0600) and the new one is written atomically.
-merge_settings() {  # merge_settings <home> [--check]
-  local out
-  out="$(settings_py "$@")" || die "${out:-could not update $1/.claude/settings.json (see above)}"
-  [ -z "$out" ] || ok "$out"
+# Claude Code's hooks (~/.claude/settings.json) and the kit's block in ~/.claude/CLAUDE.md: see
+# engine/claude/wire.py. A settings.json that does not parse is left untouched and stops the install;
+# what the person took out after an earlier install stays out, unless --agents (BIAB_AGENTS) names Claude.
+CLAUDE_BEFORE=""   # what that earlier install had put in place
+claude_before() {  # claude_before <home>
+  CLAUDE_BEFORE="$(HOME="$1" python3 -I "$REPO/engine/claude/wire.py" before)" \
+    || die "${CLAUDE_BEFORE:-could not read $1/.claude/settings.json (see above)}"
+  case ",$(printf '%s' "${AGENTS_OPT:-${BIAB_AGENTS:-}}" | tr -d ' ')," in *,claude,*) CLAUDE_BEFORE="" ;; esac
 }
-settings_py() {
-  python3 - "$@" <<'PY'
-import json, os, stat, sys, tempfile, time
-H, check = sys.argv[1], sys.argv[2:] == ["--check"]
-p = os.path.join(H, ".claude", "settings.json")
-target = os.path.realpath(p)  # a symlinked settings.json stays a symlink
-def stop(why):
-    print("%s %s. It was left untouched: fix it, then re-run ./install.sh" % (p, why))
-    sys.exit(1)
-raw, d = None, {}
-if os.path.exists(target):
-    with open(target, "rb") as f:
-        raw = f.read()
-    try:
-        text = raw.decode("utf-8-sig")
-        d = json.loads(text) if text.strip() else {}
-    except UnicodeDecodeError as e:
-        stop("is not UTF-8 text (line %d)" % (raw[:e.start].count(b"\n") + 1))
-    except json.JSONDecodeError as e:
-        stop("is not valid JSON (line %d, column %d: %s)" % (e.lineno, e.colno, e.msg))
-    if not isinstance(d, dict) or not isinstance(d.get("hooks", {}), dict):
-        stop("is JSON, but not a settings object with a \"hooks\" object")
-    for evt in ("UserPromptSubmit", "Stop", "SessionStart"):  # the lists ensure() walks, checked before anything is installed
-        arr = d.get("hooks", {}).get(evt, [])
-        if not (isinstance(arr, list) and all(isinstance(g, dict) and isinstance(g.get("hooks", []), list)
-                                              and all(isinstance(h, dict) for h in g.get("hooks", [])) for g in arr)):
-            stop("has a \"hooks\".\"%s\" that is not a list of hook groups" % evt)
-if check:
-    sys.exit(0)
-
-before = json.dumps(d, sort_keys=True)
-hooks = d.setdefault("hooks", {})
-def cmd(name): return {"type":"command","command":f"{H}/.claude/hooks/brain/{name}"}
-def ensure(evt, names):
-    arr = hooks.setdefault(evt, [])
-    grp = next((g for g in arr if "matcher" not in g), None)
-    if grp is None:
-        grp = {"hooks":[]}; arr.append(grp)
-    have = {h.get("command") for h in grp.setdefault("hooks", [])}
-    for n in names:
-        c = cmd(n)
-        if c["command"] not in have:
-            grp["hooks"].append(c)
-ensure("UserPromptSubmit", ["correction-detector.py"])
-ensure("Stop", ["session-logger.py","session-indexer.py","session-recap.py"])
-ensure("SessionStart", ["gbrain-update-check.py", "controle-sessionstart.py"])
-if json.dumps(d, sort_keys=True) == before:
-    print("settings.json: hooks already registered")
-    sys.exit(0)
-
-bak = None
-if raw is not None:
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    bak, n = "%s.bak-%s" % (p, stamp), 1
-    while os.path.lexists(bak):
-        bak, n = "%s.bak-%s-%d" % (p, stamp, n), n + 1
-    with os.fdopen(os.open(bak, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
-        f.write(raw)
-os.makedirs(os.path.dirname(target), exist_ok=True)
-fd, tmp = tempfile.mkstemp(dir=os.path.dirname(target), prefix=".settings.json.")
-try:
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(d, f, indent=2, ensure_ascii=False)
-        f.write("\n")
-        f.flush()
-        os.fsync(f.fileno())
-    if raw is not None:
-        os.chmod(tmp, stat.S_IMODE(os.stat(target).st_mode))
-    os.replace(tmp, target)
-except BaseException:
-    os.unlink(tmp)
-    raise
-print("settings.json: hooks registered" + (" (previous version: %s)" % bak if bak else ""))
-PY
+claude_wire() {  # claude_wire <home> settings|block
+  local out line
+  out="$(HOME="$1" python3 -I "$REPO/engine/claude/wire.py" "$2" "$CLAUDE_BEFORE")" || die "${out:-could not update $1/.claude (see above)}"
+  while IFS= read -r line; do
+    case "$line" in "ok "*) ok "${line#ok }" ;; "warn "*) warn "${line#warn }"; [ "$2" != block ] || KEPT="${KEPT:-} CLAUDE.md" ;; esac
+  done <<EOF
+$out
+EOF
 }
 # <<< settings
 
@@ -486,7 +445,7 @@ crontab_block() {  # crontab_block write|remove: the kit's lines between two mar
   CRON_STATUS="$status"
 }
 linux_schedule() {  # systemd --user timers, else cron; the scheduler used goes in $SCHEDULER
-  local t
+  local t on=""
   mkdir -p "$H/.gbrain" "$H/.claude/logs"   # where the units and cron append their output
   if ! user_systemd && [ -d "$SYSTEMD_DIR" ] && command -v loginctl >/dev/null 2>&1 && [ ! -e "$LINGER_DIR/$U" ] \
      && ask "Your user's systemd is not running here (no desktop session). Turn on lingering for $U (loginctl enable-linger; sudo may ask for your password), so it runs the nightly even when you are logged out?"; then
@@ -495,17 +454,22 @@ linux_schedule() {  # systemd --user timers, else cron; the scheduler used goes 
   if user_systemd; then
     SCHEDULER=systemd
     mkdir -p "$UNITS"
-    for t in $TIMERS; do
+    for t in $TIMERS; do   # taken off: its file deleted, or systemctl --user disable
+      job_off "$UNITS/$t.timer" "$t" || job_off "$UNITS/timers.target.wants/$t.timer" "$t" || on="$on $t"
+    done
+    for t in $on; do
       place "$REPO/engine/nightly/systemd/$t.service" "$UNITS/$t.service"
       place "$REPO/engine/nightly/systemd/$t.timer" "$UNITS/$t.timer"
     done
     systemctl --user daemon-reload || warn "systemctl --user daemon-reload failed"
-    for t in $TIMERS; do   # restart: a timer whose hours changed counts from the new ones
+    for t in $on; do   # restart: a timer whose hours changed counts from the new ones
       systemctl --user enable "$t.timer" >/dev/null 2>&1 && systemctl --user restart "$t.timer" \
         || warn "$t.timer could not be enabled: systemctl --user status $t.timer"
+      # Noted, so that systemctl --user disable, which takes this link away, is told from a new install.
+      [ ! -L "$UNITS/timers.target.wants/$t.timer" ] || manifest set "$UNITS/timers.target.wants/$t.timer" "$(sha256 "$REPO/engine/nightly/systemd/$t.timer")"
     done
     if command -v crontab >/dev/null 2>&1; then crontab_block remove || true; fi  # cron from a run without systemd: never twice
-    ok "systemd --user timers on (nightly 04:00, reflection 12:00/23:00, lint Monday 08:00); a time missed while the computer was off runs at the next start"
+    [ -z "$on" ] || ok "systemd --user timers on:$on (nightly 04:00, reflection 12:00/23:00, lint Monday 08:00); a time missed while the computer was off runs at the next start"
     if [ -e "$LINGER_DIR/$U" ]; then
       ok "lingering is on: they run even when you are logged out"
     elif ask "Run them even when you are logged out, as a server would (loginctl enable-linger $U; sudo may ask for your password)?"; then
@@ -516,8 +480,8 @@ linux_schedule() {  # systemd --user timers, else cron; the scheduler used goes 
     return 0
   fi
   SCHEDULER=cron
-  if [ -e "$UNITS/timers.target.wants/gbrain-nightly.timer" ]; then
-    warn "the systemd timers of an earlier install are on, but your user's systemd does not answer from here: cron is left alone, so nothing runs twice. Re-run ./install.sh from your desktop session to update them."
+  if [ -e "$UNITS/gbrain-nightly.timer" ]; then
+    warn "an earlier install set up systemd timers, but your user's systemd does not answer from here: cron is left alone, so nothing runs twice. Re-run ./install.sh from your desktop session to update them."
     SCHEDULER=systemd-unreachable
     return 0
   fi
@@ -599,7 +563,7 @@ command -v python3 >/dev/null || die "python3 missing."
 agents_question
 choose_agents                 # a choice refused stops us before anything is changed
 if with_agent claude; then
-  merge_settings "$H" --check   # a settings.json we cannot read stops us before anything is changed
+  claude_before "$H"   # a settings.json we cannot read stops us before anything is changed
 fi
 if with_agent codex; then       # nor a hooks.json of Codex's
   CODEX_DIR="$(python3 -I "$REPO/engine/hooks/_agents.py" codex-home)" || die "$STATE/agents.json does not say where Codex lives: re-run ./install.sh with --agents"
@@ -669,14 +633,19 @@ print(d["tag"], d["sha"])' "$REPO/engine/gbrain-pin.json" 2>/dev/null)" || die "
   PIN_TAG="${PIN% *}"; PIN_SHA="${PIN#* }"
   # Cloned aside and moved into place once at the pinned commit: an interrupted
   # clone never leaves a gbrain at master that a re-run would then keep.
+  # That version alone: its whole history is 2.5 GB. A connection that no longer brings
+  # anything ends the download after a minute, instead of never.
+  echo "  … downloading GBrain $PIN_TAG: 44 MB, about a minute"
   CLONE="$(mktemp -d "$H/DEV/.gbrain-clone.XXXXXX")"
-  if logged git clone https://github.com/garrytan/gbrain.git "$CLONE/gbrain" \
+  if logged git init -q "$CLONE/gbrain" \
+     && logged git -C "$CLONE/gbrain" remote add origin https://github.com/garrytan/gbrain.git \
+     && logged git -C "$CLONE/gbrain" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch -q --depth 1 origin "$PIN_SHA" \
      && logged git -C "$CLONE/gbrain" -c advice.detachedHead=false checkout -q --detach "$PIN_SHA"; then
     rmdir "$GREPO" 2>/dev/null || true   # an empty folder, which git clone used to accept
     mv "$CLONE/gbrain" "$GREPO" && rmdir "$CLONE" || die "could not move the gbrain clone to $GREPO (left in $CLONE)"
   else
     rm -rf "$CLONE"
-    die_log "could not clone gbrain $PIN_TAG (network?)"
+    die_log "could not download GBrain $PIN_TAG: check your connection, then run ./install.sh again"
   fi
   ok "cloned at $PIN_TAG (the version CI tested)"
 fi
@@ -695,8 +664,14 @@ GBQ_BIN="$H/.bun/bin/gbrain"
 
 # ── 4. Vault skeleton (never overwrite) ─────────────────────────────────────
 say "Brain vault ($BRAIN)"
+ELSEWHERE="${BRAIN_DIR:-$H/Brain}"   # where the hooks look too
+case "$ELSEWHERE" in \~|\~/*) ELSEWHERE="$H${ELSEWHERE#\~}" ;; esac   # between quotes, no shell expanded it
 if [ -d "$BRAIN" ]; then
   warn "vault already exists → skeleton NOT copied (keeping your content)"
+elif [ -d "$ELSEWHERE/Profile" ] || [ -d "$ELSEWHERE/Profil" ]; then   # never a second, empty brain: the night jobs find it through a link
+  mkdir -p "$(dirname "$BRAIN")"
+  ln -s "$(cd "$ELSEWHERE" && pwd)" "$BRAIN" || die "your brain is in $ELSEWHERE, and $BRAIN could not be linked to it"
+  ok "your brain is in $ELSEWHERE: linked here, nothing copied"
 else
   mkdir -p "$BRAIN"
   cp -R "$REPO/vault-skeleton/." "$BRAIN/"
@@ -789,11 +764,20 @@ place() {  # place <source> <destination> [label]
   manifest set "$2" "$(sha256 "$2")"
   ok "$label"
 }
+job_off() {  # job_off <the file that turns it on> <name>: an earlier install put it there, the person took it off since
+  [ -z "${AGENTS_OPT:-${BIAB_AGENTS:-}}" ] && [ ! -e "$1" ] && [ ! -L "$1" ] && [ -n "$(manifest get "$1")" ] || return 1
+  ok "$2: you took it off, left so (to put it back: $(printf %q "$REPO/install.sh") --agents $AGENTS)"
+}
 # <<< place
 say "Brain hooks ($HOOKS)"
 mkdir -p "$HOOKS"
 for f in "$REPO"/engine/hooks/*.py; do
   place "$f" "$HOOKS/$(basename "$f")"
+done
+# What the night runs to give the brain to an agent that came after the install.
+mkdir -p "$HOOKS/harness/hermes" "$HOOKS/harness/opencode"
+for f in harness/wire.py harness/hermes/__init__.py harness/hermes/plugin.yaml harness/opencode/brain-in-a-box.js CLAUDE.global.template.md; do
+  place "$REPO/engine/$f" "$HOOKS/$f" "$f"
 done
 
 # ── 6. gbq, controle + nightly ──────────────────────────────────────────────
@@ -802,6 +786,7 @@ mkdir -p "$BIN"
 place "$REPO/engine/bin/gbq" "$BIN/gbq" "gbq → $BIN/gbq"
 place "$REPO/engine/bin/brain-verify" "$BIN/brain-verify" "brain-verify → $BIN/brain-verify"
 place "$REPO/engine/bin/controle" "$BIN/controle" "controle → $BIN/controle"
+place "$REPO/engine/bin/brain-update" "$BIN/brain-update" "brain-update → $BIN/brain-update"
 place "$REPO/engine/bin/importer-memoire" "$BIN/importer-memoire" "importer-memoire → $BIN/importer-memoire"
 for s in gbrain-nightly gbrain-lint gbrain-selfupdate; do
   place "$REPO/engine/nightly/$s.sh" "$HOOKS/$s.sh"
@@ -812,6 +797,7 @@ place "$REPO/engine/nightly/gbrain-sync-vault.py" "$HOOKS/gbrain-sync-vault.py"
 # macOS: launchd. Linux: systemd --user timers, else cron (WSL without systemd, containers).
 load_agent() {  # <label> <template>; a plist you changed (another hour) is kept, like the hooks
   local label="$1" plist="$H/Library/LaunchAgents/$1.plist"
+  job_off "$plist" "$label" && return 0
   place "$REPO/engine/nightly/$2" "$plist" "$label"
   launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
   launchctl bootstrap "gui/$(id -u)" "$plist" 2>/dev/null || true
@@ -833,22 +819,15 @@ if [ "$BACKED_UP" -gt 0 ]; then warn "$BACKED_UP file(s) you had changed were re
 if with_agent claude; then
   # ── 8. settings.json (merge hooks, non-destructive) ───────────────────────
   say "Registering hooks (~/.claude/settings.json)"
-  merge_settings "$H"
+  claude_wire "$H" settings
 
-  # ── 9. Global CLAUDE.md (append, never overwrite) ──────────────────────────
+  # ── 9. Global CLAUDE.md (the kit's block, between two markers) ─────────────
   say "Global CLAUDE.md"
-  GC="$H/.claude/CLAUDE.md"
-  MARK="<!-- brain-in-a-box -->"
-  if [ -f "$GC" ] && grep -q "$MARK" "$GC"; then
-    ok "already present (skip)"
-  else
-    { echo; echo "$MARK"; cat "$REPO/engine/CLAUDE.global.template.md"; } >> "$GC"
-    ok "appended (your existing content preserved)"
-  fi
+  claude_wire "$H" block
 
   # ── 9bis. Claude Code skills (never overwrites one of yours, see the script)
   say "Claude Code skills"
-  python3 "$REPO/engine/install_skills.py" --src "$REPO/skills" --dest "$H/.claude/skills" \
+  python3 "$REPO/engine/install_skills.py" --src "$REPO/skills" --dest "$H/.claude/skills" ${CLAUDE_BEFORE:+--leave-removed} \
     && ok "skills up to date" || warn "skills: see above"
 fi
 
@@ -966,6 +945,10 @@ if [ -n "$EMBED" ]; then
     || warn_log "embedding did not finish (no card on Voyage yet? it allows 3 requests a minute without one). Re-run: gbrain embed --stale --max-usd 1"
 fi
 
+# Everything is in place: the version now here, that a newer one is compared with (brain-update).
+was="$(python3 -I "$REPO/engine/hooks/brain-update.py" --record "$REPO")" || warn "the version was not recorded: you will not hear of newer ones"
+[ -z "$was" ] || warn "version $(cat "$REPO/VERSION") installed, older than the $was that was here: ~/.local/bin/brain-update brings the latest back"
+
 # Proof, not a promise: a real question taken from the vault must come back with its page.
 say "Proof — the memory answers a question"
 MEMORY_OK=1
@@ -991,7 +974,9 @@ if [ -n "$COMPANY_URL" ]; then
 fi
 
 # ── 13. Obsidian (to browse/visualize the vault) ────────────────────────────
-if [ "$OS" = Linux ]; then
+# Not in an update (brain-update): it brings the kit, never an app the person may have taken off.
+if [ -n "${BIAB_UPDATE:-}" ]; then :
+elif [ "$OS" = Linux ]; then
   if with_agent claude; then
     say "Claude Code + Obsidian (to browse your brain)"
     linux_claude
@@ -1009,6 +994,7 @@ else
   say "Obsidian (to browse your brain)"
   warn "not installed — download free at https://obsidian.md"
 fi
+[ -n "${BIAB_UPDATE:-}" ] || python3 -I "$REPO/engine/obsidian.py" "$BRAIN" || true
 
 # ── 14. GStack (optional — 23 AI specialists for Claude Code) ───────────────
 if [ -n "$WITH_GSTACK" ] && ! with_agent claude; then
@@ -1033,9 +1019,10 @@ say "Verifying hooks"
 BIAB_FROM_INSTALL=1 bash "$REPO/test-hooks.sh" >/dev/null 2>&1 && ok "hooks + gbrain self-update healthy" || warn "hook check reported issues — run ./test-hooks.sh to see them"
 
 # ── Done ─────────────────────────────────────────────────────────────────────
-printf "\n\033[1;32m✅ brain-in-a-box installed.\033[0m\n"
-if [ -z "$MEMORY_OK" ]; then
-  printf "\033[1;33m⚠ But the memory does not answer yet: a question about your own notes did not bring them back. Your agents cannot count on it until this says ok:\n  %s \"%s\"\n  Why: %s\033[0m\n" "$BIN/brain-verify" "$BRAIN" "$STATE/install.log"
+if [ -n "$MEMORY_OK" ]; then
+  printf "\n\033[1;32m✅ brain-in-a-box installed.\033[0m\n"
+else
+  printf "\n\033[1;33m⚠ brain-in-a-box installed, but the memory does not answer yet: a question about your own notes did not bring them back. Your agents cannot count on it until this says ok:\n  %s \"%s\"\n  Why: %s\033[0m\n" "$BIN/brain-verify" "$BRAIN" "$STATE/install.log"
 fi
 if [ "$BACKED_UP" -gt 0 ]; then
   printf "\033[1;33m⚠ Your previous versions of %s replaced file(s) are in %s\033[0m\n" "$BACKED_UP" "$BACKUP"
@@ -1091,7 +1078,7 @@ fi
 cat <<EOF
 
 Browse your brain visually in Obsidian:
-  open it → "Open folder as vault" → $BRAIN
+  open it: your brain is there. If not: "Open folder as vault" → $BRAIN
 
 Checks:
   ./test-hooks.sh                         # verify all hooks + gbrain self-update work

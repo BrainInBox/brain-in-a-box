@@ -60,8 +60,8 @@ def hook(name, payload, cwd):
         return ""
 
 
-def brain(cwd, source="startup"):
-    text = hook("controle-sessionstart", {"source": source}, cwd)
+def brain(agent, cwd, source="startup"):
+    text = hook("controle-sessionstart", {"source": source, "brain_agent": agent}, cwd)
     if not text:
         return ""
     gbq = os.path.join(os.path.expanduser("~"), ".local", "bin", "gbq.cmd" if os.name == "nt" else "gbq")
@@ -143,7 +143,7 @@ def joined(*parts):
 
 def plugin(agent, d):
     sid, prompt, cwd = text_of(d, "session_id"), text_of(d, "prompt"), text_of(d, "cwd")
-    b = brain(cwd) if d.get("start") is True else ""
+    b = brain(agent, cwd) if d.get("start") is True else ""
     r = reminder(prompt, cwd)
     noted(agent, sid, prompt, cwd)
     return {"brain": b, "reminder": r if len(b) + len(r) + 2 <= TOTAL_MAX else ""}
@@ -153,7 +153,7 @@ def gemini(agent, d):
     event, cwd = text_of(d, "hook_event_name"), text_of(d, "cwd")
     if event == "SessionStart":
         # A resumed session has it already.
-        text = brain(cwd, d["source"]) if d.get("source") in ("startup", "clear") else ""
+        text = brain(agent, cwd, d["source"]) if d.get("source") in ("startup", "clear") else ""
     elif event == "BeforeAgent":
         # Without a terminal (gemini -p), what SessionStart added comes back in front of the message.
         prompt = HOOK_CONTEXT.sub("", text_of(d, "prompt"))
@@ -171,7 +171,7 @@ def antigravity(agent, d):
     if not SID.fullmatch(sid) or text_of(d, "rootConversationId") not in ("", sid):
         return {}
     start, message = seen(agent, sid, prompt)
-    text = joined(brain(cwd) if start else "", reminder(prompt, cwd) if message else "")
+    text = joined(brain(agent, cwd) if start else "", reminder(prompt, cwd) if message else "")
     if start and prompt:
         try:
             journal(agent, sid, prompt, cwd)

@@ -333,7 +333,7 @@ assert a[a.index("--tools") + 1] == "" and a[a.index("--permission-mode") + 1] =
 assert all(f in a for f in ("--restricted", "--safe-mode", "--strict-mcp-config", "--disable-slash-commands")), a
 assert a[a.index("--model") + 1] == "sonnet" and "acceptEdits" not in a, a
 assert not any(v.startswith("canary-") for v in env.values()), sorted(env)
-assert set(env) - {"__CF_USER_TEXT_ENCODING"} <= {"HOME", "PATH", "LANG", "USER", "LOGNAME", "TMPDIR",
+assert set(env) - {"__CF_USER_TEXT_ENCODING", "LC_CTYPE"} <= {"HOME", "PATH", "LANG", "USER", "LOGNAME", "TMPDIR",   # Python adds the second where LANG is not installed
     "DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_ADVISOR_TOOL", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY",
     "https_proxy", "http_proxy", "all_proxy", "no_proxy", "NODE_EXTRA_CA_CERTS"}, sorted(env)
 assert cwd["mode"] == "0o700" and not os.path.exists(cwd["cwd"]), cwd
@@ -476,7 +476,7 @@ echo "════ 7) gbrain-update-check — SessionStart catch-up when the las
 # records how it was started. env -u: a GBRAIN_HOME from your shell would point at your real state.
 UH="$H/update-check"; UB="$UH/.claude/hooks/brain"; UM="$UH/started"
 mkdir -p "$UB" "$UH/DEV/gbrain/.git" "$UH/.gbrain"
-cp "$HB/gbrain-update-check.py" "$UB/"
+cp "$HB/gbrain-update-check.py" "$HB/_kit.py" "$UB/"
 cat > "$UB/gbrain_update.py" <<STUB
 import os, sys
 open("$UM", "a").write("isolated=%d leader=%d args=%s\n" % (sys.flags.isolated, os.getsid(0) == os.getpid(), sys.argv[1:]))
@@ -653,8 +653,8 @@ assert before.index("« for this session »") < before.index("## Files to fill")
 assert "allow all edits" not in text, "Claude Code 2.1.309 has no such answer"
 assert "« ## Langue »" in text, "soul.md's language under a heading _langue.py finds"
 assert "else `~/Brain`" in (repo / "engine" / "CLAUDE.global.template.md").read_text(encoding="utf-8")
-assert "- Path B only: your global instructions" in before and "On Path A, leave it" in before
-assert "~/.claude/CLAUDE.md" not in path_a
+assert "{{" not in (repo / "engine" / "CLAUDE.global.template.md").read_text(encoding="utf-8") and "~/.claude/CLAUDE.md" not in text, \
+    "a kit's block filled in by hand is the person's from then on: no new version ever reaches it"
 assert 'git -C "<brain>" add -A && git -C "<brain>" commit' in text and "git add -A" not in text
 skeleton = (repo / "vault-skeleton" / "CLAUDE.md").read_text(encoding="utf-8")
 assert skeleton.startswith("> Cette note est pour Claude. Pour toi : ouvre « Commence ici ».\n"), "Obsidian lists CLAUDE first"
@@ -665,18 +665,20 @@ echo "════ 9) gbrain-nightly — night check, then commit; waits for the
 # stubbed. python3 (the DNS probe, and the night check) and sleep are shadowed
 # through ~/.bun/bin, which comes first on the nightly's PATH: a dead resolver is
 # faked without waiting 5 min, no real DNS is needed, and the check (controle.py,
-# tested in engine/tests) only records how it was called and exits with $3.
+# tested in engine/tests) only records how it was called and exits with $3, as does
+# harness/wire.py before it.
 # Under each shell that starts it: zsh (launchd, macOS), bash (systemd and cron, Linux).
 NIGHT_SHELLS="bash"; command -v zsh >/dev/null 2>&1 && NIGHT_SHELLS="zsh bash"
 nightly_run() {   # $1 = probe exit code (0 = network up), $2 = vault remote ("" = a local bare repo), $3 = check's exit code
   NH="$(mktemp -d "${TMPDIR:-/tmp}/biab-nightly.XXXXXX")"
-  mkdir -p "$NH/.bun/bin" "$NH/.gbrain" "$NH/nightly" "$NH/Documents/Brain"
+  mkdir -p "$NH/.bun/bin" "$NH/.gbrain" "$NH/nightly/harness" "$NH/Documents/Brain"
   printf '#!/bin/sh\necho "gbrain $1" >> "$HOME/gbrain-calls"\n[ -z "$CLAUDE_CODE_OAUTH_TOKEN" ] || echo "gbrain $1" >> "$HOME/gbrain-saw-token"\nexit 0\n' > "$NH/.bun/bin/gbrain"
   printf '#!/bin/sh\nexit 0\n' > "$NH/.bun/bin/sleep"
-  printf '#!/bin/sh\ncase "$*" in *controle.py*) echo "$*" >> "$HOME/controle.calls"; exit %s;; esac\nexit %s\n' \
+  printf '#!/bin/sh\ncase "$*" in *controle.py*|*wire.py*) echo "$*" >> "$HOME/controle.calls"; exit %s;; esac\nexit %s\n' \
     "${3:-0}" "$1" > "$NH/.bun/bin/python3"
   printf '#!/bin/sh\nexit 0\n' > "$NH/nightly/gbrain-selfupdate.sh"
   cp "$REPO/engine/nightly/gbrain-nightly.sh" "$REPO/engine/hooks/controle.py" "$NH/nightly/"
+  cp "$REPO/engine/harness/wire.py" "$NH/nightly/harness/"
   chmod +x "$NH/.bun/bin/"* "$NH/nightly/"*.sh
   git init -q --bare "$NH/remote.git"
   git -C "$NH/Documents/Brain" init -q
@@ -690,9 +692,11 @@ for NSH in $NIGHT_SHELLS; do
 nightly_run 0 ""
 grep -q "vault pushed to origin (attempt 1)" "$NLOG" && git --git-dir="$NH/remote.git" rev-parse -q --verify HEAD >/dev/null \
   && ok "$NSH: network up: vault committed and pushed" || no "$NSH: network up: vault not pushed"
-[ "$(cat "$NH/controle.calls" 2>/dev/null)" = "-I $(cd "$NH/nightly" && pwd -P)/controle.py nuit --brain $NH/Documents/Brain" ] \
+ND="$(cd "$NH/nightly" && pwd -P)"
+[ "$(cat "$NH/controle.calls" 2>/dev/null)" = "$(printf '%s\n' "-I $ND/harness/wire.py $ND new" "-I $ND/controle.py nuit --brain $NH/Documents/Brain")" ] \
   && [ -n "$(first '^\[controle\] exit 0$')" ] && [ "$(first '^\[controle\] exit')" -lt "$(first 'vault pushed')" ] \
-  && ok "$NSH: night check: python -I controle.py nuit on the vault, '[controle] exit 0' logged before the push" || no "$NSH: night check not run as expected: $(cat "$NH/controle.calls" 2>/dev/null)"
+  && ok "$NSH: the agents that came since, then the night check: python -I controle.py nuit on the vault, '[controle] exit 0' logged before the push" \
+  || no "$NSH: agents or night check not run as expected: $(cat "$NH/controle.calls" 2>/dev/null)"
 grep -q "gbrain embed" "$NH/gbrain-calls" 2>/dev/null && [ ! -f "$NH/gbrain-saw-token" ] \
   && ok "$NSH: nightly: gbrain never gets a CLAUDE_CODE_OAUTH_TOKEN the job was started with" || no "$NSH: nightly: gbrain got the Claude token ($(tr '\n' ' ' < "$NH/gbrain-saw-token"))"
 rm -rf "$NH"
@@ -706,7 +710,7 @@ grep -q "still unresolvable" "$NLOG" && grep -q "push SKIPPED — no network" "$
   && ok "$NSH: no network: waits, then says why the push was skipped" || no "$NSH: no network: cause not logged"
 rm -rf "$NH"
 nightly_run 0 "/nonexistent/remote.git"
-[ "$(grep -c '^fatal:' "$NLOG")" -ge 3 ] && grep -q "push FAILED after 3 attempts" "$NLOG" \
+[ "$(grep -c '^fatal' "$NLOG")" -ge 3 ] && grep -q "push FAILED after 3 attempts" "$NLOG" \
   && ok "$NSH: push error: retried 3 times, then reported" || no "$NSH: push error: not retried or not reported"
 rm -rf "$NH"
 done
@@ -925,16 +929,16 @@ for c in query search; do [ "$(cat "$GW/cwd-$c" 2>/dev/null)" = "$mine" ] || bad
   || no "gbq.py: gbrain started from the wrong folder:$bad"
 
 # Windows nightly (engine/nightly/windows-nightly.py), installed next to the hooks as install.ps1 does:
-# gbrain update, night check, then commits the vault, syncs, embeds, reindexes. The update and
-# the check are stubs that record how and when they ran; the check crashes (exit 3). The
-# nightly has a *KEY* variable and git settings in its environment (as a Claude Code session
+# gbrain update, the agents that came since, night check, then commits the vault, syncs, embeds,
+# reindexes. The first three are stubs that record how and when they ran; the check crashes (exit 3).
+# The nightly has a *KEY* variable and git settings in its environment (as a Claude Code session
 # passes them): neither reaches the update or the check, and git still works for them.
 NW="$H/nightly-home"; NV="$NW/Brain"; NWB="$NW/.claude/hooks/brain"; GIT="$(command -v git)"
-mkdir -p "$NW/.bun/bin" "$NW/.brain-search" "$NV" "$NWB"
+mkdir -p "$NW/.bun/bin" "$NW/.brain-search" "$NV" "$NWB/harness"
 cp "$BS" "$NW/.brain-search/"; echo gbrain > "$NW/.brain-search/engine"
 cp "$REPO/engine/nightly/windows-nightly.py" "$NWB/"
 printf '#!/usr/bin/env bash\necho "gbrain $*" >> "$HOME/gbrain-calls"\n[ -z "$CLAUDE_CODE_OAUTH_TOKEN" ] || echo "gbrain $1" >> "$HOME/gbrain-saw-token"\n' > "$NW/.bun/bin/gbrain"; chmod +x "$NW/.bun/bin/gbrain"
-for st in gbrain_update:0 controle:3; do
+for st in gbrain_update:0 harness/wire:0 controle:3; do
   cat > "$NWB/${st%:*}.py" <<STUB
 import os, subprocess, sys
 dirty = bool(subprocess.run(["git", "-C", "$NV", "status", "--porcelain"], capture_output=True).stdout.strip())
@@ -954,14 +958,14 @@ nightly_win(){ env -u BUN_INSTALL -u GBRAIN_HOME HOME="$NW" FAKE_API_KEY=canari 
 nightly_win
 [ -z "$(git -C "$NV" status --porcelain)" ] && git -C "$NV" log -1 --format=%s | grep -q nightly \
   && ok "windows nightly: commits the day's notes, even though the night check crashed" || no "windows nightly: vault not committed"
-[ "$(cat "$NW/steps" 2>/dev/null)" = "$(printf 'gbrain_update isolated=1 dirty=1 secret=0 args=--log %s --git %s\ncontrole isolated=1 dirty=1 secret=0 args=nuit --brain %s --git %s' "$NW/.gbrain/nightly.log" "$GIT" "$NV" "$GIT")" ] \
-  && ok "windows nightly: gbrain update, then the night check, before the commit (python -I, no credential)" \
+[ "$(cat "$NW/steps" 2>/dev/null)" = "$(printf 'gbrain_update isolated=1 dirty=1 secret=0 args=--log %s --git %s\nharness/wire isolated=1 dirty=1 secret=0 args=--ps1 %s %s new\ncontrole isolated=1 dirty=1 secret=0 args=nuit --brain %s --git %s' "$NW/.gbrain/nightly.log" "$GIT" "$(python3 -c 'import sys; print(sys.executable)')" "$(cd "$NWB" && pwd -P)" "$NV" "$GIT")" ] \
+  && ok "windows nightly: gbrain update, the agents that came since, then the night check, before the commit (python -I, no credential)" \
   || { no "windows nightly: update/check not run as expected"; cat "$NW/steps" 2>/dev/null; }
 NL="$NW/.gbrain/nightly.log"
 grep -q "^\[gbrain-update\] exit 0$" "$NL" && grep -q "^\[controle\] exit 3$" "$NL" \
   && grep -q "gbrain_update wrote its own line" "$NL" && grep -q "gbrain_update printed this" "$NL" \
   && ok "windows nightly: each step's exit code and output in nightly.log" || no "windows nightly: step results missing from the log"
-rm -f "$NW/steps" "$NWB/controle.py"; echo brain_search > "$NW/.brain-search/engine"
+rm -f "$NW/steps" "$NWB/controle.py" "$NWB/harness/wire.py"; echo brain_search > "$NW/.brain-search/engine"
 nightly_win
 [ ! -f "$NW/steps" ] && grep -q "^\[controle\] not installed: skipped$" "$NL" \
   && ok "windows nightly: no update on a keyword brain, no check before controle.py is installed" || no "windows nightly: a step ran that should not"
@@ -979,7 +983,7 @@ SK="$H/skills-test"; SSRC="$SK/src"; SDST="$SK/dst"; SMF="$SK/skills.json"
 mkdir -p "$SSRC/alpha" "$SSRC/beta" "$SSRC/gamma" "$SDST/beta"
 for s in alpha beta gamma; do printf -- '---\nname: %s\ndescription: test\n---\nv1\n' "$s" > "$SSRC/$s/SKILL.md"; done
 printf 'my own beta\n' > "$SDST/beta/SKILL.md"
-sk(){ python3 "$REPO/engine/install_skills.py" --src "$SSRC" --dest "$SDST" --manifest "$SMF"; }
+sk(){ python3 "$REPO/engine/install_skills.py" --src "$SSRC" --dest "$SDST" --manifest "$SMF" "$@"; }
 sk >/dev/null
 cmp -s "$SSRC/alpha/SKILL.md" "$SDST/alpha/SKILL.md" && ok "skills: a missing skill is installed" || no "skills: alpha not installed"
 grep -q 'my own beta' "$SDST/beta/SKILL.md" && ok "skills: a same-name skill the user already had is left alone" || no "skills: user's beta overwritten"
@@ -990,6 +994,12 @@ grep -q v2 "$SDST/alpha/SKILL.md" && grep -q v2 "$SDST/gamma/SKILL.md" \
 echo 'my note' >> "$SDST/alpha/SKILL.md"; echo v3 >> "$SSRC/alpha/SKILL.md"; out=$(sk)
 grep -q 'my note' "$SDST/alpha/SKILL.md" && ! grep -q v3 "$SDST/alpha/SKILL.md" && echo "$out" | grep -q 'you edited' \
   && ok "skills: a skill the user edited is kept and reported" || no "skills: user's edit lost or not reported"
+rm -rf "$SDST/gamma"; out=$(sk --leave-removed)
+[ ! -e "$SDST/gamma" ] && echo "$out" | grep -q 'left out   gamma (you deleted it)' && [ -f "$SDST/alpha/SKILL.md" ] \
+  && ok "skills: one the user deleted stays deleted (--leave-removed)" || no "skills: a deleted skill came back: $out"
+sk >/dev/null; [ -f "$SDST/gamma/SKILL.md" ] && rm -rf "$SDST"/alpha "$SDST"/gamma && sk --leave-removed >/dev/null \
+  && [ -f "$SDST/alpha/SKILL.md" ] && [ -f "$SDST/gamma/SKILL.md" ] \
+  && ok "skills: put back without the option, and when none of ours is left (a lost folder)" || no "skills: lost ones not put back"
 if [ -d "$REPO/skills" ]; then
   python3 - "$REPO/skills" <<'PY' && ok "skills: every bundled skill has a name matching its folder and a description" || no "skills: bad SKILL.md frontmatter (see above)"
 import re, sys
@@ -1004,7 +1014,8 @@ for d in sorted(p for p in Path(sys.argv[1]).iterdir() if p.is_dir()):
 print("  bad: %s" % ", ".join(bad)) if bad else None
 sys.exit(1 if bad else 0)
 PY
-  ! grep -rqi --exclude=LICENSE 'hermes' "$REPO/skills" && ok "skills: no Hermes leftovers in the bundled skills (attributions aside)" || no "skills: Hermes references remain"
+  ! grep -rhi --exclude=LICENSE 'hermes' "$REPO/skills" | grep -qv 'plugins disable brain-in-a-box' \
+    && ok "skills: no Hermes leftovers in the bundled skills (attributions, and how to unplug it, aside)" || no "skills: Hermes references remain"
 fi
 
 echo "════ 12) install.sh keeps what it replaces ════"
@@ -1087,10 +1098,11 @@ n=$(pl "$PH/src/x.plist.template" "$PH/dst/com.tester.x.plist")
 [ "$n" = 0 ] && grep -q "com.tester.x</string> $PH" "$PH/dst/com.tester.x.plist" && [ "$(mode "$PH/dst/com.tester.x.plist")" = 644 ] \
   && ok "install: a launchd plist gets __USER__ and __HOME__, mode 644" || no "install: plist placed wrong ($n)"
 
-echo "════ 13) install.sh and ~/.claude/settings.json ════"
+echo "════ 13) install.sh and ~/.claude/settings.json (engine/tests/test_claude_wire.py has the rest) ════"
 SH="$H/settings-test"; SJ="$SH/.claude/settings.json"; mkdir -p "$SH/.claude"
 eval "$(sed -n '/^# >>> settings$/,/^# <<< settings$/p' "$REPO/install.sh")"
-ms(){ ( ok(){ printf '%s\n' "$*"; }; die(){ printf 'DIED %s\n' "$*"; exit 1; }; merge_settings "$SH" "$@" ); }
+ms(){ ( ok(){ printf '%s\n' "$*"; }; warn(){ printf '%s\n' "$*"; }; die(){ printf 'DIED %s\n' "$*"; exit 1; }
+        claude_before "$SH"; [ "${1:-}" = --check ] || claude_wire "$SH" settings ); }
 baks(){ set -- "$SH/.claude"/settings.json.bak-*; [ -e "$1" ] && echo $# || echo 0; }
 printf '{\n  "model": "opus",\n  "hooks": {,}\n}\n' > "$SJ"; cp "$SJ" "$SH/ref"
 out=$(ms --check); rc1=$?; out2=$(ms); rc2=$?
@@ -1110,13 +1122,16 @@ d = json.load(open(sys.argv[1], encoding="utf-8"))
 cmds = lambda e: [h["command"] for g in d["hooks"][e] for h in g["hooks"]]
 b = sys.argv[2] + "/.claude/hooks/brain/"
 assert d["model"] == "opus"
-assert cmds("Stop") == ["/x/mine.sh", b + "session-logger.py", b + "session-indexer.py", b + "session-recap.py"]
+assert cmds("Stop") == ["/x/mine.sh", b + "session-recap.py"]
 assert cmds("UserPromptSubmit") == [b + "correction-detector.py"]
 assert cmds("SessionStart") == [b + "gbrain-update-check.py", b + "controle-sessionstart.py"]
 PY
 cp "$SJ" "$SH/ref"; out=$(ms)
 [ "$(baks)" = 1 ] && cmp -s "$SH/ref" "$SJ" && echo "$out" | grep -q "already registered" \
   && ok "settings: a re-run with the hooks already there writes nothing" || no "settings: needless rewrite or backup"
+out=$( ok(){ :; }; warn(){ echo "$*"; }; KEPT=""; claude_before "$SH"; CLAUDE_CONFIG_DIR="$SH/other" claude_wire "$SH" settings; echo "kept:$KEPT" )
+echo "$out" | grep -q "^CLAUDE_CONFIG_DIR is $SH/other" && echo "$out" | grep -qx "kept:" \
+  && ok "settings: a Claude Code that reads another folder is said, CLAUDE.md not listed as changed" || no "settings: another Claude folder not said, or CLAUDE.md listed as changed: $out"
 rm -f "$SJ" "$SH/.claude"/settings.json.bak-*; mkdir -p "$SH/dotfiles"; printf '{}\n' > "$SH/dotfiles/settings.json"
 ln -s ../dotfiles/settings.json "$SJ"; ms >/dev/null
 [ -L "$SJ" ] && grep -q correction-detector "$SH/dotfiles/settings.json" \
@@ -1149,7 +1164,10 @@ eval "$(sed -n '/^# >>> linux$/,/^# <<< linux$/p' "$REPO/install.sh")"
 cat > "$LB/systemctl" <<STUB
 #!/bin/sh
 echo "systemctl \$*" >> "$LX/calls"
-case "\$*" in "--user show-environment") [ -e "$LX/systemd-up" ];; esac
+case "\$*" in
+  "--user show-environment") [ -e "$LX/systemd-up" ];;
+  "--user enable "*) mkdir -p "$LH/.config/systemd/user/timers.target.wants"; ln -sf "../\$3" "$LH/.config/systemd/user/timers.target.wants/\$3";;
+esac
 STUB
 cat > "$LB/loginctl" <<STUB
 #!/bin/sh
@@ -1199,7 +1217,7 @@ done
 lx(){ ( H="$LH" HOME="$LH" U=tester OS_RELEASE="${OSR:-$LX/os/ubuntu}" SYSTEMD_DIR="$LX/run/systemd/system" \
         RUNTIME_ROOT="$LX/run/user" LINGER_DIR="$LX/linger" CA_BUNDLE="$LX/os/ca.crt" OBSIDIAN_BINS="$LX/none" \
         UNITS="$LH/.config/systemd/user" MANIFEST="$LX/installed.json" PENDING="$LX/pending" BACKUP="$LX/backup" \
-        BACKED_UP=0 KEPT="" LOG="$LX/install.log" XDG_RUNTIME_DIR="" PATH="${LPATH:-$LB:$LX/sys}"
+        BACKED_UP=0 KEPT="" AGENTS=claude LOG="$LX/install.log" XDG_RUNTIME_DIR="" PATH="${LPATH:-$LB:$LX/sys}"
         export VOYAGE_API_KEY=canari-voyage
         ok(){ echo "OK $*"; }; warn(){ echo "WARN $*"; }; die(){ echo "DIED $*"; exit 1; }
         [ -z "${YES:-}" ] || ask(){ echo "ASKED $*"; return 0; }
@@ -1267,20 +1285,31 @@ cmp -s "$LX/crontab" "$LX/crontab.user" && ! echo "$c" | grep -q "enable-linger"
 out=$(YES=1 lx linux_schedule); c=$(lxcalls)
 echo "$c" | grep -qx "loginctl --no-ask-password enable-linger tester" && echo "$out" | grep -q "OK lingering is on" \
   && ok "linux systemd: lingering turned on after a yes" || no "linux systemd: linger yes path: $out"
-# systemd for this user does not answer from here, but its timers are on: cron stays out of it.
-rm -f "$LX/systemd-up" "$LX/linger/tester"; mkdir -p "$U_DIR/timers.target.wants"; ln -sf ../gbrain-nightly.timer "$U_DIR/timers.target.wants/gbrain-nightly.timer"
+# Taken off since the last run, by systemctl --user disable (lint) or by deleting the file (reflection).
+rm -f "$U_DIR/timers.target.wants/gbrain-lint.timer" "$U_DIR/timers.target.wants/brain-reflection.timer" "$U_DIR/brain-reflection.timer"
+out=$(lx linux_schedule); c=$(lxcalls); bad=""
+for t in brain-reflection gbrain-lint; do
+  echo "$out" | grep -qxF "OK $t: you took it off, left so (to put it back: $(printf %q "$REPO/install.sh") --agents claude)" || bad="$bad $t"
+done
+[ "$(echo "$c" | grep ' enable ')" = "systemctl --user enable gbrain-nightly.timer" ] && [ ! -e "$U_DIR/brain-reflection.timer" ] \
+  && echo "$out" | grep -qF "OK systemd --user timers on: gbrain-nightly (" || bad="$bad back-unasked"
+out=$(AGENTS_OPT=claude lx linux_schedule)
+[ "$(lxcalls | grep -c ' enable ')" = 3 ] && ! echo "$out" | grep -q "you took it off" || bad="$bad not-put-back"
+[ -z "$bad" ] && ok "linux systemd: a timer taken off stays off, and that is said; naming the agents puts it back" || no "linux systemd: timers taken off:$bad $out"
+# systemd for this user does not answer from here, but its timers are there: cron stays out of it.
+rm -f "$LX/systemd-up" "$LX/linger/tester"
 out=$(lx linux_schedule); c=$(lxcalls)
 cmp -s "$LX/crontab" "$LX/crontab.user" && ! echo "$c" | grep -q "crontab install" && echo "$out" | grep -q "cron is left alone" \
-  && ok "linux: timers on but systemd unreachable from here: no cron block, nothing runs twice" || no "linux: cron added beside the timers: $out"
+  && ok "linux: timers there but systemd unreachable from here: no cron block, nothing runs twice" || no "linux: cron added beside the timers: $out"
 # A block the user changed (another hour) is kept, the new one waits in pending/.
-rm -rf "$U_DIR/timers.target.wants"; lx linux_schedule >/dev/null; lxcalls >/dev/null
+rm -rf "$U_DIR"; lx linux_schedule >/dev/null; lxcalls >/dev/null
 python3 -c 'import sys; p = sys.argv[1]; t = open(p).read().replace("0 4 * * *", "30 5 * * *"); open(p, "w").write(t)' "$LX/crontab"
 cp "$LX/crontab" "$LX/crontab.mine"; out=$(lx linux_schedule); c=$(lxcalls)
 cmp -s "$LX/crontab" "$LX/crontab.mine" && grep -q '^0 4 \* \* \* /bin/bash' "$LX/pending/crontab" && echo "$out" | grep -q "WARN crontab: the brain-in-a-box lines were changed" \
   && ok "linux cron: a block the user changed is kept, the new one in pending/crontab" || no "linux cron: user's block overwritten: $out"
 
 # Moving to systemd while the user had changed the kit's cron lines: kept, and the risk said.
-touch "$LX/systemd-up"; out=$(lx linux_schedule); lxcalls >/dev/null; rm -f "$LX/systemd-up"
+touch "$LX/systemd-up"; out=$(AGENTS_OPT=claude lx linux_schedule); lxcalls >/dev/null; rm -f "$LX/systemd-up"
 cmp -s "$LX/crontab" "$LX/crontab.mine" && echo "$out" | grep -q "each job would run twice: remove them (crontab -e)" \
   && ok "linux systemd: cron lines the user changed stay, and the double run is said" || no "linux systemd: changed cron lines mishandled: $out"
 rm -rf "$LH/.config/systemd/user/timers.target.wants"
@@ -1528,20 +1557,16 @@ cxhome; out=$(cx codex_wire)
   && ok "codex wire: without Codex, hooks.json written, nothing approved, and said" || no "codex wire: no-Codex path: $out"
 
 # The global AGENTS.md: the kit's block once, after the user's text; in AGENTS.override.md when that
-# is the one Codex reads; the template's few lines about Claude's own file turned into Codex's.
+# is the one Codex reads.
 cxhome; printf 'My own rules.\n' > "$CD/AGENTS.md"
 out=$(cx codex_global); out2=$(cx codex_global)
 python3 - "$CD/AGENTS.md" "$REPO/engine/CLAUDE.global.template.md" <<'PY' && echo "$out" | grep -q "OK ~/.codex/AGENTS.md: the kit's block appended (your content kept)" \
   && echo "$out2" | grep -q "already has the kit's block" \
-  && ok "codex AGENTS.md: the user's text kept, the kit's block once: the template, only its lines about CLAUDE.md made Codex's" || no "codex AGENTS.md: $out | $out2"
+  && ok "codex AGENTS.md: the user's text kept, the kit's block once, with what Codex needs to know of CLAUDE.md" || no "codex AGENTS.md: $out | $out2"
 import sys
 text, tpl = open(sys.argv[1], encoding="utf-8").read(), open(sys.argv[2], encoding="utf-8").read()
-assert text.startswith("My own rules.\n\n<!-- brain-in-a-box -->\n# AGENTS.md — Global directives ({{NAME}})\n"), text[:120]
-assert text.count("<!-- brain-in-a-box -->") == 1 and "~/.claude/CLAUDE.md" not in text and "If you already had a `~/.codex/AGENTS.md`" in text
-block = text.split("<!-- brain-in-a-box -->\n", 1)[1].split("\n")
-extra = [l for l in block if l not in tpl.split("\n")]
-assert len(extra) == 3 and extra[2].startswith("Codex does not load `CLAUDE.md` files."), extra
-assert [l for l in tpl.split("\n") if l not in block] == [tpl.split("\n")[0], tpl.split("\n")[2]]
+assert text.startswith("My own rules.\n\n<!-- brain-in-a-box -->\n" + tpl + "\nCodex does not load `CLAUDE.md` files."), text[:120]
+assert text.count("<!-- brain-in-a-box -->") == 1
 PY
 cxhome; printf '  \n' > "$CD/AGENTS.override.md"; cx codex_global >/dev/null
 grep -q "brain-in-a-box" "$CD/AGENTS.md" && [ "$(cat "$CD/AGENTS.override.md")" = "  " ] \
@@ -1549,10 +1574,6 @@ grep -q "brain-in-a-box" "$CD/AGENTS.md" && [ "$(cat "$CD/AGENTS.override.md")" 
 cxhome; printf 'Override.\n' > "$CD/AGENTS.override.md"; out=$(cx codex_global)
 grep -q "brain-in-a-box" "$CD/AGENTS.override.md" && [ ! -e "$CD/AGENTS.md" ] && echo "$out" | grep -q "Codex reads this file instead of AGENTS.md" \
   && ok "codex AGENTS.md: an AGENTS.override.md with text is the one Codex reads: the block goes there, and that is said" || no "codex AGENTS.md: override not used: $out"
-cxhome; sed 's/^# CLAUDE.md — Global directives/# Directives/' "$REPO/engine/CLAUDE.global.template.md" > "$CX/tpl.md"
-out=$( (H="$CXH" HOME="$CXH" CODEX_DIR="$CD"; codex_py global "$CD" "$CX/tpl.md") ); rc=$?
-[ "$rc" = 1 ] && [ ! -e "$CD/AGENTS.md" ] && echo "$out" | grep -q 'no longer has the line "# CLAUDE.md — Global directives"' \
-  && ok "codex AGENTS.md: a template whose Claude lines moved writes no half-made block for Codex" || no "codex AGENTS.md: changed template: $out"
 
 # gbq's two reads allowed at the kit's gbq only; the vault's AGENTS.md placed only when missing.
 cxhome; out=$(cx codex_rules)
@@ -1601,7 +1622,8 @@ install_e2e(){   # the section's body: an unisolated harness stops it with retur
 # The whole install.sh, from a copy of the kit whose test-hooks.sh only records how install.sh
 # runs it (last, and without this section), in a home of its own, with an environment and a PATH of their own. What would
 # download, schedule or reach the user's own jobs is a stand-in that records its calls; a proxy
-# that refuses everything catches any other way out. gbrain is already cloned there: no clone.
+# that refuses everything catches any other way out. gbrain is already there, but where its download
+# is the question.
 IX="$H/install-e2e"; IB="$IX/bin"; KIT="$IX/kit"
 mkdir -p "$IB" "$IX/sys" "$KIT"
 for t in bash sh env mkdir chmod cat cp rm mv date tail sed grep mktemp touch ln dirname basename rmdir id whoami \
@@ -1629,8 +1651,10 @@ printf '#!/bin/sh\necho "codex \$*" >> "$IX/calls"\ncase "\$1" in --version) ech
 chmod +x "\$HOME/.local/bin/codex"
 STUB
 printf '#!/bin/sh\necho "$(basename "$0") $*" >> "%s/calls"\n' "$IX" > "$IX/stub"
+# Obsidian is closed there, whatever this machine runs.
+printf '#!/bin/sh\ncase "$*" in "-x Obsidian"|"-x obsidian") exit 1;; esac\nexec "%s/sys/pgrep" "$@"\n' "$IX" > "$IB/pgrep"
 chmod +x "$IB"/* "$IX/stub"
-cp -R "$REPO/install.sh" "$REPO/engine" "$REPO/skills" "$REPO/vault-skeleton" "$REPO/onboarding" "$KIT/"
+cp -R "$REPO/install.sh" "$REPO/VERSION" "$REPO/engine" "$REPO/skills" "$REPO/vault-skeleton" "$REPO/onboarding" "$KIT/"
 printf '#!/bin/sh\necho "test-hooks.sh BIAB_FROM_INSTALL=${BIAB_FROM_INSTALL:-}" >> "%s/calls"\n' "$IX" > "$KIT/test-hooks.sh"
 # The same kit with Codex open on every system, as the PR that opens it will make it, and Codex's
 # installer pinned to the stand-in's: the path without Claude, and both.
@@ -1654,11 +1678,12 @@ ixrun(){ local kit="$1"; shift   # ixrun <kit> [install.sh's options]: in the cu
     http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9 \
     GIT_TERMINAL_PROMPT=0 ${IXENV[@]+"${IXENV[@]}"} "$IX/sys/bash" "$kit/install.sh" "$@" < /dev/null > "$IX/out" 2>&1; }
 ix(){ ixhome; ixrun "$@"; }
-# What the home holds (path, mode, sha256), the vault's git objects and the install log aside (dates).
+# What the home holds (path, mode, sha256), the vault's git objects, the install log and Obsidian's list aside (dates).
 ixtree(){ python3 - "$IX/home" <<'PY'
 import hashlib, os, stat, sys
 root = sys.argv[1]
-skip = {os.path.join(root, "Documents", "Brain", ".git"), os.path.join(root, ".brain-in-a-box", "install.log")}
+skip = {os.path.join(root, *p.split("/")) for p in ("Documents/Brain/.git", ".brain-in-a-box/install.log",
+        "Library/Application Support/obsidian/obsidian.json", ".config/obsidian/obsidian.json")}
 lines = []
 for d, dirs, files in os.walk(root):
     dirs[:] = [x for x in dirs if os.path.join(d, x) not in skip]
@@ -1677,7 +1702,7 @@ ixout(){ sed -E -e "s/$ESC\[[0-9;]*m//g" -e 's/\[[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9
 added(){ diff "$1" "$2" | grep '^>' | sed 's/^> //'; }   # the lines only the second has
 gone(){ diff "$1" "$2" | grep '^<'; }                     # the lines the second lost
 ixcalls(){ cat "$IX/calls" 2>/dev/null; }
-nogate(){ grep -v -e '^\.claude/hooks/brain/_agents\.py ' -e '^\.brain-in-a-box/installed\.json ' "$@"; }   # the open copy's own _agents.py
+nogate(){ grep -v -e '^\.claude/hooks/brain/_agents\.py ' -e '^\.brain-in-a-box/\(installed\|kit\)\.json ' "$@"; }   # the open copy's own _agents.py, and its folder
 ajson(){ python3 -c 'import json, sys; d = json.load(open(sys.argv[1], encoding="utf-8")); print(" ".join("%s=%s" % (k, ",".join(v) if isinstance(v, list) else v) for k, v in sorted(d.items())))' "$IX/home/.brain-in-a-box/agents.json"; }
 TODAY=$(date +%Y-%m-%d)
 
@@ -1707,6 +1732,52 @@ grep -q "cd $IX/home/Documents/Brain && claude" "$IX/out-default" \
   && ok "e2e: install.sh runs test-hooks.sh once, last, telling it to leave this section out" \
   || no "e2e: install.sh runs test-hooks.sh with this section: $(grep '^test-hooks.sh ' "$IX/calls-default")"
 
+# Obsidian's own list of vaults: it opens on the brain.
+OBS="$IX/home/Library/Application Support/obsidian/obsidian.json"; [ "$(uname -s)" != Linux ] || OBS="$IX/home/.config/obsidian/obsidian.json"
+grep -qF 'install-e2e/home/Documents/Brain"' "$OBS" 2>/dev/null && [ -f "$IX/home/Documents/Brain/.obsidian/workspace.json" ] \
+  && ok "e2e: a new Obsidian opens on the brain, at its first page" || no "e2e: Obsidian does not know the brain: $(cat "$OBS" 2>&1)"
+# gbrain is a stand-in there: it finds nothing.
+grep -q "^⚠ brain-in-a-box installed, but the memory does not answer yet: " "$IX/out-default" && ! grep -q "✅" "$IX/out-default" \
+  && ok "e2e: a memory that does not answer: the end says so, not that all is well" || no "e2e: all is well said over a memory that does not answer"
+
+# What brain-update runs: the same installer, without the apps.
+IXENV=(BIAB_UPDATE=1); ix "$KIT"; rc=$?; IXENV=()
+[ "$rc" = 0 ] && ! ixcalls | grep -qiE '^brew |claude\.ai/install|obsidian' && ! ixout | grep -q "to browse your brain)" \
+  && [ "$(ixtree | grep '^\.claude/')" = "$(grep '^\.claude/' "$IX/tree-default")" ] && [ ! -e "$OBS" ] \
+  && ok "e2e: an update brings the kit, never an app (Obsidian, Claude Code)" || no "e2e: an update installs apps or not the kit (rc $rc): $(ixcalls | grep -iE 'brew|obsidian|claude' | head -3)"
+
+# A brain that is in ~/Brain (its profile's folder named in French too) or in the person's BRAIN_DIR, the "~"
+# left as they wrote it: linked, never a second and empty one beside it.
+bad=""
+for profile in Brain/Profile Brain/Profil "my notes/Profile"; do
+  own="$IX/home/${profile%/*}"
+  ixhome; mkdir -p "$IX/home/$profile"; printf 'Mine.\n' > "$IX/home/$profile/lessons.md"
+  [ "$own" = "$IX/home/Brain" ] || IXENV=("BRAIN_DIR=~/${profile%/*}")
+  ixrun "$KIT"; rc=$?; IXENV=()
+  [ "$rc" = 0 ] && [ "$(readlink "$IX/home/Documents/Brain")" = "$own" ] \
+    && [ "$(cd "$own" && printf '%s ' * */*)" = "${profile##*/} ${profile##*/}/lessons.md " ] \
+    && [ "$(cat "$IX/home/$profile/lessons.md")" = "Mine." ] && ixout | grep -qF "your brain is in $own: linked here, nothing copied" \
+    || bad="$bad [$profile (rc $rc): $(ls -la "$IX/home/Documents" "$own" 2>&1 | head -12)]"
+done
+[ -z "$bad" ] && ok "e2e: a brain in ~/Brain or in BRAIN_DIR is linked to ~/Documents/Brain, nothing copied into it" || no "e2e: a brain that was there got a second one:$bad"
+
+# GBrain is not there yet: the pinned version comes, without those before it (a repository of two stands in
+# for GitHub's). The memory answers this time.
+GB="$IX/gbrain-src"; git init -q "$GB"
+for n in 1 2; do git -C "$GB" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m "v$n"; done
+cp -R "$KIT" "$IX/kit-pin"; printf '{"tag": "v0.0.2", "sha": "%s"}\n' "$(git -C "$GB" rev-parse HEAD)" > "$IX/kit-pin/engine/gbrain-pin.json"
+printf '#!/bin/sh\necho "brain-verify: ok, one page"\n' > "$IX/kit-pin/engine/bin/brain-verify"
+ixhome; rm -rf "$IX/home/DEV"; git config -f "$IX/home/.gitconfig" "url.file://$GB.insteadOf" https://github.com/garrytan/gbrain.git
+ixrun "$IX/kit-pin"; rc=$?
+[ "$rc" = 0 ] && [ "$(git -C "$IX/home/DEV/gbrain" rev-list HEAD)" = "$(git -C "$GB" rev-parse HEAD)" ] && [ "$(ls -A "$IX/home/DEV")" = gbrain ] \
+  && ixout | grep -qF "downloading GBrain v0.0.2: 44 MB, about a minute" \
+  && ok "e2e: GBrain: the pinned version alone, how long it takes said first" || no "e2e: GBrain not downloaded as pinned (rc $rc): $(tail -5 "$IX/out")"
+ixout | grep -qx "✅ brain-in-a-box installed." && ! ixout | grep -q "does not answer yet" \
+  && ok "e2e: a memory that answers: installed, without a reserve" || no "e2e: a memory that answers, and the end does not say it: $(ixout | grep "brain-in-a-box installed")"
+ixhome; rm -rf "$IX/home/DEV"; ixrun "$KIT"; rc=$?
+[ "$rc" != 0 ] && ixout | grep -qE '^✗ could not download GBrain v[0-9.]+: check your connection, then run ./install.sh again$' && [ -z "$(ls -A "$IX/home/DEV")" ] \
+  && ok "e2e: no network for GBrain: the install stops, says why, and leaves nothing half done" || no "e2e: no network for GBrain (rc $rc): $(tail -5 "$IX/out")"
+
 # Claude chosen, on the command line or through the app's variable: the same install, one file
 # and one line more.
 ix "$KIT" --agents claude; rc=$?
@@ -1719,14 +1790,45 @@ ixtree > "$IX/tree-claude"; ixout > "$IX/out-claude"
   && [ -z "$(gone "$IX/out-default" "$IX/out-claude")" ] \
   && ok "e2e: --agents claude: the default's output, plus the line that says it was recorded" || no "e2e: --agents claude output differs: $(diff "$IX/out-default" "$IX/out-claude")"
 # A re-run without a choice keeps the one made before; BIAB_PREFERE alone (the app's way) changes nothing then.
+# It is done from a copy of the kit older than what is in place: that is said. On a Mac, a job deleted since stays so.
+printf '{"version": "9999.0.0"}\n' > "$IX/home/.brain-in-a-box/kit.json"
+rm -f "$IX/home/Library/LaunchAgents/"*.gbrain-lint.plist "$IX/calls"
 IXENV=(BIAB_PREFERE=claude); ixrun "$KIT"; rc=$?; IXENV=()
+ixout | grep -qF "version $(cat "$KIT/VERSION") installed, older than the 9999.0.0 that was here: ~/.local/bin/brain-update brings the latest back" \
+  && ! grep -q "older than the" "$IX/out-claude" \
+  && ok "e2e: a version older than the one in place is installed, and said" || no "e2e: an older version came back without a word: $(ixout | grep -i version)"
+if [ "$(uname -s)" != Linux ]; then
+  ixout | grep -qF "gbrain-lint: you took it off, left so (to put it back: $(printf %q "$KIT/install.sh") --agents claude)" \
+    && [ -z "$(ls "$IX/home/Library/LaunchAgents/"*.gbrain-lint.plist 2>/dev/null)" ] && [ "$(ixcalls | grep -c '^launchctl bootstrap ')" = 2 ] \
+    && ok "e2e mac: a launchd job the person deleted stays so, and that is said" || no "e2e mac: a deleted launchd job came back: $(ixout | grep gbrain-lint)"
+fi
 [ "$rc" = 0 ] && ixout | grep -qxF "  ✓ AI agents: Claude Code, as chosen before ($IX/home/.brain-in-a-box/agents.json)" \
   && ixtree | grep '^\.brain-in-a-box/agents.json ' | cmp -s - <(grep '^\.brain-in-a-box/agents.json ' "$IX/tree-claude") \
   && ok "e2e: a re-run keeps agents.json as it was and says so" || no "e2e: re-run lost or rewrote the choice: $(ixout | grep 'AI agents')"
 
-# Refused before anything is installed: Codex (closed on every system), an unknown name, a
-# preferred agent not chosen, an agents.json the kit cannot read. The option wins over the variable.
+# Run by the app, from its own copy of the kit, over an older kit's block: it puts settings.json and CLAUDE.md
+# back, and calls the install failed, when anything but hooks and a new block came in.
+ixhome; mkdir -p "$IX/home/.brain-in-a-box" "$IX/home/.claude"; cp -R "$KIT" "$IX/home/.brain-in-a-box/src"
+{ echo '<!-- brain-in-a-box -->'; cat "$REPO/engine/tests/fixtures/claude-md/2026-10.txt"; } > "$IX/home/.claude/CLAUDE.md"
+cp "$IX/home/.claude/CLAUDE.md" "$IX/ref"; ixrun "$IX/home/.brain-in-a-box/src"; rc=$?
+[ "$rc" = 0 ] && cmp -s "$IX/ref" "$IX/home/.claude/CLAUDE.md" \
+  && [ "$(python3 -c 'import json, sys; print(*json.load(open(sys.argv[1], encoding="utf-8")))' "$IX/home/.claude/settings.json")" = hooks ] \
+  && ok "e2e: run by the app: hooks added to settings.json and nothing else, an older kit's block left as it is" \
+  || no "e2e: run by the app, settings.json or CLAUDE.md is not as it accepts them (rc $rc): $(tail -3 "$IX/out")"
+
+# Asked what it does, or which version it is, install.sh installs nothing.
 ixhome; ixtree > "$IX/tree-empty"
+bad=""
+for o in --help -h --version; do
+  ixhome; ixrun "$KIT" "$o"; rc=$?
+  case "$o" in --version) want="brain-in-a-box $(cat "$KIT/VERSION")" ;; *) want="  --harness <list> " ;; esac
+  { [ "$rc" = 0 ] && grep -qF -- "$want" "$IX/out" && ixtree | cmp -s - "$IX/tree-empty" && [ -z "$(ixcalls)" ]; } || bad="$bad $o(rc $rc)"
+done
+[ -z "$bad" ] && ok "e2e: --help and --version answer, and install nothing" || no "e2e: a question to install.sh installs, or has no answer:$bad"
+
+# Refused before anything is installed: Codex (closed on every system), an unknown name, a
+# preferred agent not chosen, an option it does not know or without its value, an agents.json the
+# kit cannot read. The option wins over the variable.
 bad=""
 while IFS='|' read -r envs args want; do
   ixhome; read -r -a IXENV <<< "$envs"; read -r -a a <<< "$args"
@@ -1742,8 +1844,11 @@ BIAB_AGENTS=claude,codex BIAB_PREFERE=codex||Codex is coming soon on this system
 BIAB_AGENTS=claude|--agents codex|Codex is coming soon on this system
 |--agents gemini|--agents takes claude, codex or claude,codex
 |--prefere codex|names an agent that is not chosen
+|--uninstall|--uninstall is not an option of ./install.sh: nothing was installed
+|--agents|--agents needs a value: nothing was installed
+|--harness --with-gstack|--harness needs a value: nothing was installed
 CASES
-[ -z "$bad" ] && ok "e2e: Codex (option or BIAB_AGENTS), an unknown name, a preferred agent not chosen: refused, said, nothing installed" \
+[ -z "$bad" ] && ok "e2e: Codex (option or BIAB_AGENTS), an unknown name or option, a value left out, a preferred agent not chosen: refused, said, nothing installed" \
   || no "e2e: a refused choice went on or changed the home:$bad"
 ixhome; mkdir -p "$IX/home/.brain-in-a-box"; printf '{"agents": ' > "$IX/home/.brain-in-a-box/agents.json"
 ixtree > "$IX/tree-broken"; ixrun "$KIT"; rc=$?
@@ -1855,22 +1960,24 @@ ixrun "$IX/kit-codex" --agents codex; rc=$?
 
 # Claude alone with a Codex of the user's own: nothing of ~/.codex read into the output, nothing written there,
 # even when its hooks.json names one of the kit's hooks (wired by hand): only a Codex the kit wired is
-# told it is not chosen any more.
+# told it is not chosen any more. Closed, it is said to be seen and not wired, and that is all.
 ixhome; mkdir -p "$IX/home/.codex/sessions/2026/10/16" "$IX/home/.agents"
 printf 'model = "gpt-x"\n[hooks]\n' > "$IX/home/.codex/config.toml"; printf 'Mine.\n' > "$IX/home/.codex/AGENTS.md"
 printf '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "/x/mine.sh"}, {"type": "command", "command": "%s/.claude/hooks/brain/session-logger.py"}]}]}}\n' \
   "$IX/home" > "$IX/home/.codex/hooks.json"
 printf '{}\n' > "$IX/home/.codex/sessions/2026/10/16/rollout-x.jsonl"
 ixtree | grep -E '^\.(codex|agents)/' > "$IX/codex-mine"
+printf '▶ Your brain in the other agents found here\n  ⚠ Codex: seen here, not wired: the kit cannot do it yet\n' > "$IX/codex-seen"
 bad=""
 for kit in "$KIT" "$IX/kit-codex"; do
   ixrun "$kit"; rc=$?
-  ixtree | grep -E '^\.(codex|agents)/' | cmp -s - "$IX/codex-mine" && [ "$rc" = 0 ] && ixout | sed "s#$IX/kit-codex#$IX/kit#g" | cmp -s - "$IX/out-default" \
+  added "$IX/out-default" <(ixout | sed "s#$IX/kit-codex#$IX/kit#g") | cmp -s - "$([ "$kit" = "$KIT" ] && echo "$IX/codex-seen" || echo /dev/null)" || bad="$bad said-$(basename "$kit")"
+  ixtree | grep -E '^\.(codex|agents)/' | cmp -s - "$IX/codex-mine" && [ "$rc" = 0 ] && [ -z "$(gone "$IX/out-default" <(ixout | sed "s#$IX/kit-codex#$IX/kit#g"))" ] \
     && [ ! -e "$IX/home/.agents/skills" ] && [ ! -e "$IX/home/.brain-in-a-box/codex-hooks-poses.json" ] || bad="$bad $(basename "$kit")"
   rm -rf "$IX/home/.brain-in-a-box" "$IX/home/.claude" "$IX/home/Documents" "$IX/home/Library" "$IX/home/.local" "$IX/home/.config" \
          "$IX/calls" "$IX/crontab"
 done
-[ -z "$bad" ] && ok "e2e: Claude alone, a Codex of the user's own beside it (closed or open): ~/.codex untouched, the output the default's" \
+[ -z "$bad" ] && ok "e2e: Claude alone, a Codex of the user's own beside it (closed or open): ~/.codex untouched, the output the default's, but the line saying it is not wired where it is closed" \
   || no "e2e: Claude alone touched the user's own Codex:$bad"
 
 # Claude alone, install.sh says and does what master's does: master's, then this one's, each in a new
@@ -1882,17 +1989,23 @@ done
 # install as it found it; ~/.codex untouched, no ~/.agents. What the change adds (a source, a launcher,
 # a skill master has not) is the one more thing: the lines that name it, its files, the skills'
 # manifest; each of those lines must be there. A skill master has too and this change edits: its
-# files differ, and the skills' manifest. Master is origin/master, which test.yml fetches;
+# files differ, and the skills' manifest. kit.json names the copy that ran. Master is origin/master, which test.yml fetches;
 # .github/ci/same-as-master.ps1 is install.ps1's.
 MK="$IX/master-kit"; rm -rf "$MK"; mkdir -p "$MK"
 if git -C "$REPO" rev-parse -q --verify origin/master >/dev/null 2>&1 \
-   && git -C "$REPO" archive origin/master install.sh engine skills vault-skeleton onboarding | tar -x -C "$MK"; then
+   && git -C "$REPO" archive origin/master | tar -x -C "$MK"; then
   cp "$KIT/test-hooks.sh" "$MK/test-hooks.sh"
   # The sources install.sh copies into the home, by name, that differ from master's.
   changed=$(git -C "$REPO" diff --name-only origin/master -- engine/hooks engine/bin engine/nightly engine/search | sed 's#.*/##' | sort -u)
   # The vault's skeleton and the global CLAUDE.md's template, where a new home has them.
   skel=$(git -C "$REPO" diff --name-only origin/master -- vault-skeleton engine/CLAUDE.global.template.md \
     | sed -e 's#^vault-skeleton/#Documents/Brain/#' -e 's#^engine/CLAUDE\.global\.template\.md$#.claude/CLAUDE.md#')
+  [ -e "$MK/engine/claude/wire.py" ] || skel=$(printf '%s\n.claude/CLAUDE.md\n' "$skel")   # the block's end marker, until master writes it
+  grep -qs shlex "$MK/engine/claude/wire.py" || skel=$(printf '%s\n.claude/settings.json\n' "$skel")   # its hooks' matcher, until then
+  # What the night runs for the agents that come later: what differs, and all of it until master copies it.
+  night=$(git -C "$REPO" diff --name-only origin/master -- engine/harness engine/CLAUDE.global.template.md)
+  grep -q 'HOOKS/harness' "$MK/install.sh" || night=$(git -C "$REPO" ls-files engine/harness engine/CLAUDE.global.template.md)
+  skel=$(printf '%s\n' "$skel" "$(printf '%s\n' "$night" | sed 's#^engine/#.claude/hooks/brain/#')")
   # What it adds: the line install.sh prints for each new copy, install_skills.py's for a new skill.
   added=$(git -C "$REPO" diff --diff-filter=A --name-only origin/master -- engine/hooks engine/bin skills)
   added_skills=$(printf '%s\n' "$added" | sed -nE 's#^skills/([^/]+)/SKILL\.md$#\1#p' | sort -u)
@@ -1903,15 +2016,19 @@ if git -C "$REPO" rev-parse -q --verify origin/master >/dev/null 2>&1 \
     printf '^  ✓ %s( → .*)?$\n' "$(smesc "$n")" >> "$IX/sm-added"
   done
   for n in $added_skills; do printf '^  (installed|up to date) +%s$\n' "$(smesc "$n")" >> "$IX/sm-added"; done
-  # The proof's lines, until master has them.
-  if ! grep -q 'bin/brain-verify' "$MK/install.sh"; then
-    printf '^▶ Proof — the memory answers a question$\n' >> "$IX/sm-added"
-    printf '^  (✓ the memory answers:|⚠ (the search |no page |no vault |gbq )).*$\n' >> "$IX/sm-added"
-    printf '^⚠ But the memory does not answer yet: .*$\n^  [^ ]*/brain-verify ".*"$\n^  Why: .*$\n' >> "$IX/sm-added"
-  fi
+  # The night's copies, and the user's Codex seen but not wired, until master says them.
+  grep -q 'HOOKS/harness' "$MK/install.sh" || printf '^  ✓ (harness/.*|CLAUDE\\.global\\.template\\.md)$\n' >> "$IX/sm-added"
+  grep -q PAS_ENCORE "$MK/engine/hooks/_agents.py" || sed 's/^/^/; s/$/$/' "$IX/codex-seen" >> "$IX/sm-added"
+  # What Claude Code may read without asking, until master gives it.
+  grep -qs '"reads"' "$MK/engine/claude/wire.py" || printf '^  ✓ Claude Code reads and searches your notes without asking.*$\n' >> "$IX/sm-added"
   smmine(){ if [ -s "$IX/sm-added" ]; then grep -Ev -f "$IX/sm-added" "$1"; else cat "$1"; fi; }
-  # The kits' folders, and mktemp's names (install.sh hands crontab a file of its own).
-  smnorm(){ sed -E -e "s#$MK#<kit>#g" -e "s#$KIT#<kit>#g" -e 's#/tmp\.[A-Za-z0-9]{6,}/#/tmp.<x>/#g'; }
+  # The kits' folders, and mktemp's names (install.sh hands crontab a file of its own). Then the end over a
+  # memory that does not answer, and how to open Obsidian: said otherwise, until master says them so.
+  smnorm(){ sed -E -e "s#$MK#<kit>#g" -e "s#$KIT#<kit>#g" -e 's#/tmp\.[A-Za-z0-9]{6,}/#/tmp.<x>/#g' -e 's#\.bak-[0-9]{8}-[0-9]{6}#.bak-<date>#g' \
+    -e '/^✅ brain-in-a-box installed\.$/d' -e 's/^⚠ (But|brain-in-a-box installed, but) the memory/⚠ the memory/' \
+    -e 's/^  open it( →|: your brain is there\. If not:) "Open/  open it: "Open/'; }
+  # Until master knows its hooks in a group with a matcher, its run between the two adds them again, and each keeps the file it found.
+  smtree(){ if grep -qs shlex "$MK/engine/claude/wire.py"; then cat "$1"; else grep -v '^\.claude/settings\.json\.bak-' "$1"; fi; }
   smrun(){ local name="$1" kit="$2" log="$IX/home/.brain-in-a-box/install.log" from; shift 2
     from=$(( $( [ -f "$log" ] && wc -c < "$log" || echo 0) + 1 ))
     rm -f "$IX/calls"; ixrun "$kit" "$@"; echo "$?" > "$IX/sm-$name.rc"
@@ -1941,7 +2058,7 @@ if git -C "$REPO" rev-parse -q --verify origin/master >/dev/null 2>&1 \
       done < "$IX/sm-added"
     done
     [ -s "$IX/sm-b.log" ] || bad="$bad $choice:no-command-in-install.log"
-    cmp -s "$IX/sm-b.tree" "$IX/sm-b2.tree" || bad="$bad $choice:re-run-changed-the-install"
+    cmp -s <(smtree "$IX/sm-b.tree") <(smtree "$IX/sm-b2.tree") || bad="$bad $choice:re-run-changed-the-install"
     # A tree's line: the path (a note's name may hold a space), its mode, its hash.
     apart=$(diff "$IX/sm-m.tree" "$IX/sm-b.tree" | sed -n 's/^[<>] \(.*\) [^ ]* [^ ]*$/\1/p' | sort -u)
     want=$(sed -E 's/ [^ ]+ [^ ]+$//' "$IX/sm-b.tree" | while IFS= read -r f; do
@@ -1952,6 +2069,7 @@ if git -C "$REPO" rev-parse -q --verify origin/master >/dev/null 2>&1 \
     done)
     [ -n "$want" ] && want=$(printf '%s\n.brain-in-a-box/installed.json\n' "$want" | sort -u)
     [ -n "$added_skills$edited_skills" ] && want=$(printf '%s\n.brain-in-a-box/skills.json\n' "$want" | sort -u)
+    want=$(printf '%s\n.brain-in-a-box/kit.json\n' "$want" | sed '/^$/d' | sort -u)
     [ "$apart" = "$want" ] || bad="$bad $choice:files[$(echo $apart)]not[$(echo $want)]"
     ixtree | grep -E '^\.(codex|agents)/' | cmp -s - "$IX/sm-codex" || bad="$bad $choice:user-codex"
   done

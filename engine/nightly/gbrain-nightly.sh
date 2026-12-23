@@ -5,7 +5,8 @@
 # both shells. Absolute paths on purpose: the scheduler starts without the user shell PATH.
 #
 # Steps: stale-lock recovery → self-update GBrain → night check of the vault
-# (controle.py) → commit + push personal vault → sync personal
+# (controle.py), after the brain given to an agent that came since (harness/wire.py)
+# → commit + push personal vault → sync personal
 # (gbrain-sync-vault.py) → [if company vault present: git pull + sync 'company'
 # source] → dream cycle.
 
@@ -85,6 +86,12 @@ fi
 # flag (see install.sh — without it every skeleton dir is outside gbrain's
 # entity-dir whitelist and wikilinks are silently dropped: empty graph).
 "$GBRAIN" config set link_resolution.global_basename true >> "$LOG" 2>&1
+
+# An agent installed after the kit gets the brain too, unless the person left it out. Before the
+# night check, which says so in the morning.
+if [ -f "$HERE/harness/wire.py" ]; then
+    python3 -I "$HERE/harness/wire.py" "$HERE" new >> "$LOG" 2>&1
+fi
 
 # 0quater. Night check of the vault: commits the day's notes, fixes what is safe
 # (one commit per fix, each one undoable) and writes Profile/controle.md; the

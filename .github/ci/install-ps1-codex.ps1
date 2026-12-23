@@ -1,7 +1,8 @@
 # install.ps1's Codex functions (its block "# >>> codex") against stand-ins, as test-hooks.sh, section
 # 15bis, runs install.sh's: Codex's installer (the pinned one only, with the right environment),
 # hooks.json and its approval in config.toml, the global AGENTS.md, no gbq rule, the vault's
-# AGENTS.md, the question. What they write, what they say, that nothing of the user's is lost.
+# AGENTS.md, the question. What they write, what they say, that nothing of the user's is lost. Then
+# what the person changed between two runs: a file of the kit, a task, a settings.json that does not parse.
 # Under pwsh on macOS and Linux, and on Windows (where the stand-in codex.exe is compiled). The real
 # Codex runs them in test.yml: the Windows job (install.ps1 whole) and codex-mock (Windows).
 #   pwsh -NoProfile -File .github/ci/install-ps1-codex.ps1
@@ -332,6 +333,45 @@ try {
     New-Home $open; $Interactive = $true; $Answers = @("o"); $env:BIAB_AGENTS = "claude"; $null = Said { Ask-Agents }; if ($Asked.Count) { $bad += "BIAB_AGENTS" }
     New-Home $open; $Interactive = $true; $Answers = @("o"); $Agents = "claude"; $null = Said { Ask-Agents }; if ($Asked.Count) { $bad += "-Agents" }
     Check ($bad.Count -eq 0) "codex question: never asked where Codex is closed, without a console, over an install from before, an agents.json or a choice given: $bad"
+
+    # A file of the kit: its new version is put in place, and a copy is kept only of what the person had changed.
+    New-Home; $f = Join-Path $HOOKS "x.py"; $ascii = [Text.Encoding]::ASCII
+    Place-File $f $ascii.GetBytes("one"); Place-File $f $ascii.GetBytes("two")
+    $quiet = $BackedUp.Count -eq 0 -and -not (Test-Path -LiteralPath $BACKUP)
+    [IO.File]::WriteAllText($f, "mine"); Place-File $f $ascii.GetBytes("three")
+    Check ($quiet -and (Read-Text $f) -eq "three" -and "$BackedUp" -eq $f -and (Read-Text (Join-Path $BACKUP (Join-Path "brain" "x.py"))) -eq "mine") `
+          "files: the kit's own replaced without a copy, one the person had changed copied first"
+
+    # A task deleted, or disabled, since the last run.
+    function Get-ScheduledTask { [CmdletBinding()] param($TaskName) if ($script:Tasks.Contains($TaskName)) { [pscustomobject]@{ State = $script:Tasks[$TaskName] } } }
+    function Register-ScheduledTask { [CmdletBinding()] param($TaskName, $Action, $Trigger, $Settings, $Principal, $User, [switch]$Force) $script:Tasks[$TaskName] = "Ready" }
+    function New-ScheduledTaskAction { [CmdletBinding()] param($Execute, $Argument) }
+    function New-ScheduledTaskSettingsSet { [CmdletBinding()] param([switch]$StartWhenAvailable, [switch]$AllowStartIfOnBatteries, [switch]$DontStopIfGoingOnBatteries, $ExecutionTimeLimit) }
+    function New-ScheduledTaskPrincipal { [CmdletBinding()] param($UserId, $LogonType, $RunLevel) }
+    New-Home; $Tasks = @{}; $agentsArg = ""; $ChosenAgents = "claude"; $bad = @()
+    $null = Said { Register-BrainTask "BrainNightly" "x" "y" $null }
+    if ($Tasks["BrainNightly"] -ne "Ready") { $bad += "first" }
+    foreach ($off in "", "Disabled") {
+        if ($off) { $Tasks["BrainNightly"] = $off } else { $Tasks.Remove("BrainNightly") }
+        $out = Said { Register-BrainTask "BrainNightly" "x" "y" $null }
+        if ($Tasks["BrainNightly"] -eq "Ready" -or $out -notmatch "BrainNightly : tu l'as retiree, laissee ainsi \(pour la remettre : \`$env:BIAB_AGENTS='claude'; irm https://\S+/install\.ps1 \| iex\)") { $bad += "off:$off" }
+    }
+    $agentsArg = "claude"; $null = Said { Register-BrainTask "BrainNightly" "x" "y" $null }
+    if ($Tasks["BrainNightly"] -ne "Ready") { $bad += "named" }
+    Check ($bad.Count -eq 0) "tasks: one the person deleted or disabled is left so, and that is said; naming the agents puts it back: $bad"
+
+    # A settings.json that does not parse: nothing else changes in ~\.claude.
+    $ps1 = Read-Text (Join-Path $Kit "install.ps1"); $at = $ps1.LastIndexOf('if ($WithClaude) {', $ps1.IndexOf('# 5. settings.json'))
+    $claudeSteps = [scriptblock]::Create($ps1.Substring($at, $ps1.IndexOf('# 6ter. Codex') - $at))
+    $WithClaude = $true; $ClaudeBefore = ""; $bad = @()
+    foreach ($text in "{}", '{"hooks": ') {
+        New-Home; $set = Join-Path $H (Join-Path ".claude" "settings.json"); $md = Join-Path $H (Join-Path ".claude" "CLAUDE.md")
+        [IO.File]::WriteAllText($set, $text); $out = Said { . $claudeSteps }
+        $all = $out -match "CLAUDE\.md global" -and $out -match "Skills Claude Code" -and (Test-Path -LiteralPath $md)
+        $none = $out -match "NON cables" -and $out -notmatch "CLAUDE\.md global|Skills Claude Code" -and -not (Test-Path -LiteralPath $md) -and (Read-Text $set) -eq $text
+        if (-not $(if ($text -eq "{}") { $all } else { $none })) { $bad += $text }
+    }
+    Check ($bad.Count -eq 0) "settings.json: one that does not parse is left alone, and so are CLAUDE.md and the skills: $bad"
 } finally {
     foreach ($n in $saved.Keys) { if ($null -eq $saved[$n]) { Remove-Item "Env:$n" -ErrorAction SilentlyContinue } else { Set-Item "Env:$n" $saved[$n] } }
     Remove-Item -LiteralPath $T -Recurse -Force -ErrorAction SilentlyContinue

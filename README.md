@@ -1,8 +1,8 @@
 # brain-in-a-box
 
-A **personal second brain** for Claude Code — and a **shared memory layer for mixed AI + human teams**. One command to install. Markdown vault (browsable in Obsidian) + auto-capture hooks + semantic memory (GBrain). Composes with any agent stack: [gstack](https://github.com/garrytan/gstack), [openclaw](https://github.com/openclaw/openclaw), [Hermes](https://github.com/NousResearch/HermesAgent), or plain Claude Code — they all read and write the same vault.
+A **personal second brain** for Claude Code — and a **shared memory layer for mixed AI + human teams**. One command to install. Markdown vault (browsable in Obsidian) + auto-capture hooks + semantic memory (GBrain). Composes with any agent stack: [gstack](https://github.com/garrytan/gstack), [openclaw](https://github.com/openclaw/openclaw), [Hermes](https://github.com/NousResearch/hermes-agent), or plain Claude Code — they all read and write the same vault.
 
-Everyone gets the **same engine**, with **their own data** — everything stays **local on their machine**.
+Everyone gets the **same engine**, with **their own data**: plain files on their own computer. What leaves it is listed under [Security / privacy](#security--privacy).
 
 ## What's inside
 
@@ -15,25 +15,28 @@ Everyone gets the **same engine**, with **their own data** — everything stays 
 | **Nightly** (launchd 04:00; Linux: a systemd user timer, else cron) | update GBrain → night check → commit vault → sync → dream cycle (dedup, facts, consolidation). Windows (Task Scheduler 04:00, catches up when the PC wakes): update GBrain → night check → commit vault → sync → embed |
 | **GBrain updates** (in the nightly) | the newest release this machine has known for at least 7 days: never master, never lower, with the exact Bun gbrain's release uses (checksum verified). Code, Bun, config and brain are snapshotted first; if `gbrain doctor` fails after the switch, all of it is restored. A new install starts at the release CI tests (`engine/gbrain-pin.json`) |
 | **Night check** (in the nightly, `/controle`) | Fixes what is safe by itself, one git commit per fix: masks passwords and keys written in clear (the value stays in a local quarantine, outside the vault, never pushed, 30 days or as long as its mask is in a note), puts a warning above commands that erase things, removes hidden characters, moves `memory.md` entries older than 15 days to `Profile/Archive/`, sets aside duplicate or pasted lessons, deletes exact copies (frontmatter included) and empty notes (no text, title or property of yours), repairs broken frontmatter. With Claude Code logged in, Claude (no tools, masked excerpts) also points out contradictions and replaced decisions; the script checks its quotes and writes the warnings. The rest is listed in `Profile/controle.md`. A vault without git, or in the middle of a merge or rebase, is left untouched |
-| **Session start** (SessionStart) | one line on what the night check did, or on a job that stopped (no check for 48 h, no update check for 72 h). Then, in every session wherever it starts (again after `/clear` and a compaction): where the brain is, the language to speak (a fixed name: `soul.md`'s, else the computer's) and your latest lessons from `lessons.md`, each one cleaned, framed as notes not orders, under 9,000 characters in all. If no GBrain update check succeeded for 36 h (machine off at 04:00), one starts in the background |
+| **Session start** (SessionStart) | one line on what the night check did, or on a job that stopped (no check for 48 h, no update check for 72 h), and a sentence when a new version of the kit is out. Then, in every session wherever it starts (again after `/clear` and a compaction): where the brain is, the language to speak (a fixed name: `soul.md`'s, else the computer's) and your latest lessons from `lessons.md`, each one cleaned, framed as notes not orders, under 9,000 characters in all. If no GBrain update check succeeded for 36 h (machine off at 04:00), one starts in the background |
 | **Reflection** (launchd or systemd/cron 12:00 + 23:00) | LLM summary of the day's sessions and your git commits → `Journal/` + the day's entry in `memory.md` (the night check archives entries older than 15 days). Claude answers with no tool; the script writes. Secrets masked before sending; a failing run pins a warning in `memory.md`. On Sonnet (a Pro plan's limits); the evenings missed (computer off at 23:00) are caught up at the next run, 3 days back at most; the journal in your language. An older day: `daily-reflection.py --day YYYY-MM-DD` (`--dry-run` to preview) |
 | **Weekly lint** (launchd or systemd/cron Monday 08:00) | Verifies the whole pipeline (doctor, lint, orphans, nightly freshness) → 🟢/🟠/🔴 verdict pinned in `memory.md` + report in `Profile/lint.md` |
 
-It all runs inside Claude Code (terminal/IDE). No bot, no server, no shared cloud.
+It runs on your computer, in the agents you already use and in jobs at set hours. No bot, no server, no shared cloud.
 
 ## Install (per person)
 
 ### The Brain, one command
 
-macOS and Linux: from this repository, `./install.sh`. Windows: the line below. It installs the vault,
-Obsidian, GBrain, the nightly, and the hooks of Claude Code, then:
+macOS and Linux: from this repository, `./install.sh` (`--help` lists its options). Windows: the line below.
+It installs the vault, Obsidian, GBrain, the nightly, and the hooks of Claude Code, then:
 
+- **your brain is added to Obsidian's list of vaults**, never while Obsidian is running. A new Obsidian opens on
+  it; one that has vaults already still opens on yours. A brain you take off that list stays off.
 - **the other agents found on the machine get the same brain**: Hermes, OpenCode, Gemini CLI and
   Antigravity. Each one receives, at the start of a session, where the brain is and your latest lessons;
   what you correct goes to `lessons.md` and the session to `Journal/`. Their own settings are kept (a copy
   is made before a file is changed), and nothing is added to an agent that is not there. Orca runs these
   agents: it has nothing of its own to wire. `--harness none` wires none of them, `--harness hermes,gemini`
-  only those (Windows: `-Harness`; both: `BIAB_HARNESS`). Codex is not open yet.
+  only those (Windows: `-Harness`; both: `BIAB_HARNESS`); an agent that already gets your brain keeps it, and
+  the installer says how to take it out. Codex is not open yet.
 - **the memory is asked a real question**, and the page that answers it must come back. When it does not,
   the installer's last lines say so, with the reason and the command to run again: `brain-verify`. It also
   says how much of the vault can be found by meaning.
@@ -60,7 +63,7 @@ GBrain starts at the release the Windows CI tests (`engine/gbrain-pin.json`), th
 Requirements: [Claude Code](https://code.claude.com/docs/en/setup). Optional: a [Voyage AI](https://dashboard.voyageai.com) key, so your brain finds notes by meaning, not just keywords. Voyage asks for a card (without one it allows 3 requests a minute); 200M tokens are free and a personal brain uses well under 1% of that.
 
 ```bash
-git clone <URL_OF_THIS_REPO> brain-in-a-box
+git clone https://github.com/BrainInBox/brain-in-a-box.git
 cd brain-in-a-box
 ./install.sh        # offers to add a Voyage key (Enter skips), installs everything, overwrites nothing
 ```
@@ -72,7 +75,7 @@ cd ~/Documents/Brain && claude
 # "Read <path-to-brain-in-a-box>/onboarding/ONBOARDING.md and run it to personalize me."
 ```
 
-`install.sh` also installs **Obsidian** (if you don't have it) so you can browse your brain visually — open it and "Open folder as vault" → `~/Documents/Brain`.
+`install.sh` also installs **Obsidian** (if you don't have it) so you can browse your brain visually: open it, your brain is there. If not, "Open folder as vault" → `~/Documents/Brain`.
 
 **Verify your install** any time (safe, runs in a throwaway temp dir — never touches your real brain):
 ```bash
@@ -81,11 +84,11 @@ cd ~/Documents/Brain && claude
 
 ### Linux (Debian, Ubuntu)
 
-Tested on **Ubuntu 24.04** x86-64 (CI and the nightly field tests). Expected to work on Debian 12+, Ubuntu 22.04+ and their derivatives (Mint, Pop!_OS), x86-64 or arm64, WSL 2 included. A fresh Ubuntu desktop has no git or curl:
+Tested on **Ubuntu 24.04** x86-64 (CI and the nightly field tests). Expected to work on Debian 12+, Ubuntu 22.04+ and their derivatives (Mint, Pop!_OS), x86-64 or arm64, WSL 2 included. A fresh Ubuntu desktop has no git or curl, and Bun's installer needs unzip:
 
 ```bash
-sudo apt install -y git curl
-git clone <URL_OF_THIS_REPO> brain-in-a-box
+sudo apt install -y git curl unzip
+git clone https://github.com/BrainInBox/brain-in-a-box.git
 cd brain-in-a-box
 ./install.sh        # as yourself, not with sudo: everything goes in your home folder
 ```
@@ -116,7 +119,7 @@ In team mode, all of these federate with the company vault (`BrainCo/`) — your
 
 ## Team mode (company)
 
-Beyond the personal brain, a team can share a **company brain** (decisions, projects, clients, processes, "who does what") — each member still keeps their personal brain. Architecture: the company brain is a **private Git repo**, added as a 2nd GBrain source (`company`) on each member's machine, **git-pulled nightly**. No server, 100% local per member.
+Beyond the personal brain, a team can share a **company brain** (decisions, projects, clients, processes, "who does what") — each member still keeps their personal brain. Architecture: the company brain is a **private Git repo**, added as a 2nd GBrain source (`company`) on each member's machine, **git-pulled nightly**. Nothing else to host: each member has a full copy, the shared one is on your git host.
 
 **Admin (once)**:
 ```bash
@@ -127,7 +130,7 @@ gh repo create <org>/brain-company --private --source=. --push
 
 **Each member**:
 ```bash
-git clone <REPO_URL> brain-in-a-box && cd brain-in-a-box
+git clone https://github.com/BrainInBox/brain-in-a-box.git && cd brain-in-a-box
 ./install.sh --company https://github.com/<org>/brain-company
 ```
 They then have their personal brain **+** the `company` source (federated → found by `gbq query`, or targeted via `--source company`).
@@ -169,7 +172,14 @@ Read [PHILOSOPHY.md](PHILOSOPHY.md): nine habits that turn Claude from an adviso
 | Personal life | "fix this for me", a screenshot of what's broken, dictation |
 
 ## Security / privacy
-- Everything is **local**: your vault, your index, your key. Nothing goes to a third party (except, with a Voyage key, the text sent to Voyage AI to compute embeddings: in the Voyage dashboard, set Organization → Terms of Service to "Opted Out" so it is not used for training). Installs from before 0.3 keep ZeroEntropy.
+- **Your vault, your index and your key are files on your computer.** What leaves it:
+  - to the company behind each of your agents, what that agent reads: where your brain is and your latest lessons at the start of a conversation, then the notes it opens;
+  - to Claude, the day's conversations, your git commits and excerpts of your notes, for the journal and the night check. The passwords and keys the kit recognises are masked first;
+  - to Voyage AI, with a Voyage key, the text of your notes and of your searches, to compute embeddings: in its dashboard, set Organization → Terms of Service to "Opted Out" so it is not used for training. Installs from before 0.3 keep ZeroEntropy;
+  - to the git `origin` of your vault, if you give it one, your notes.
+
+  Nothing goes to the authors of this project: the kit only asks GitHub which versions are out.
+- **Claude Code reads and searches your notes without asking**, from any folder: the installer gives it that right in `~/.claude/settings.json`. Reading only: before it writes a note, it asks, and shows you the text. To take the right back, `/permissions` in Claude Code; it stays off until `./install.sh --agents claude`. Installed with the app, it comes with the next update.
 - Never a secret in the vault. The global `CLAUDE.md` directives tell your agents so, and the night check masks the passwords and keys it recognises before your notes are committed. One that was already committed stays in git history, and wherever the vault was pushed: the report tells you to change it. Keep secrets in your password manager or Keychain and write down where they live, never the value.
 - The night check never pushes, never rewrites git history, never follows a link out of the vault, and never lets Claude write: Claude only points at quotes, the script checks them and writes fixed sentences.
 - The reflection and the night check call Claude only through your claude.ai subscription, never an API key (it would be billed). On a machine without a browser (a server, a VM), run `claude setup-token` and save the token it prints, alone on its line, in `~/.brain-in-a-box/claude-oauth-token`, readable by you only (`chmod 600`). It counts as your subscription: they read it when they ask Claude and give it to Claude alone, never to the other steps of the night (gbrain included) nor to a log. Do not put it in the scheduled jobs' environment: `launchctl setenv` would hand it to every program of your session.
@@ -180,22 +190,29 @@ PRs welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow (the `mast
 
 ## Updating & undo
 
-Update: on Windows, run the install line again; a hook, `gbq` or search script that differs from the new version (one you adapted) is copied to `~\.brain-in-a-box\backups\<date>\` before being replaced, `settings.json` to `settings.json.bak-<date>`, and the installer lists them. On macOS and Linux (a file you changed, a timer or cron line included, is kept; the new version waits in `~/.brain-in-a-box/pending`):
+When a new version is out, your agent says so in one sentence and offers to install it. Say yes, or run it yourself, on any system:
 ```bash
-cd brain-in-a-box && git pull && ./install.sh   # idempotent, re-applies without breaking
+~/.local/bin/brain-update   # Windows: brain-update
 ```
+It installs that version with the usual installer (a few minutes), asks your memory a real question and says how it went in one line. If it fails, it says so, and whether your memory still answers.
+
+- **Never without your yes.** Once a day at most, the kit reads the version tags of this repository on GitHub; nothing is downloaded before you agree.
+- **What you changed is kept.** macOS and Linux: a file you changed, a timer or cron line included, stays, and the new version waits in `~/.brain-in-a-box/pending`. Windows: it is copied to `~\.brain-in-a-box\backups\<date>\` before being replaced. Either way the installer lists them.
+- **What you took out stays out**: a hook in `settings.json`, a skill, the block in `CLAUDE.md`, a job of the night. The installer names each one, with the command that puts it back. With none of the kit's hooks left, it takes itself for a first install, and puts everything back.
+
+Installed before 0.3? Update once by hand, the next ones are offered: `cd brain-in-a-box && git pull && ./install.sh`; on Windows, the install line again.
 
 Undo any part. Your vault (`Documents/Brain`) is never touched by these:
 
 | What | macOS (Linux: the same, except where said) | Windows (PowerShell) |
 |---|---|---|
-| The other agents | `hermes plugins disable brain-in-a-box`; `rm ~/.config/opencode/plugins/brain-in-a-box.js`; the `brain-in-a-box` entries in `~/.gemini/settings.json` and `~/.gemini/config/hooks.json`. The installer does not put back what you removed | the same files, under your profile |
+| The other agents | Hermes: `hermes plugins disable brain-in-a-box`. OpenCode: `rm ~/.config/opencode/plugins/brain-in-a-box.js`. Gemini CLI and Antigravity: delete the `brain-in-a-box` entries in `~/.gemini/settings.json` and `~/.gemini/config/hooks.json`. Then, so that they stop reading your notes, delete the block from `<!-- brain-in-a-box -->` to `<!-- /brain-in-a-box -->` in `~/.gemini/GEMINI.md` (Gemini CLI and Antigravity both read it) and in `~/.config/opencode/AGENTS.md` if you have one (without it, OpenCode reads `~/.claude/CLAUDE.md`, as Claude Code does). The installer does not put back what you removed | the same files, under your profile |
 | Hooks | `rm -rf ~/.claude/hooks/brain`, then remove their entries in `~/.claude/settings.json` | `Remove-Item -Recurse ~\.claude\hooks\brain`, same for `settings.json` |
 | One skill | `rm -rf ~/.claude/skills/<name>` | `Remove-Item -Recurse ~\.claude\skills\<name>` |
-| Scheduled jobs | `launchctl bootout gui/$(id -u)/com.$USER.gbrain-nightly` (same for `brain-reflection`, `gbrain-lint`). Linux: `systemctl --user disable --now gbrain-nightly.timer brain-reflection.timer gbrain-lint.timer`, or `crontab -e` and delete the `brain-in-a-box` block | `Unregister-ScheduledTask BrainNightly, BrainReflection -Confirm:$false` |
+| Scheduled jobs | `launchctl bootout gui/$(id -u)/com.$USER.gbrain-nightly; rm ~/Library/LaunchAgents/com.$USER.gbrain-nightly.plist` (same for `brain-reflection`, `gbrain-lint`). Linux: `systemctl --user disable --now gbrain-nightly.timer brain-reflection.timer gbrain-lint.timer`, or `crontab -e` and a `#` before each line of the `brain-in-a-box` block (deleted, it is written again by the next install) | `Unregister-ScheduledTask BrainNightly, BrainReflection -Confirm:$false` |
 | GBrain and its index | `rm -rf ~/DEV/gbrain ~/.gbrain` | `Remove-Item -Recurse ~\DEV\gbrain, ~\.gbrain, ~\.brain-search`; Bun: Settings → Apps → Bun |
-| Global directives | in `~/.claude/CLAUDE.md`, delete the block that starts with `<!-- brain-in-a-box -->` | same file |
+| Global directives | in `~/.claude/CLAUDE.md`, delete the block from `<!-- brain-in-a-box -->` to `<!-- /brain-in-a-box -->` | same file |
 
 ## Not included (on purpose)
 - No Telegram bot — separate add-on.
-- Embeddings = Voyage AI (optional; keyword search without a key). A 100%-local/offline variant (nothing leaves the machine), with Ollama `nomic-embed-text`, is planned for full privacy.
+- No search by meaning without Voyage AI. Without a key, the search by words runs on your computer and sends nothing.

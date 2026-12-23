@@ -8,6 +8,7 @@ in test-hooks.sh, install.ps1 in the windows job of test.yml.
 import json
 import os
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -702,6 +703,133 @@ class HooksMuets(Home):
             self.assertEqual(stat.S_IMODE(p.stat().st_mode), 0o600)
         self.session(-5)   # a session written after it
         self.assertTrue(self.muets())
+
+
+class Muets(Home):
+    """muets(): a person talks to an agent the kit is wired to, and it is no longer given the brain."""
+    DAY = 86400
+    ON = {"claude": {".claude/settings.json": '"python3 /x/controle-sessionstart.py"'},
+          "hermes": {".hermes/plugins/brain-in-a-box/__init__.py": "x",
+                     ".hermes/config.yaml": "plugins:\n  disabled:\n  - other\n  enabled:\n  - brain-in-a-box\n"},
+          "opencode": {".config/opencode/plugins/brain-in-a-box.js": '"/x/agent-bridge.py"'},
+          "gemini": {".gemini/settings.json": '{"hooks": "agent-bridge.py", "hooksConfig": {"disabled": ["other"]}}'}}
+
+    def file(self, rel, text="", ago=0):
+        p = Path(self.home, *rel.split("/"))
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+        os.utime(p, (time.time() - ago,) * 2)
+
+    def on(self, received=4, **changed):
+        """Every agent wired, last given the brain `received` days ago."""
+        self.file(".brain-in-a-box/harness.json", json.dumps({"version": 1, "wired": {
+            a: {"files": {}, **changed.get(a, {})} for a in ("hermes", "opencode", "gemini")}}))
+        for agent, files in self.ON.items():
+            for rel, text in files.items():
+                self.file(rel, text)
+            self.file(".brain-in-a-box/received/" + agent, ago=received * self.DAY)
+
+    def rows(self, rel, *statements):
+        """Its database as the agent leaves it once closed, in WAL mode: a read-only open fails."""
+        p = Path(self.home, *rel.split("/"))
+        p.parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(str(p))
+        con.execute("PRAGMA journal_mode=WAL")
+        for sql, *args in statements:
+            con.execute(sql, args)
+        con.commit()
+        con.close()
+
+    def claude(self, ago, **more):
+        at = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() - ago))
+        self.file(".claude/projects/-srv-x/%d.jsonl" % ago, "".join(json.dumps(d) + "\n" for d in (
+            {"type": "queue-operation", "timestamp": at},
+            {"type": "user", "timestamp": at, "entrypoint": "cli", **more})))
+
+    def hermes(self, ago, source="cli", parent=None, answered=True):
+        self.rows(".hermes/state.db",
+                  ("CREATE TABLE IF NOT EXISTS sessions (id TEXT, source TEXT, parent_session_id TEXT, started_at REAL)",),
+                  ("CREATE TABLE IF NOT EXISTS messages (session_id TEXT, role TEXT)",),
+                  ("INSERT INTO sessions VALUES (?, ?, ?, ?)", str(ago), source, parent, time.time() - ago),
+                  ("INSERT INTO messages VALUES (?, ?)", str(ago), "assistant" if answered else "user"))
+
+    def opencode(self, ago, table="session", parent=None):
+        self.rows(".local/share/opencode/opencode.db",
+                  ("CREATE TABLE IF NOT EXISTS %s (parent_id TEXT, time_created INTEGER)" % table,),
+                  ("INSERT INTO %s VALUES (?, ?)" % table, parent, int((time.time() - ago) * 1000)))
+
+    def gemini(self, ago):
+        self.file(".gemini/tmp/x/chats/session-%s-0a1b2c3d.json" % time.strftime("%Y-%m-%dT%H-%M", time.gmtime(time.time() - ago)))
+
+    def test_a_conversation_days_after_the_last_one_that_got_the_brain(self):
+        self.on()
+        self.assertEqual(ag.muets(self.home), [])   # none used since
+        self.claude(3600)
+        self.hermes(3600)
+        self.opencode(3600)
+        self.gemini(3600)
+        self.assertEqual(ag.muets(self.home), ["claude", "hermes", "opencode", "gemini"])
+        self.on(received=2)
+        self.assertEqual(ag.muets(self.home), [])
+
+    def test_opencode_2_keeps_its_conversations_in_another_table(self):
+        self.on()
+        self.opencode(30 * self.DAY)
+        self.opencode(3600, "session_v2")
+        self.assertEqual(ag.muets(self.home), ["opencode"])
+
+    def test_only_what_a_person_began_since_counts(self):
+        self.on()
+        self.claude(3600, entrypoint="sdk-cli")   # claude -p
+        self.claude(3601, entrypoint=None)        # it does not say what opened it
+        self.claude(20 * self.DAY)
+        os.utime(Path(self.home, ".claude/projects/-srv-x/%d.jsonl" % (20 * self.DAY)))   # still going on
+        self.hermes(3600, source="cron")
+        self.hermes(3601, parent="1")
+        self.hermes(3602, answered=False)   # opened, nothing asked
+        self.opencode(3600, parent="1")
+        self.gemini(20 * self.DAY)
+        self.assertEqual(ag.muets(self.home), [])
+
+    def test_one_the_person_unplugged_is_their_choice(self):
+        self.on(opencode={"off": True})
+        self.file(".claude/settings.json", "{}")
+        self.file(".hermes/config.yaml", "plugins:\n  enabled:\n  - other\n  disabled:\n  - more\n  - brain-in-a-box\n")
+        self.file(".gemini/settings.json", '{"hooks": "agent-bridge.py", "hooksConfig": {"disabled": ["brain-in-a-box"]}}')
+        for talk in (self.claude, self.hermes, self.opencode, self.gemini):
+            talk(3600)
+        self.assertEqual(ag.muets(self.home), [])
+
+    def test_every_hook_turned_off_at_once_is_their_choice_too(self):
+        self.on()
+        self.claude(3600)
+        self.gemini(3600)
+        for on, found in ((False, []), (True, ["claude", "gemini"])):
+            self.file(".claude/settings.json", json.dumps({"disableAllHooks": not on, "hooks": "controle-sessionstart.py"}))
+            self.file(".gemini/settings.json", json.dumps({"hooks": "agent-bridge.py", "hooksConfig": {"enabled": on}}))
+            self.assertEqual(ag.muets(self.home), found)
+
+    def test_a_hook_commented_out_is_not_on(self):
+        self.on()
+        self.file(".gemini/settings.json", '{\n  // "hooks": "agent-bridge.py"\n}')
+        self.file(".hermes/config.yaml", "plugins:\n  enabled:\n  # - brain-in-a-box\n")
+        self.file(".claude/settings.json", '{\n  // "disableAllHooks": true,\n  "hooks": "controle-sessionstart.py"\n}')
+        self.assertEqual([ag.etat_hook(a, self.home) for a in ("gemini", "hermes", "claude")], ["", "", "on"])
+
+    def test_the_settings_are_read_where_the_agent_keeps_them(self):
+        self.on()
+        for agent, variable, rel in (("hermes", "HERMES_HOME", "config.yaml"),
+                                     ("opencode", "XDG_CONFIG_HOME", "opencode/plugins/brain-in-a-box.js")):
+            moved = {variable: os.path.join(self.home, "elsewhere")}
+            self.assertEqual((ag.etat_hook(agent, self.home, {}), ag.etat_hook(agent, self.home, moved)), ("on", ""))
+            self.assertEqual(ag.chemins(agent, self.home, moved)[-1], os.path.join(self.home, "elsewhere", *rel.split("/")))
+
+    def test_the_watch_starts_the_first_night(self):
+        self.on()
+        self.claude(3600)
+        os.unlink(Path(self.home, ".brain-in-a-box/received/claude"))
+        self.assertEqual(ag.muets(self.home), [])
+        self.assertLess(time.time() - os.path.getmtime(Path(self.home, ".brain-in-a-box/received/claude")), 60)
 
 
 class CliCodex(Home):

@@ -1,8 +1,7 @@
 # Claude alone, install.ps1 says and does what master's does. Both re-run over the install in place,
 # master's first, then this one's: on screen the same lines, in install.log the same commands, on disk
 # the same files, but for the kit's copies of the sources this change touches (each run puts its own
-# version back, backs the other up and says so, with the same names both ways) and their hashes in
-# installed.json. This one's run leaves everything as it found it. The user's own Codex (~\.codex, made
+# version back) and their hashes in installed.json. This one's run leaves everything as it found it. The user's own Codex (~\.codex, made
 # before the first install) is untouched, and nothing goes into ~\.agents. What the change adds (a source
 # or a skill master has not) is the one more thing on screen: the lines that name it, each one there;
 # its files, left by master's run, stay as this one put them. A skill master has too and this change
@@ -23,13 +22,16 @@ if (-not (Test-Path -LiteralPath "$T\master\install.ps1")) {
     [IO.Compression.ZipFile]::ExtractToDirectory("$T\master.zip", "$T\master")
 }
 $Log = "$H\.brain-in-a-box\install.log"
+$Kit = "$H\.brain-in-a-box\kit.json"   # names the copy that ran last
+$Settings = "$H\.claude\settings.json"
 # What the kit installs, apart from gbrain's own state and the search index, which every run rebuilds.
 function Snap {
     $m = [ordered]@{}
     foreach ($r in "$H\.claude", "$H\.brain-in-a-box", "$H\.local\bin", "$H\.codex", "$H\.agents", "$H\Documents\Brain") {
         if (-not (Test-Path -LiteralPath $r)) { continue }
         Get-ChildItem -LiteralPath $r -Recurse -File -Force | Where-Object {
-            $_.FullName -notlike "$H\.brain-in-a-box\backups\*" -and $_.FullName -ne $Log -and $_.FullName -notlike "$H\Documents\Brain\.git\*"
+            $_.FullName -notlike "$H\.brain-in-a-box\backups\*" -and $_.FullName -ne $Log -and $_.FullName -ne $Kit -and $_.FullName -notlike "$H\Documents\Brain\.git\*" -and
+            $_.FullName -notlike "$Settings.bak-*"
         } | Sort-Object FullName | ForEach-Object { $m[$_.FullName] = (Get-FileHash -LiteralPath $_.FullName).Hash }
     }
     foreach ($f in Get-ChildItem -LiteralPath "$H\.brain-search" -File -Filter *.py) { $m[$f.FullName] = (Get-FileHash -LiteralPath $f.FullName).Hash }
@@ -65,9 +67,13 @@ foreach ($f in @(Get-ChildItem "$Mine\engine\hooks" -Filter *.py -File) + @(Get-
     elseif ((Get-FileHash $theirs).Hash -ne (Get-FileHash $f.FullName).Hash) { $touched += $copy }
 }
 $newSkills = @(Get-ChildItem "$Mine\skills" -Directory | Where-Object { -not (Test-Path -LiteralPath "$T\master\skills\$($_.Name)") } | ForEach-Object { $_.Name })
+# Master's skills name the kit's programs by their path, this change's by their name alone, which PowerShell
+# runs (_kit.py, typed): those that name one differ too, until master does it.
+$byPath = -not (Select-String -Path "$T\master\engine\hooks\_kit.py" -SimpleMatch 'def typed' -Quiet -ErrorAction SilentlyContinue)
 $editedSkills = @(foreach ($f in Get-ChildItem "$Mine\skills" -Recurse -File) {
     $theirs = Join-Path "$T\master" ($f.FullName.Substring($Mine.Length + 1))
-    if ((Test-Path -LiteralPath $theirs) -and (Get-FileHash $theirs).Hash -ne (Get-FileHash $f.FullName).Hash) {
+    if ((Test-Path -LiteralPath $theirs) -and ((Get-FileHash $theirs).Hash -ne (Get-FileHash $f.FullName).Hash -or
+        ($byPath -and (Select-String -LiteralPath $f.FullName -SimpleMatch '~/.local/bin/' -Quiet)))) {
         "$H\.claude\skills\" + $f.FullName.Substring("$Mine\skills\".Length)
     }
 })
@@ -78,18 +84,34 @@ Write-Host "the kit's copies this change touches: $($touched -join ', '); adds: 
 $proofLines = @(if (-not (Get-Content -Raw "$T\master\install.ps1").Contains("engine\bin\brain-verify")) {
     '^=== Preuve : la memoire repond ===$', '^\s*\[OK\] la memoire repond : '
 })
+# The user's own Codex, seen and not wired: two lines, until master has them.
+$seenLines = @(if (-not (Get-Content -Raw "$T\master\engine\hooks\_agents.py").Contains("PAS_ENCORE")) {
+    '^=== Ton cerveau dans les autres agents trouves ici ===$', '^\s*\[!\]\s+.*\bCodex\b.* : vu ici, pas branche : le kit ne sait pas encore le faire$'
+})
+# What Claude Code may read without asking: a line, until master gives it.
+$readLines = @(if (-not (Select-String -Path "$T\master\engine\claude\wire.py" -SimpleMatch '"reads"' -Quiet -ErrorAction SilentlyContinue)) {
+    '^\s*\[OK\] Claude Code lit tes notes sans demander'
+})
 $skillLines = @(foreach ($n in $newSkills) { '^\s*(installed|up to date) +' + [regex]::Escape($n) + '\s*$' })
 $addedLines = @(foreach ($n in @($added | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Where-Object { -not $_.StartsWith("_") -and (Test-Path -LiteralPath "$H\.local\bin\$_.cmd") })) {
     '^\s*\[OK\] ' + [regex]::Escape($n) + ' installe \('
-}) + $skillLines + $proofLines
-$lines = { param($s) @($s -split "`r?`n" | Where-Object { $_.Trim() }) }   # Say puts a blank line before a title
+}) + $skillLines + $proofLines + $seenLines + $readLines
+# What master's own merge of settings.json printed under the [OK] that says it: one line, gone with it.
+$goneLines = @(if ((Get-Content -Raw "$T\master\install.ps1").Contains('print("ok settings.json (unchanged)")')) { '^ok settings\.json( \(unchanged\))?$' })
+# Until master leaves them out too, its run wires again the two hooks nothing reads, and this one's takes them
+# out: settings.json is written each time, a copy beside it.
+$unwired = (Get-Content -Raw "$T\master\install.ps1").Contains('"session-logger.py", "session-indexer.py"')
+# Say puts a blank line before a title. Master backs up every file it replaces and says so ; this change, only
+# those the person had adapted: none here. How to open Obsidian is said otherwise, until master says it so.
+$lines = { param($s) @($s.Replace("ouvre-le, ton cerveau y est. Sinon : ", "ouvre-le, ") -replace ' \(version d''avant : [^)]*\)', '' -split "`r?`n" | Where-Object { $_.Trim() -and $_ -notmatch '^\d+ fichier\(s\) remplace\(s\) par leur nouvelle version|^L''ancienne version de chacun est dans ' }) }
 $bLines = & $lines $b.Out
 foreach ($p in $addedLines) {
     if (-not @($bLines | Where-Object { $_ -cmatch $p }).Count) { throw "Claude alone: install.ps1 does not say what this change adds ($p)" }
 }
 $bKept = @($bLines | Where-Object { $l = $_; -not @($addedLines | Where-Object { $l -cmatch $_ }).Count })
-if (((& $lines $m.Out) -join "`n") -cne ($bKept -join "`n")) {
-    Compare-Object (& $lines $m.Out) $bKept | Format-Table -AutoSize -Wrap | Out-String -Width 400 | Write-Host
+$mKept = @((& $lines $m.Out) | Where-Object { $l = $_; -not @($goneLines | Where-Object { $l -cmatch $_ }).Count })
+if (($mKept -join "`n") -cne ($bKept -join "`n")) {
+    Compare-Object $mKept $bKept | Format-Table -AutoSize -Wrap | Out-String -Width 400 | Write-Host
     throw "Claude alone: install.ps1 does not say what master's says (<= master, => this change)"
 }
 if ($m.Calls -cne $b.Calls) {
@@ -100,7 +122,7 @@ $again = Differ $before $b.Snap
 if ($again.Count) { throw "Claude alone: this change's run did not leave the install as it found it: $($again -join ', ')" }
 $apart = Differ $m.Snap $b.Snap
 $want = @($touched | Where-Object { Test-Path -LiteralPath $_ }) + @(if ($touched.Count) { "$H\.brain-in-a-box\installed.json" }) +
-        $editedSkills + @(if ($editedSkills.Count) { "$H\.brain-in-a-box\skills.json" })
+        $editedSkills + @(if ($editedSkills.Count) { "$H\.brain-in-a-box\skills.json" }) + @(if ($unwired) { $Settings })
 # The reflection's task starts pythonw.exe (no black window at 12:00 and 23:00), master's python.exe: the one
 # difference of its own a change may make, said here, until master starts it so too.
 if ((Get-Content -Raw "$T\master\install.ps1").Contains('Register-BrainTask "BrainReflection" $Py ') -and $m.Snap["task BrainReflection"] -ne $b.Snap["task BrainReflection"]) {

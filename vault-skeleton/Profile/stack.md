@@ -18,7 +18,6 @@
 
 ## Brain hooks (global, `~/.claude/hooks/brain/`)
 - `correction-detector.py` (UserPromptSubmit) — Rule #1
-- `session-logger.py` + `session-indexer.py` (Stop) — logs in `~/.claude/logs/`
 - `session-recap.py` (Stop) — `Journal/YYYY-MM-DD.md`
 - `daily-reflection.py` (cron) — semantic summary in `memory.md`
 - `gbrain-update-check.py` (SessionStart) — daily gbrain self-update catch-up

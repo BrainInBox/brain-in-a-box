@@ -6,8 +6,8 @@ hooks.json and config.toml are backed up (0600) first and written in one step.
     python3 -I engine/codex/wire.py check|merge|approve|restore|global <codex home> <arg>
     python -I engine\\codex\\wire.py --ps1 <python.exe> <the same>
 
-<arg>: the hooks' folder (check, merge, approve), what approve kept or "-" (restore), Claude Code's
-CLAUDE.md template (global). install.sh's lines are English. With --ps1, install.ps1's: French in
+<arg>: the hooks' folder (check, merge, approve), what approve kept or "-" (restore), the kit's
+instructions (global). install.sh's lines are English. With --ps1, install.ps1's: French in
 ASCII, and the hooks in the form Codex runs on Windows, through PowerShell (step 0):
 & '<python.exe>' '<hook>' --agent codex, in commandWindows and command alike.
 """
@@ -20,6 +20,9 @@ import shlex
 import sys
 import tempfile
 import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hooks"))
+import _kit  # noqa: E402
 
 PS1 = sys.argv[1:2] == ["--ps1"]
 PY = sys.argv[2] if PS1 else None
@@ -50,8 +53,6 @@ TEXT = {
     "top": ("%s sets hooks at its top", "%s regle hooks en tete de fichier"),
     "unsafe": ("%s is not a file the kit can add to safely", "%s n'est pas un fichier ou le kit peut ajouter sans risque"),
     "kept": ("%s: already has the kit's block (kept as is)", "%s : a deja le bloc du kit (garde tel quel)"),
-    "moved": ("%s: no longer has the line \"%s\": the kit's block for Codex was not written",
-              "%s : n'a plus la ligne \"%s\" : le bloc du kit pour Codex n'est pas ecrit"),
     "appended": ("%s: the kit's block appended (your content kept)%s", "%s : bloc du kit ajoute (ton contenu est garde)%s"),
     "override": ("; Codex reads this file instead of AGENTS.md", " ; Codex lit ce fichier a la place d'AGENTS.md"),
 }
@@ -333,8 +334,7 @@ def restore():   # what approve replaced, back as it was; nothing there before: 
 
 
 def global_block():
-    # The kit's block in the global AGENTS.md: Claude Code's CLAUDE.md template, its few lines about
-    # Claude's own file turned into Codex's. Codex reads AGENTS.override.md instead when it has text.
+    # The kit's block in the global AGENTS.md. Codex reads AGENTS.override.md instead when it has text.
     over, main = os.path.join(home, "AGENTS.override.md"), os.path.join(home, "AGENTS.md")
 
     def text_of(p):
@@ -348,18 +348,11 @@ def global_block():
         out(t("kept") % shown(target))
         sys.exit(0)
     with open(arg, encoding="utf-8") as f:
-        block = f.read()
-    for old, new in (("# CLAUDE.md — Global directives", "# AGENTS.md — Global directives"),
-                     ("If you already had a `~/.claude/CLAUDE.md`, this block", "If you already had a `%s`, this block" % shown(target)),
-                     ("Keep what serves you.\n", "Keep what serves you.\n\nCodex does not load `CLAUDE.md` files. In a folder that "
-                      "has a `CLAUDE.md` and no `AGENTS.md` (the team brain `~/Documents/BrainCo`, a project set up for Claude Code), "
-                      "read its `CLAUDE.md` before anything else and follow it.\n")):
-        if block.count(old) != 1:
-            out(t("moved") % (arg, old.strip()))
-            sys.exit(1)
-        block = block.replace(old, new)
+        block = f.read() + ("\nCodex does not load `CLAUDE.md` files. In a folder that has a `CLAUDE.md` and no `AGENTS.md` (the team "
+                            "brain `~/Documents/BrainCo`, a project set up for Claude Code), read its `CLAUDE.md` before anything "
+                            "else and follow it.\n")
     with open(target, "ab") as f:
-        f.write(("\n" + MARK + "\n" + block).encode("utf-8"))
+        f.write(("\n" + MARK + "\n" + _kit.typed(block, PS1)).encode("utf-8"))
     out(t("appended") % (shown(target), t("override") if target == over else ""))
 
 

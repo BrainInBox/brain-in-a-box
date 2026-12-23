@@ -2,11 +2,11 @@
 
 ## Reporting a vulnerability
 
-**Do NOT open a public GitHub Issue for security bugs.**
+**Never describe a security bug in a public GitHub Issue.**
 
-Use one of these instead:
-1. **GitHub Security Advisories** (preferred): https://github.com/BrainInBox/brain-in-a-box/security/advisories/new
-2. **Direct contact** via the maintainer's profile: https://github.com/Chad-Mufasax
+Report it with **GitHub Security Advisories**, which only the maintainer reads (it takes a GitHub account): https://github.com/BrainInBox/brain-in-a-box/security/advisories/new
+
+If GitHub does not let you write there, open an Issue that says only that you have a security report, without any detail: the maintainer answers with a private way to send it.
 
 Include in the report:
 - Steps to reproduce
@@ -42,6 +42,19 @@ The maintainer is one person. Reasonable response targets:
 - A friend you added as collaborator can push code (that's collaboration, not a vuln — see the README discussion on trust models)
 - The brain content is readable to whoever has access to your machine (it's plaintext markdown, by design)
 - An attacker with shell access on your machine can read `~/.gbrain/config.json` (file is `0600`, but root or your own user can still read it — that's local-trust scope)
+
+## Claude Code: what it may do without asking
+
+The installers add to `permissions.allow` in `~/.claude/settings.json` the right to read the brain
+(`Read(<your brain>/**)`) and to search it (`gbq query`, by its name and as `~/.local/bin/gbq`). That
+holds in every folder, a project you do not trust included. Nothing else is given: to write a note, to
+read outside the brain (by `..` or by a link in it too), to run another `gbq` command, or `gbq` in
+PowerShell, Claude Code still asks. Writing asks on purpose: what enters the brain is read again by
+later sessions, so you see it first.
+
+A `deny` or `ask` rule of yours about the brain or `gbq` is enough: the kit then adds nothing. A rule
+you take out, with `/permissions` in Claude Code, stays out until you choose Claude Code again
+(`./install.sh --agents claude`, `-Agents claude` on Windows).
 
 ## Codex (built, not open on any system yet)
 

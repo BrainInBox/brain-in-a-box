@@ -53,7 +53,7 @@ jobs:
           for f in engine/nightly/*.sh engine/bin/gbq; do echo "zsh -n $f" && zsh -n "$f"; done
 
       - name: Compile the Python hooks, search, Windows nightly, unit tests and CI helpers
-        run: python3 -m py_compile engine/*.py engine/hooks/*.py engine/search/*.py engine/nightly/*.py engine/tests/*.py engine/harness/*.py engine/harness/hermes/*.py .github/ci/*.py
+        run: python3 -m py_compile engine/*.py engine/hooks/*.py engine/search/*.py engine/nightly/*.py engine/tests/*.py engine/claude/*.py engine/harness/*.py engine/harness/hermes/*.py .github/ci/*.py
 
       - name: launchd templates are well-formed plists
         run: for f in engine/nightly/*.plist.template; do plutil -lint "$f"; done
@@ -81,7 +81,7 @@ jobs:
             if [ "$sh" = python3 ]; then echo "py_compile $f" && python3 -m py_compile "$f" || exit 1; continue; fi
             echo "$sh -n $f" && "$sh" -n "$f"
           done
-          shellcheck -S warning install.sh engine/nightly/*.sh engine/bin/gbq engine/bin/controle engine/bin/importer-memoire .github/ci/*.sh try-it-locally.sh setup-company.sh
+          shellcheck -S warning install.sh engine/nightly/*.sh engine/bin/gbq engine/bin/controle engine/bin/importer-memoire engine/bin/brain-update .github/ci/*.sh try-it-locally.sh setup-company.sh
           # test-hooks.sh sets variables that functions taken from install.sh read.
           shellcheck -S warning -e SC2034 test-hooks.sh
           systemd-analyze verify engine/nightly/systemd/*.service engine/nightly/systemd/*.timer
@@ -141,7 +141,7 @@ jobs:
           h = sys.argv[1]
           s = json.load(open(h + "/.claude/settings.json", encoding="utf-8"))
           want = {"UserPromptSubmit": ["correction-detector.py"], "SessionStart": ["gbrain-update-check.py", "controle-sessionstart.py"],
-                  "Stop": ["session-logger.py", "session-indexer.py", "session-recap.py"]}
+                  "Stop": ["session-recap.py"]}
           for event, names in want.items():
               cmds = [x["command"] for g in s["hooks"][event] for x in g["hooks"]]
               for n in names:
@@ -151,9 +151,13 @@ jobs:
           for f in gbrain-nightly.sh gbrain-lint.sh gbrain-selfupdate.sh gbrain-sync-vault.py; do cmp "engine/nightly/$f" "$H/.claude/hooks/brain/$f"; done
           test -x "$H/.local/bin/gbq"
           test -x "$H/.local/bin/controle"
+          test -x "$H/.local/bin/brain-update"
           test -x "$H/.local/bin/claude"
           head -1 "$H/.local/bin/gbq" | grep -qx '#!/usr/bin/env bash'
           [ "$(grep -c '<!-- brain-in-a-box -->' "$H/.claude/CLAUDE.md")" = 1 ]
+          [ "$(tail -1 "$H/.claude/CLAUDE.md")" = '<!-- /brain-in-a-box -->' ]
+          # Which version is here, from which copy: what a newer one is compared with, and brain-update's start.
+          python3 -c 'import json, os; d = json.load(open(os.path.expanduser("~/.brain-in-a-box/kit.json"))); assert (d["version"], d["source"]) == (open("VERSION").read().strip(), os.getcwd()), d'
           for sk in skills/*/; do test -f "$H/.claude/skills/$(basename "$sk")/SKILL.md"; done
           test -d "$H/Documents/Brain/Profile"
           test -d "$H/Documents/Brain/.git"
@@ -320,6 +324,11 @@ jobs:
           [ "$(git -C ~/DEV/gbrain rev-parse HEAD)" = "$head" ]
           [ "$(snap)" = "$before" ]
 
+      - name: The daily look for a newer kit, against the real GitHub (its tags read, three numbers kept)
+        run: |
+          ~/.local/bin/brain-update --check
+          python3 -c 'import json, os, re; d = json.load(open(os.path.expanduser("~/.brain-in-a-box/kit-newest.json"))); assert list(d) == ["version"] and re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", d["version"]), d'
+
   # What the slower jobs test (codex-mock, windows-winget-casse): they run when it changes, and on every
   # push to master. A skipped job counts as passed.
   changes:
@@ -341,7 +350,7 @@ jobs:
           # The pull request's merge commit: its first parent is master.
           files=$(git diff --name-only HEAD^1 HEAD)
           echo "$files"
-          if grep -qE '^(engine/hooks/(_headless(_codex|_claude)?|_agents|_codex_rollout|_controle_judge|daily-reflection|session-recap|session-logger|correction-detector|controle-sessionstart)\.py|engine/codex-features\.json|engine/tests/(codex_mock|mock_openai|codex_captures)\.py|\.github/workflows/test\.yml|install\.sh|install\.ps1|engine/codex/[^/]+|engine/CLAUDE\.global\.template\.md|engine/install_skills\.py|skills/[^/]+/SKILL\.md)$' <<< "$files"; then codex=true; else codex=false; fi
+          if grep -qE '^(engine/hooks/(_headless(_codex|_claude)?|_agents|_kit|_codex_rollout|_controle_judge|daily-reflection|session-recap|session-logger|correction-detector|controle-sessionstart)\.py|engine/codex-features\.json|engine/tests/(codex_mock|mock_openai|codex_captures)\.py|\.github/workflows/test\.yml|install\.sh|install\.ps1|engine/codex/[^/]+|engine/CLAUDE\.global\.template\.md|engine/install_skills\.py|skills/[^/]+/SKILL\.md)$' <<< "$files"; then codex=true; else codex=false; fi
           echo "codex=$codex" | tee -a "$GITHUB_OUTPUT"
           if grep -qE '^(install\.ps1|\.github/workflows/test\.yml|\.github/ci/(poste-neuf|sans-git|winget-casse|install-ps1-secours|install-ps1-arrets)\.ps1)$' <<< "$files"; then winget=true; else winget=false; fi
           echo "winget=$winget" | tee -a "$GITHUB_OUTPUT"
@@ -443,11 +452,11 @@ jobs:
           $calls = @(Get-Content "$env:RUNNER_TEMP\winget-casse\appels.txt")
           $py = 'install -e --id Python.Python.3.12 --source winget --silent --accept-package-agreements --accept-source-agreements --scope user'
           if (($calls -join '|') -cne "$py|source update --name winget|$py") { throw "winget was asked: $($calls -join ' | ')" }
-          # Python 3.14.10 for this user, the hooks on it.
+          # Python 3.14.11 for this user, the hooks on it.
           $hook = (@((Get-Content "$H\.claude\settings.json" -Raw | ConvertFrom-Json).hooks.UserPromptSubmit.hooks)[0]).command
           if ($hook -ne "$env:LOCALAPPDATA\Programs\Python\Python314\python.exe") { throw "the hooks run $hook" }
           $v = & $hook -c "import sys; print(sys.version.split()[0])"
-          if ($v -ne '3.14.10') { throw "Python $v" }
+          if ($v -ne '3.14.11') { throw "Python $v" }
           # Git 2.56.1.2, put there after the runner's was taken away; a new process finds it.
           $proof = Get-Content "$env:RUNNER_TEMP\sans-git.json" -Raw | ConvertFrom-Json
           $git = @("$env:ProgramFiles\Git\cmd\git.exe", "$env:LOCALAPPDATA\Programs\Git\cmd\git.exe") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
@@ -463,7 +472,7 @@ jobs:
           if (-not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent (Split-Path -Parent $git)) 'bin\bash.exe'))) { throw 'no Git Bash next to git' }
           if ((Get-Content "$H\.brain-search\engine").Trim() -ne 'gbrain') { throw "the memory is $(Get-Content "$H\.brain-search\engine"), not gbrain" }
           # The log and the screen say which way worked; nothing of the installers left behind.
-          foreach ($l in "> installeur officiel : Python 3.14.10 (x64) https://www.python.org/ftp/python/3.14.10/python-3.14.10-amd64.exe`r`ninstalleur officiel : code 0",
+          foreach ($l in "> installeur officiel : Python 3.14.11 (x64) https://www.python.org/ftp/python/3.14.11/python-3.14.11-amd64.exe`r`ninstalleur officiel : code 0",
                          "> Python : $hook (installeur officiel)",
                          "> winget : sa source est en panne, Git non installe par winget",
                          "> installeur officiel : Git 2.56.1.2 (x64) https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/Git-2.56.1.2-64-bit.exe`r`ninstalleur officiel : code 0",
@@ -471,7 +480,7 @@ jobs:
             if (-not $log.Contains($l)) { throw "install.log does not say: $l" }
           }
           if ($log -notmatch '(?m)^> Git : .+\\git\.exe \(installeur officiel\)\r?$') { throw 'install.log does not say Git came from its official installer' }
-          foreach ($l in "winget : sa source ne s'ouvre pas, je la mets a jour", 'Python 3.14.10 : installeur officiel', 'Git 2.56.1.2 : installeur officiel',
+          foreach ($l in "winget : sa source ne s'ouvre pas, je la mets a jour", 'Python 3.14.11 : installeur officiel', 'Git 2.56.1.2 : installeur officiel',
                          '[OK] git (', '[!]  Obsidian non installe (optionnel') {
             if (-not $out.Contains($l)) { throw "the install did not say: $l" }
           }
@@ -583,12 +592,19 @@ jobs:
           foreach ($sk in Get-ChildItem skills -Directory) {
             if (-not (Test-Path "$H\.claude\skills\$($sk.Name)\SKILL.md")) { throw "skill $($sk.Name) not installed" }
           }
+          # Given ~/.local/bin/gbq, Git Bash's launcher, PowerShell runs nothing: these texts say gbq.
+          $texts = @(Get-Item "$H\.claude\CLAUDE.md") + @(Get-ChildItem "$H\.claude\skills", "$H\Documents\Brain" -Recurse -File -Filter *.md)
+          $byPath = @($texts | Select-String -SimpleMatch '~/.local/bin/')
+          if ($byPath) { throw "a command PowerShell does not run: $($byPath -join ' | ')" }
           # Nothing chosen: Claude alone, as before there was a choice, and no file says so.
           if (Test-Path "$H\.brain-in-a-box\agents.json") { throw 'nothing was chosen, yet agents.json was written' }
           if ((Get-Content "$env:RUNNER_TEMP\install-1.txt" -Raw) -match 'agents IA') { throw 'a line about agents with nothing chosen' }
-          foreach ($f in 'importer-memoire.cmd', 'importer-memoire') {
+          foreach ($f in 'importer-memoire.cmd', 'importer-memoire', 'brain-verify.cmd', 'brain-verify', 'brain-update.cmd', 'brain-update') {
             if (-not (Test-Path "$H\.local\bin\$f")) { throw "$f not installed in ~\.local\bin" }
           }
+          # Which version is here, and from which copy: what a newer one is compared with.
+          $k = Get-Content "$H\.brain-in-a-box\kit.json" -Raw | ConvertFrom-Json
+          if ($k.version -cne (Get-Content VERSION -Raw).Trim() -or $k.source -ne $PWD.Path) { throw "kit.json: $($k | ConvertTo-Json -Compress)" }
 
       # What a terminal user runs (importer-memoire.cmd), on synthetic exports: an export read and its
       # plan announced, no AI asked. Git Bash's launcher, the skill's, in the step after the next ones.
@@ -661,6 +677,23 @@ jobs:
           $q = (& "$H\.local\bin\gbq.cmd" query "captured corrections") -join "`n"; $q
           if ($LASTEXITCODE) { throw "gbq.cmd query exited $LASTEXITCODE" }
           if ($q -notmatch '(?i)profile/lessons' -or $q -match '#chunk') { throw 'gbq.cmd query was not answered by gbrain' }
+          # What an agent types: the search as the installed CLAUDE.md writes it, and the night check's state as its
+          # skill does, in each shell it may have here, with the PATH the installer left the person.
+          $command = { param($f, $end) [regex]::Match([IO.File]::ReadAllText($f), '`([^`\r\n]*' + [regex]::Escape($end) + ')`').Groups[1].Value }
+          $search = (& $command "$H\.claude\CLAUDE.md" 'gbq query "<question>"').Replace('<question>', 'captured corrections')
+          $status = & $command "$H\.claude\skills\controle\SKILL.md" 'controle statut'
+          if (-not $search -or -not $status) { throw "no command in the installed texts: '$search', '$status'" }
+          $shells = (Get-Command powershell).Source, (Get-Command pwsh).Source, "$env:ProgramFiles\Git\bin\bash.exe"
+          $was = $env:PATH
+          $env:PATH = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          foreach ($sh in $shells) {
+            $run = @(if ($sh -like '*\bash.exe') { '-c' } else { '-NoProfile', '-NonInteractive', '-Command' })
+            $q = (& $sh @run $search) -join "`n"
+            if ($LASTEXITCODE -or $q -notmatch '(?i)profile/lessons') { throw "$search, typed in $sh (exit $LASTEXITCODE), found no note: $q" }
+            $q = (& $sh @run $status) -join "`n"
+            if ($LASTEXITCODE -or $q -notmatch '(Aucun|Dernier) contr') { throw "$status, typed in $sh (exit $LASTEXITCODE): $q" }
+          }
+          $env:PATH = $was
           # The onboarding's re-index, verbatim.
           & "$H\.local\bin\gbq.cmd" sync --repo "$H\Documents\Brain" --no-pull --no-embed; if ($LASTEXITCODE) { throw 'gbq.cmd sync failed' }
           & "$H\.local\bin\gbq.cmd" embed --stale --max-usd 0.10; if ($LASTEXITCODE) { throw 'gbq.cmd embed failed on a keyword brain' }
@@ -694,6 +727,7 @@ jobs:
         shell: bash
         run: |
           out=$(~/.local/bin/gbq query "captured corrections") && echo "$out" && echo "$out" | grep -qi 'profile/lessons'
+          ~/.local/bin/brain-verify
           ~/.local/bin/gbq sync --repo ~/Documents/Brain --no-pull --no-embed
           ~/.local/bin/gbq embed --stale --max-usd 0.10
           # What the /controle skill runs; statut only reads the state, the check itself runs below.
@@ -726,6 +760,18 @@ jobs:
           if ((git -C "$H\DEV\gbrain" rev-parse HEAD).Trim() -ne $head) { throw 'a dry run moved gbrain' }
           $after = (& $snap) -join "`n"
           if ($after -ne $before) { throw "a dry run wrote in ~/.gbrain:`n$before`n->`n$after" }
+
+      # From PowerShell as from Git Bash: the two launchers install.ps1 writes.
+      - name: The daily look for a newer kit, against the real GitHub (its tags read, three numbers kept)
+        run: |
+          $H = $env:USERPROFILE; $f = "$H\.brain-in-a-box\kit-newest.json"
+          foreach ($how in 'cmd', 'bash') {
+            Remove-Item $f -ErrorAction SilentlyContinue
+            if ($how -eq 'cmd') { & "$H\.local\bin\brain-update.cmd" --check } else { & "$env:ProgramFiles\Git\bin\bash.exe" -lc '~/.local/bin/brain-update --check' }
+            if ($LASTEXITCODE) { throw "brain-update --check ($how) exited $LASTEXITCODE" }
+            $v = (Get-Content $f -Raw | ConvertFrom-Json).version
+            if ($v -cnotmatch '^\d+\.\d+\.\d+$') { throw "kit-newest.json ($how): $v" }
+          }
 
       - name: The nightly task commits the day's notes and indexes them (S4U, as registered)
         run: |
@@ -821,12 +867,19 @@ jobs:
           Add-Content "$H\.claude\hooks\brain\session-logger.py" '# adapted on this PC'
           $sp = "$H\.claude\settings.json"
           $j = Get-Content $sp -Raw | ConvertFrom-Json
+          $whole = [IO.File]::ReadAllText($sp)
           $j | Add-Member -NotePropertyName mine -NotePropertyValue 'kept'
           $j.hooks.Stop[0].hooks = @($j.hooks.Stop[0].hooks | Where-Object { "$($_.args)" -notlike '*session-recap.py*' })
+          $j.hooks.UserPromptSubmit[0].hooks[0].command = 'C:\Python-that-was\python.exe'
           [IO.File]::WriteAllText($sp, ($j | ConvertTo-Json -Depth 20))
           $note = [IO.File]::ReadAllText("$H\Documents\Brain\Journal\lighthouse.md")
+          [IO.File]::WriteAllText("$H\.brain-in-a-box\kit.json", '{"version": "9999.0.0"}')
+          Unregister-ScheduledTask -TaskName BrainReflection -Confirm:$false
           powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 *>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\install-2.txt"
           if ($LASTEXITCODE) { exit 1 }
+          if ((Get-Content "$env:RUNNER_TEMP\install-2.txt" -Raw) -notmatch 'plus ancienne que la 9999\.0\.0 d.avant') { throw 'an older version came back without a word' }
+          & "$H\.local\bin\brain-verify.cmd"   # as the person asks it from a terminal
+          if ($LASTEXITCODE) { throw "brain-verify.cmd: exit $LASTEXITCODE" }
           $bak = @(Get-ChildItem "$H\.brain-in-a-box\backups\*\brain\session-logger.py")
           if ($bak.Count -ne 1 -or -not (Select-String -Path $bak[0].FullName -SimpleMatch 'adapted on this PC' -Quiet)) { throw 'the adapted hook was not backed up' }
           if ((Get-FileHash "$H\.claude\hooks\brain\session-logger.py").Hash -ne (Get-FileHash engine\hooks\session-logger.py).Hash) { throw 'the hook was not updated' }
@@ -838,15 +891,20 @@ jobs:
           if ((Get-Content $sp -Raw | ConvertFrom-Json).mine -ne 'kept') { throw 'a setting of the user was lost' }
           if (Test-Path "$H\.brain-in-a-box\agents.json") { throw 'nothing was chosen, yet agents.json was written' }
           if (Get-ScheduledTask -TaskName BrainSearchReindex -ErrorAction SilentlyContinue) { throw 'the old BrainSearchReindex task is still there' }
+          if (Get-ScheduledTask -TaskName BrainReflection -ErrorAction SilentlyContinue) { throw 'a task its owner took off came back' }
+          if ((Get-Content "$env:RUNNER_TEMP\install-2.txt" -Raw) -notmatch 'BrainReflection : tu l.as retiree, laissee ainsi') { throw 'the task left off was not said' }
           if ([IO.File]::ReadAllText("$H\Documents\Brain\Journal\lighthouse.md") -ne $note) { throw 'a note changed' }
           $q = (& "$H\.local\bin\gbq.cmd" query "lighthouse keeper storm") -join "`n"
           if ($q -notmatch '(?i)lighthouse' -or $q -match '#chunk') { throw 'gbrain lost the note on a second run' }
           $j = Get-Content "$env:USERPROFILE\.claude\settings.json" -Raw | ConvertFrom-Json
           $all = @(@($j.hooks.UserPromptSubmit.hooks) + @($j.hooks.Stop.hooks) + @($j.hooks.SessionStart.hooks))
-          foreach ($h in 'correction-detector', 'session-logger', 'session-indexer', 'session-recap', 'gbrain-update-check', 'controle-sessionstart') {
+          foreach ($h in 'correction-detector', 'session-recap', 'gbrain-update-check', 'controle-sessionstart') {
             $n = @($all | Where-Object { "$($_.command) $($_.args)" -like "*$h.py*" }).Count
-            if ($n -ne 1) { throw "$h wired $n times after a second run" }
+            if ($n -ne [int]($h -ne 'session-recap')) { throw "$h wired $n times after a second run" }   # that one was taken out: it stays out
           }
+          if (@($all | Where-Object { $_.command -like '*Python-that-was*' }).Count) { throw 'a hook still runs a Python that is gone' }
+          if ((Get-Content "$env:RUNNER_TEMP\install-2.txt" -Raw) -notmatch 'session-recap\.py, laisse ainsi') { throw 'the hook left out was not said' }
+          [IO.File]::WriteAllText($sp, $whole)   # as it was, for the steps below
           $m = @(Select-String -Path "$env:USERPROFILE\.claude\CLAUDE.md" -SimpleMatch '<!-- brain-in-a-box -->').Count
           if ($m -ne 1) { throw "CLAUDE.md marker found $m times after a second run" }
           if ((Get-Content "$env:USERPROFILE\.brain-search\engine").Trim() -ne 'gbrain') { throw 'a second run left gbrain' }
@@ -856,7 +914,12 @@ jobs:
       # The README's command: no choice, as every Windows user has run it so far.
       - name: One-liner mode (irm | iex) under the Restricted policy of a fresh PC
         run: |
-          Unregister-ScheduledTask -TaskName BrainNightly, BrainReflection -Confirm:$false
+          # A fresh PC: no task, and no note that one was there.
+          Unregister-ScheduledTask -TaskName BrainNightly -Confirm:$false
+          $made = "$env:USERPROFILE\.brain-in-a-box\installed.json"
+          $j = Get-Content $made -Raw | ConvertFrom-Json
+          foreach ($t in 'BrainNightly', 'BrainReflection') { $j.PSObject.Properties.Remove("task#$t") }
+          [IO.File]::WriteAllText($made, ($j | ConvertTo-Json))
           git archive --format=zip --prefix=brain-in-a-box-master/ -o "$env:RUNNER_TEMP\src.zip" HEAD
           $env:BIAB_ARCHIVE = "$env:RUNNER_TEMP\src.zip"
           $env:BRAIN_DIR = "$env:RUNNER_TEMP\Brain2"
@@ -1041,6 +1104,7 @@ jobs:
           if ($rc) { throw 'Codex does not read config.toml as the kit left it' }
           $am = [IO.File]::ReadAllText("$C\AGENTS.md")
           if (-not $am.StartsWith($user['AGENTS.md'].TrimEnd()) -or ([regex]::Matches($am, '<!-- brain-in-a-box -->')).Count -ne 1) { throw "AGENTS.md: the user's text lost, or the block not there once" }
+          if ($am.Contains('~/.local/bin/')) { throw 'AGENTS.md names gbq by its folder: PowerShell, where Codex runs it, would find nothing' }
           # No gbq rule on Windows: gbq.cmd goes through cmd.exe, which reads an & in its arguments again.
           if (Test-Path "$C\rules") { throw "a rules folder in Codex's home: gbq would run without asking" }
           if ($out -notmatch 'Codex demande avant chaque gbq') { throw 'that Codex asks before gbq was not said' }

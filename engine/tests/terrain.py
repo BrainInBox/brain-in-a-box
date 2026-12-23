@@ -103,7 +103,7 @@ REPRO = {
 }
 KIT_MARK = "<!-- brain-in-a-box -->"
 WIRED = {"UserPromptSubmit": ["correction-detector.py"],
-         "Stop": ["session-logger.py", "session-indexer.py", "session-recap.py"],
+         "Stop": ["session-recap.py"],
          "SessionStart": ["gbrain-update-check.py", "controle-sessionstart.py"]}
 CANARIES = vault_piege.canary_markers()
 NIGHT_WAIT = 1500
