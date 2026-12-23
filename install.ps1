@@ -12,7 +12,7 @@
   Scheduler = Task Scheduler (vs launchd). gbq.cmd et gbq (Git Bash) passent par
   engine/search/gbq.py, qui interroge gbrain et brain_search. CLAUDE.md inchange.
   Une installation neuve de gbrain part de la version testee en CI (engine\gbrain-pin.json). Ensuite la
-  tache de nuit le met a jour (gbrain_update.py : version publiee depuis au moins 7 jours, jamais plus bas).
+  tache de nuit le met a jour (gbrain_update.py : version stable depuis au moins 7 jours, jamais plus bas).
   La tache de nuit fait aussi le controle du cerveau (controle.py, un commit par correction, annulable) ;
   controle.cmd et controle (Git Bash) le lancent a la demande, pour le skill /controle.
   Pre-requis : Windows 10 (1809+) ou 11. Le reste s'installe tout seul.

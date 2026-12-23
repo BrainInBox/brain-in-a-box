@@ -2,7 +2,7 @@
 # brain-in-a-box weekly lint, Monday 08:00 (launchd: com.<user>.gbrain-lint, with /bin/zsh;
 # Linux: gbrain-lint.timer or cron, with /bin/bash). Written for both shells.
 #
-# The nightly MAINTAINS the brain (sync/dream) but writes to a log nobody
+# The nightly MAINTAINS the brain (sync/embed) but writes to a log nobody
 # reads — a silently-failing maintenance job looks exactly like a healthy one.
 # This job VERIFIES and surfaces the result where it gets read:
 #   - lint.md, in the vault's profile folder : full report (replaced every run)

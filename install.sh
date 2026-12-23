@@ -229,17 +229,17 @@ CODEX_INSTALLER_URL="https://github.com/openai/codex/releases/download/rust-v$CO
 CODEX_INSTALLER_SHA256=150e3cf675682efeaac115aa3747add3f27887896d04ce6d0b56478d8b428bf6
 CODEX_DIR=""   # the CODEX_HOME agents.json records, once Codex is chosen
 codex_bin() { if [ -x "$H/.local/bin/codex" ]; then echo "$H/.local/bin/codex"; else command -v codex 2>/dev/null || true; fi; }
-codex_older() {  # codex_older <version>: older than CODEX_VERSION, or not a version
+older() {  # older <version> <floor>: below the floor, or not a version
   python3 -I -c 'import re, sys
 v = lambda s: tuple(int(x) for x in s.split("."))
-sys.exit(0 if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", sys.argv[1]) or v(sys.argv[1]) < v(sys.argv[2]) else 1)' "$1" "$CODEX_VERSION"
+sys.exit(0 if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", sys.argv[1]) or v(sys.argv[1]) < v(sys.argv[2]) else 1)' "$1" "$2"
 }
 codex_install() {
   local cb v d from
   cb="$(codex_bin)"
   if [ -n "$cb" ]; then
     v="$("$cb" --version 2>/dev/null | sed -n '1s/^codex-cli \([0-9][0-9.]*\).*/\1/p')"
-    if codex_older "$v"; then
+    if older "$v" "$CODEX_VERSION"; then
       warn "Codex ${v:-of an unknown version} ($cb) is older than the kit needs ($CODEX_VERSION or newer): update it, then re-run ./install.sh"
     else
       ok "Codex already installed ($v)"
@@ -611,11 +611,12 @@ printf '\n===== install.sh %s =====\n' "$(date '+%Y-%m-%d %H:%M:%S')" >> "$LOG"
 if with_agent claude; then
   [ "$OS" = Linux ] || command -v claude >/dev/null || warn "claude CLI not found — install Claude Code first."
 fi
-# Bun at the version CI tests with gbrain (engine/gbrain-pin.json), through its official installer.
+# Bun at the version CI tests with gbrain (engine/gbrain-pin.json), through its official installer. A new
+# gbrain does not start on an older one; one already here keeps its Bun until the nightly update moves both.
 BUN_PIN="$(python3 -I -c 'import json, re, sys; v = json.load(open(sys.argv[1])).get("bun") or ""; print(v if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", v) else "")' "$REPO/engine/gbrain-pin.json" 2>/dev/null || true)"
 export PATH="$H/.bun/bin:$H/.local/bin:$PATH"
-if ! command -v bun >/dev/null; then
-  warn "bun missing → installing${BUN_PIN:+ $BUN_PIN}…"
+if ! command -v bun >/dev/null || { [ ! -d "$GREPO/.git" ] && older "$(bun --version 2>/dev/null || true)" "${BUN_PIN:-0}"; }; then
+  warn "bun missing, or too old for gbrain → installing${BUN_PIN:+ $BUN_PIN}…"
   curl -fsSL https://bun.sh/install | env -u VOYAGE_API_KEY bash -s ${BUN_PIN:+"bun-v$BUN_PIN"}
 fi
 command -v bun >/dev/null || die "bun unavailable after install."
@@ -669,8 +670,8 @@ fi
 
 # ── 3. GBrain (clone + deps + link) ─────────────────────────────────────────
 # A new clone starts at the release CI tested (engine/gbrain-pin.json), never at
-# master. An existing clone keeps its version: the nightly moves it to the newest
-# release that is at least 7 days old (gbrain_update.py), never lower.
+# master. An existing clone keeps its version: the nightly updates it
+# (gbrain_update.py), never lower.
 say "GBrain"
 mkdir -p "$H/DEV"
 FRESH_GBRAIN=0
@@ -1009,7 +1010,13 @@ if [ -n "$COMPANY_URL" ]; then
   else
     "$GBQ_BIN" sources add company --path "$BRAIN_CO" >/dev/null 2>&1 && ok "source 'company' added"
   fi
-  "$GBQ_BIN" sync --source company >/dev/null 2>&1 && ok "company vault indexed" || warn "re-run: gbrain sync --source company"
+  # Federated: an ordinary question reads it too, not only one that names it.
+  if logged "$GBQ_BIN" sources federate company && logged "$GBQ_BIN" sync --source company --no-embed \
+     && { [ -z "$EMBED" ] || logged "$GBQ_BIN" embed --stale --max-usd 1; }; then
+    ok "company vault indexed"
+  else
+    warn_log "company vault not indexed: re-run ./install.sh with --company"
+  fi
   echo "  → query the company brain: gbq query \"...\"  (federated) · contribute: cd $BRAIN_CO && git add+commit+push"
 fi
 

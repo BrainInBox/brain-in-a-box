@@ -812,15 +812,16 @@ printf '#!/bin/sh\nexit 0\n' > "$T/.bun/bin/sleep"; printf '#!/bin/sh\nexit 0\n'
 cp "$REPO/engine/nightly/gbrain-nightly.sh" "$REPO/engine/nightly/gbrain-sync-vault.py" "$T/nightly/"; backup_to "$T/nightly"
 mkdir -p "$T/.local/bin"; printf '#!/bin/sh\necho "proof $*" >> "$HOME/calls"\n' > "$T/.local/bin/brain-verify"
 chmod +x "$T/.bun/bin/sleep" "$T/nightly/"* "$T/.local/bin/brain-verify"
-( cd "$V" && git init -q && echo note > a.md )
+( cd "$V" && git init -q && echo note > a.md ); git init -q "$T/Documents/BrainCo"
 HOME="$T" bash "$T/nightly/gbrain-nightly.sh" 2>/dev/null   # zsh: section 9
 [ -z "$(git -C "$V" status --porcelain)" ] && called "sources add vault --path $V --federated" \
   && called "sync --source vault --no-pull --no-embed" && called "delete a --source-id default --force" \
   && grep -q "^\[vault\] vault registered" "$T/.gbrain/nightly.log" \
   && ok "nightly: commits, then repairs a brain whose vault sat in gbrain's folder" || no "nightly: did not hand the vault to gbrain-sync-vault.py: $(tr '\n' '|' < "$T/calls")"
-[ "$(tail -3 "$T/calls")" = "$(printf 'gbrain embed --stale --max-usd 1\ngbrain dream --phase extract --phase purge\nproof --night %s' "$V")" ] \
-  && ok "nightly: then embeds under a cap, links the notes (nothing of gbrain's that rewrites one) and proves that the search answers" \
-  || no "nightly: after the sync: $(tail -4 "$T/calls" | tr '\n' '|')"
+[ "$(tail -5 "$T/calls")" = "$(printf 'gbrain %s\n' "sources federate company" "sync --source company --no-embed" \
+    "embed --stale --max-usd 1" "dream --phase extract --phase purge"; echo "proof --night $V")" ] \
+  && ok "nightly: then the company's vault, searched with the rest; embeds both under a cap, links the notes (nothing of gbrain's that rewrites one), proves that the search answers" \
+  || no "nightly: after the sync: $(tail -5 "$T/calls" | tr '\n' '|')"
 
 echo "════ 10) gbq + brain_search ════"
 # gbq through its launcher, on this machine; every breakdown of gbrain's: engine/tests/test_gbq.py.
@@ -1674,6 +1675,20 @@ IXENV=(BIAB_PREFERE=claude); ixrun "$KIT"; rc=$?; IXENV=()
 [ "$rc" = 0 ] && ixout | grep -qxF "  ✓ AI agents: Claude Code, as chosen before ($IX/home/.brain-in-a-box/agents.json)" \
   && ixtree | grep '^\.brain-in-a-box/agents.json ' | cmp -s - <(grep '^\.brain-in-a-box/agents.json ' "$IX/tree-claude") \
   && ok "e2e: a re-run keeps agents.json as it was and says so" || no "e2e: re-run lost or rewrote the choice: $(ixout | grep 'AI agents')"
+
+# Team mode: the company's vault is cloned, and an ordinary question reads it (federated).
+git init -q "$IX/co" && git -C "$IX/co" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+ix "$KIT" --company "$IX/co"; rc=$?
+[ "$rc" = 0 ] && [ -d "$IX/home/Documents/BrainCo/.git" ] && ixout | grep -qx "  ✓ company vault indexed" \
+  && [ "$(ixcalls | grep company)" = "$(printf 'gbrain %s\n' "sources add company --path $IX/home/Documents/BrainCo" "sources federate company" "sync --source company --no-embed")" ] \
+  && ok "e2e: --company: the company's vault cloned, and searched with the user's own" || no "e2e: --company (rc $rc): $(ixcalls | grep company | tr '\n' '|') $(ixout | grep -A4 'Team mode')"
+
+# A Bun of the user's own, where gbrain is not installed yet: brought up to the pinned one when a new
+# gbrain would not start on it, left alone otherwise.
+bunned(){ ixhome; rm -rf "$IX/home/DEV"; printf '#!/bin/sh\necho %s\n' "$1" > "$IX/home/.bun/bin/bun"
+          ixrun "$KIT"; ixcalls | grep -c '^curl .*bun\.sh/install'; }
+[ "$(bunned 1.0.0) $(bunned 99.0.0)" = "1 0" ] \
+  && ok "e2e: a new gbrain gets a Bun it can start on" || no "e2e: a Bun too old for gbrain is kept, or a later one replaced"
 
 # A brain kept elsewhere than in ~/.gbrain/brain.pglite (Postgres…) is never left for an empty one (`gbrain init
 # --pglite`), with a new key or none, whatever its model: a key Voyage accepts is only written there. Voyage is asked

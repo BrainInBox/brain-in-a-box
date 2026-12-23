@@ -326,7 +326,7 @@ jobs:
           snap() { for f in update-state.json last-update.json update.lock; do p=~/.gbrain/$f; if [ -e "$p" ]; then echo "$f $(sha256sum < "$p")"; else echo "$f -"; fi; done; }
           before=$(snap)
           out=$(python3 -I ~/.claude/hooks/brain/gbrain_update.py --a-blanc 2>&1); echo "$out"
-          echo "$out" | grep -q 'tags v\* en amont : [1-9]'
+          echo "$out" | grep -q 'versions stables en amont : [1-9]'
           echo "$out" | grep -q 'cision : '
           [ "$(git -C ~/DEV/gbrain rev-parse HEAD)" = "$head" ]
           [ "$(snap)" = "$before" ]
@@ -737,7 +737,7 @@ jobs:
           # Its own lines carry accents: only their ASCII parts are matched.
           $out = (& $py -I "$H\.claude\hooks\brain\gbrain_update.py" --a-blanc 2>&1) -join "`n"; $out
           if ($LASTEXITCODE) { throw "gbrain_update.py --a-blanc exited $LASTEXITCODE" }
-          if ($out -notmatch 'tags v\* en amont : [1-9]') { throw 'the list of gbrain releases was not read' }
+          if ($out -notmatch 'versions stables en amont : [1-9]') { throw 'the list of gbrain releases was not read' }
           if ($out -notmatch 'cision : ') { throw 'no decision printed' }
           if ((git -C "$H\DEV\gbrain" rev-parse HEAD).Trim() -ne $head) { throw 'a dry run moved gbrain' }
           $after = (& $snap) -join "`n"

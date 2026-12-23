@@ -42,8 +42,8 @@ yourself. Ask them to type something only when it must stay out of the chat
 - **Night shift**: the vault is re-indexed every night and the day's
   sessions are summarized. The night check masks secrets, archives old
   memory and flags contradictions, one undoable git commit per fix, report in
-  `Profile/controle.md`. gbrain updates itself to a release at least 7 days
-  old. Nothing to do.
+  `Profile/controle.md`. gbrain updates itself, once a week at most, to a
+  release declared stable. Nothing to do.
 
 ## Getting a beginner started
 

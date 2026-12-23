@@ -2,7 +2,7 @@
 """brain-in-a-box nightly maintenance on Windows (Task Scheduler "BrainNightly", 04:00),
 the counterpart of gbrain-nightly.sh on macOS:
 
-  gbrain update (newest release at least 7 days old) -> night check of the vault
+  gbrain update (newest stable release) -> night check of the vault
   -> commit the vault, send it to origin if there is one (vault_backup.py)
   -> gbrain sync (gbrain-sync-vault.py) -> gbrain embed
   -> index of the search by words (brain_search) -> proof that the search answers (brain-verify).
