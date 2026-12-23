@@ -43,7 +43,7 @@ unpack() {  # unpack $1 (an AppImage built here) into a new folder, printed; its
   local image work
   image=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
   work=$(mktemp -d)
-  (cd "$work" && "$image" --appimage-extract >/dev/null) || { echo "::error::$1 does not unpack"; rm -rf "$work"; exit 1; }
+  (cd "$work" && "$image" --appimage-extract >/dev/null) || { echo "::error::$1 does not unpack" >&2; rm -rf "$work"; exit 1; }
   echo "$work"
 }
 
@@ -51,6 +51,9 @@ if [ "${1:-}" = trim ]; then
   [ "$#" -eq 2 ] || { echo "::error::appimage-tools.sh trim: which AppImage?"; exit 1; }
   image=$2
   pinned_runtime
+  # Unpacking runs the image's own runtime: checked first, or an unpinned one would run here, then be
+  # replaced by the pinned one, and `check` would see nothing.
+  python3 -I "$here/appimage_runtime.py" "$runtime" "$image"
   work=$(unpack "$image")
   trap 'rm -rf "$work"' EXIT
   python3 -I "$here/appimage_libs.py" trim "$work/squashfs-root"

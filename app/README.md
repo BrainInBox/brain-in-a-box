@@ -81,6 +81,7 @@ sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appi
 bash ../../.github/ci/appimage-tools.sh      # the AppImage tools and runtime, pinned and checked (else downloaded unchecked)
 export LDAI_RUNTIME_FILE=~/.cache/tauri/runtime-x86_64   # the pinned runtime, not type2-runtime's "continuous" of the day
 cargo tauri build --ci --target x86_64-unknown-linux-gnu --bundles deb,appimage -- --locked
+bash ../../.github/ci/appimage-tools.sh trim target/x86_64-unknown-linux-gnu/release/bundle/appimage/*.AppImage    # 22.04's libwayland-client out of it
 bash ../../.github/ci/appimage-tools.sh check target/x86_64-unknown-linux-gnu/release/bundle/appimage/*.AppImage
 # target/x86_64-unknown-linux-gnu/release/bundle/{deb,appimage}/
 ```

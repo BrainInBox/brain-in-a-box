@@ -149,7 +149,7 @@ Une entrée :
 - Pourquoi les tests ne l'avaient pas vu : `release.yml` et `test.yml` ne lancent l'AppImage qu'avec
   `--diagnose`, sans fenêtre ni EGL, et le terrain tournait sur 24.04, dont Mesa se contente de wayland 1.20.
   Rien ne comparait ce que l'AppImage embarque à ce qu'un système plus récent attend.
-- Correctif : PR #… (`appimage-tools.sh trim` retire la bibliothèque après le bundle de Tauri, puis
+- Correctif : PR #88 (`appimage-tools.sh trim` retire la bibliothèque après le bundle de Tauri, puis
   réemballe l'AppImage avec l'outil et le runtime épinglés ; `check` refuse une AppImage qui la porte encore).
 - Test de non-régression : `engine/tests/test_appimage_libs.py` (`LibsLeftToTheSystem`,
   `EveryBuildTrimsBeforeItChecks`) ; `appimage-tools.sh check` sur la préversion 203 : rouge.
