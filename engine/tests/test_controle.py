@@ -1670,22 +1670,34 @@ class SessionStart(unittest.TestCase):
         self.assertLessEqual(len(lessons[0]), len("- [2026-10-01] ") + 300)
         self.assertTrue(lessons[0].endswith("…"))
 
-    def test_the_whole_context_fits_what_claude_code_keeps(self):
-        # Above 10,000 characters (UTF-16 units), Claude Code hands Claude a preview and a file's path
-        # instead: the latest lessons, at the end, would be lost. The oldest ones go first.
+    def test_what_to_write_down_is_said_last_in_every_session(self):
+        for profile, lessons in (("Profile", ""), ("Profil", "## 2026-10-01\n- **one** -> rule: x\n")):
+            vault = self.vault(lessons, where=(profile + " brain",))
+            os.rename(os.path.join(vault, "Profile"), os.path.join(vault, profile))
+            for source in ("startup", "clear", "compact"):
+                ctx, _ = self.brain(self.hook(source, BRAIN_DIR=vault))
+                last = ctx.split("\n\n")[-1]
+                self.assertTrue(last.startswith(
+                    "When the person corrects you, states a lasting preference or makes a decision, in any language, "
+                    "write it at once in their own words: %s/lessons.md under today's date, or under \"## Rules\" if it "
+                    "holds for good; a decision goes in Decisions/" % profile), last)
+
+    def test_the_whole_context_fits_what_an_agent_keeps(self):
+        # Above 10,000 characters (UTF-16 units) in Claude Code, 10,000 bytes in Codex, the agent gets a preview and a
+        # file's path instead: what is said at the end would be lost. The oldest lessons go first.
         self.etat()
         self.vault("".join("## 2026-10-%02d\n- **l%02d** -> rule: %s 🧠\n" % (1 + i, i, "w" * 330) for i in range(30)))
         out = self.hook()
         ctx, lessons = self.brain(out)
         self.assertIn("Contrôle de cette nuit", ctx)
-        self.assertLessEqual(len(ctx.encode("utf-16-le")) // 2, 9000)
+        self.assertLessEqual(len(ctx.encode("utf-8")), 9000)
         self.assertGreater(len(lessons), 20)
         self.assertLess(len(lessons), 30)
         self.assertTrue(lessons[-1].startswith("- [2026-10-30] **l29**"), lessons[-1])
         self.assertIn("Their %d latest lessons" % len(lessons), ctx)
         for source in ("clear", "startup"):   # without the night's line: room for one or two more
             ctx2, more = self.brain(self.hook(source))
-            self.assertLessEqual(len(ctx2.encode("utf-16-le")) // 2, 9000, source)
+            self.assertLessEqual(len(ctx2.encode("utf-8")), 9000, source)
             self.assertGreaterEqual(len(more), len(lessons), source)
             self.assertEqual(more[-1], lessons[-1], source)
 

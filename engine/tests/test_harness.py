@@ -110,6 +110,7 @@ class Bridge(Home):
                 said = json.dumps(self.ask(agent, payload), ensure_ascii=False)
                 self.assertIn(json.dumps("<rules>\n%s\n</rules>" % rule)[1:-1], said)
                 self.assertIn("learnt later", said)
+                self.assertIn("in any language, write it at once in their own words: Profile/lessons.md", said)
 
     def test_what_the_night_has_to_tell_the_person_reaches_every_agent(self):
         state = self.home / ".brain-in-a-box" / "controle"
