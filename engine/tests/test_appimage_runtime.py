@@ -5,10 +5,14 @@ type2-runtime's "continuous" release of the day, unchecked, into what release.ym
 
     python -I -m unittest discover -s engine/tests -v
 """
+import hashlib
 import importlib.util
 import io
+import os
 import re
+import shutil
 import struct
+import subprocess
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -75,8 +79,28 @@ class Runtime(unittest.TestCase):
                 self.assertEqual(ar.main([str(tmp / "runtime"), str(tmp / name)]), code)
             self.assertIn(said, out.getvalue())
 
+    @unittest.skipIf(os.name == "nt" or not shutil.which("sha256sum"), "a Linux build script: bash and sha256sum")
+    def test_trim_refuses_an_unpinned_runtime_without_running_it(self):
+        tmp = Path(self._tmp())
+        shutil.copytree(ROOT / ".github" / "ci", tmp / "ci")
+        tools = tmp / "ci" / "appimage-tools.sh"
+        # The script as it is, this test's runtime as the pinned one.
+        text, pins = re.subn(r"(?m)^(runtime-x86_64 )[0-9a-f]{64} ",
+                             r"\g<1>%s " % hashlib.sha256(self.RUNTIME).hexdigest(), tools.read_text(encoding="utf-8"))
+        self.assertEqual(pins, 1)
+        tools.write_text(text, encoding="utf-8")
+        (tmp / "cache" / "tauri").mkdir(parents=True)
+        (tmp / "cache" / "tauri" / "runtime-x86_64").write_bytes(self.RUNTIME)
+        image, ran = tmp / "x.AppImage", tmp / "ran"
+        image.write_text('#!/bin/sh\n: > "$RAN"\nmkdir -p squashfs-root/usr/lib\n', encoding="utf-8")
+        image.chmod(0o755)
+        r = subprocess.run(["bash", str(tools), "trim", str(image)], capture_output=True, text=True, timeout=60,
+                           env=dict(os.environ, XDG_CACHE_HOME=str(tmp / "cache"), TMPDIR=str(tmp), RAN=str(ran)))
+        self.assertFalse(ran.exists(), "trim ran an AppImage whose runtime is not the pinned one")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("does not start with the pinned runtime", r.stdout)
+
     def _tmp(self):
-        import shutil
         import tempfile
         d = tempfile.mkdtemp(prefix="appimage-runtime-")
         self.addCleanup(shutil.rmtree, d, True)

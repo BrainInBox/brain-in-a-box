@@ -4,6 +4,7 @@ the app's screens with the app's own words.
 
     python3 -I -m unittest engine/tests/test_terrain_app.py -v
 """
+import contextlib
 import hashlib
 import io
 import json
@@ -1811,6 +1812,79 @@ def atspi_page(statut="status bar", boutons=(("Revérifier", True), ("Tout insta
                                                  for i, (b, on) in enumerate(boutons)]}]}]}]}]}]}]}
 
 
+def atspi_bienvenue(bouton, boutons=(("Vérifier mon PC", True),)):
+    """The helper's tree of the welcome screen, as Ubuntu 26.04 gives it for the AppImage built on 22.04
+    (recorded, run 51451742525). bouton: the system's name for a button's role."""
+    etapes = ("1 Je regarde ce qui manque sur ton PC.", "2 J’installe Claude, puis tu connectes ton compte (2 min).",
+              "3 J’installe le reste tout seul. Si ça coince, Claude m’aide à réparer.")
+    return {"r": "frame", "n": "Brain in a Box", "x": [250, 110, 782, 705], "k": [
+        {"r": "filler", "n": "", "k": [{"r": "filler", "n": "", "k": [{"r": "filler", "n": "", "k": [
+            {"r": "scroll pane", "n": "", "k": [{"r": "document text", "n": "Brain in a Box", "x": [251, 130, 780, 680], "k": [
+                {"r": "article", "n": "", "k": [{"r": "status bar", "n": "", "l": "polite", "k": [
+                    {"r": "footer", "n": "", "v": "Salut, moi c’est Bibo\u00a0!"},
+                    {"r": "footer", "n": "", "v": "Je vais installer ton second cerveau pour Claude. 10 à 20 minutes, "
+                                                  "tu n’as aucune commande à taper."}]}]},
+                {"r": "article", "n": "", "k": [
+                    {"r": "list", "n": "", "k": [{"r": "list item", "n": l, "v": l} for l in etapes]},
+                    {"r": "footer", "n": "", "v": "Il te faut un abonnement Claude Pro ou Max."},
+                    {"r": bouton, "n": "Je n’ai pas encore Claude Pro", "e": True, "x": [540, 560, 200, 24]}]},
+                {"r": "article", "n": "", "k": [{"r": bouton, "n": b, "e": on, "x": [566 + 160 * i, 736, 150, 41]}
+                                                for i, (b, on) in enumerate(boutons)]}]}]}]}]}]}]}
+
+
+class Accessible:
+    """A node of a helper's tree, as AT-SPI's bindings give it to the helper."""
+
+    def __init__(self, n):
+        self.n, self.kids = n, [Accessible(k) for k in n.get("k") or []]
+
+    def get_role_name(self):
+        return self.n["r"]
+
+    def get_name(self):
+        return self.n["n"]
+
+    def get_attributes(self):
+        return {"live": self.n["l"]} if "l" in self.n else {}
+
+    def get_text_iface(self):
+        return self if "v" in self.n else None
+
+    def get_component_iface(self):
+        return self
+
+    def get_state_set(self):
+        return types.SimpleNamespace(contains=lambda state: self.n.get("e", True))
+
+    def get_child_count(self):
+        return len(self.kids)
+
+    def get_child_at_index(self, i):
+        return self.kids[i]
+
+
+def helper_atspi(arbre, **req):
+    """(the helper's answer to req, the buttons it pressed): its own code, on a window of that tree."""
+    bureau = Accessible({"r": "desktop frame", "n": "main", "k": [{"r": "application", "n": ta.NOM_ATSPI, "k": [arbre]}]})
+    presses = []
+    atspi = types.SimpleNamespace(
+        get_desktop=lambda i: bureau,
+        StateType=types.SimpleNamespace(ENABLED=8), CoordType=types.SimpleNamespace(SCREEN=0),
+        ScrollType=types.SimpleNamespace(ANYWHERE=6),
+        Text=types.SimpleNamespace(get_text=lambda o, a, b: o.n["v"][a:b], get_character_count=lambda o: len(o.n["v"])),
+        Component=types.SimpleNamespace(get_extents=lambda o, c: types.SimpleNamespace(**dict(zip(("x", "y", "width", "height"), o.n["x"]))),
+                                        scroll_to=lambda o, t: True),
+        Action=types.SimpleNamespace(do_action=lambda o, i: presses.append(o.n["n"]) or True))
+    repository = types.SimpleNamespace(Atspi=atspi)
+    gi = types.SimpleNamespace(require_version=lambda name, version: None, repository=repository)
+    out = io.StringIO()
+    with mock.patch.dict(sys.modules, {"gi": gi, "gi.repository": repository}), \
+            mock.patch.object(sys, "argv", ["pilote-atspi.py", json.dumps(dict(req, app=ta.NOM_ATSPI))]), \
+            contextlib.redirect_stdout(out):
+        exec(compile(ta.ATSPI, "pilote-atspi.py", "exec"), {"__name__": "__main__"})
+    return json.loads(out.getvalue()), presses
+
+
 class LinuxReading(unittest.TestCase):
     """PiloteLinux's side of the window: AT-SPI's tree as the robot reads it."""
 
@@ -1836,6 +1910,37 @@ class LinuxReading(unittest.TestCase):
         self.assertEqual(ta.roles_decales(page), {"article": "landmark", "document text": "document web", "footer": "paragraph"})
         self.assertEqual(ta.roles_decales(atspi_page()), {})
         self.assertIn('"document text"', ta.ATSPI, "the helper finds that page and its place too")
+
+    def test_a_button_is_one_under_ubuntu_24_04_s_name_and_26_04_s(self):
+        for role in ("push button", "button"):
+            with self.subTest(role=role):
+                fenetre = atspi_bienvenue(role, (("Vérifier mon PC", True), ("Plus tard", False)))
+                lu = helper_atspi(fenetre, op="lire")[0]["app"]
+                self.assertEqual([(n["n"], n.get("e"), n.get("x")) for _, n in ta._aplatir(lu[0]["arbre"]) if n["r"] == role],
+                                 [("Je n’ai pas encore Claude Pro", True, [540, 560, 200, 24]),
+                                  ("Vérifier mon PC", True, [566, 736, 150, 41]), ("Plus tard", False, [726, 736, 150, 41])])
+                e = ta.ecran_depuis_arbre([{"titre": f["titre"], "arbre": ta.arbre_atspi(f["arbre"])} for f in lu])
+                self.assertEqual(ta.cle_ecran(e), ("bienvenue", None))
+                self.assertEqual(e.boutons, [("Je n'ai pas encore Claude Pro", True), ("Vérifier mon PC", True), ("Plus tard", False)])
+                self.assertEqual(helper_atspi(fenetre, op="bouton", libelle="Vérifier mon PC"),
+                                 ({"ok": True, "bouton": [566, 736, 150, 41], "page": [251, 130, 780, 680]}, []))
+                self.assertEqual(helper_atspi(fenetre, op="bouton", libelle="Vérifier mon PC", presser=True),
+                                 ({"ok": True}, ["Vérifier mon PC"]))
+                self.assertEqual(helper_atspi(fenetre, op="bouton", libelle="Plus tard", presser=True),
+                                 ({"ok": False, "pourquoi": "inactif"}, []))
+
+    def test_a_missing_button_is_missing_under_either_name(self):
+        for role in ("push button", "button"):
+            with self.subTest(role=role):
+                fenetre = atspi_bienvenue(role, ())
+                # Its words in a text, a list or a link's role are no button to click.
+                page = fenetre["k"][0]["k"][0]["k"][0]["k"][0]["k"][0]
+                page["k"][2]["k"] = [{"r": r, "n": "Vérifier mon PC", "v": "Vérifier mon PC"}
+                                     for r in ("footer", "paragraph", "list item", "link", "push button menu", "switch")]
+                e = ta.ecran_depuis_arbre([{"titre": "Brain in a Box", "arbre": ta.arbre_atspi(fenetre)}])
+                self.assertIsNone(e.bouton("Vérifier mon PC"))
+                self.assertEqual(helper_atspi(fenetre, op="bouton", libelle="Vérifier mon PC", presser=True),
+                                 ({"ok": False, "pourquoi": "absent"}, []))
 
     def test_a_live_region_stands_for_a_status_bar_and_a_disabled_button_says_so(self):
         e = ta.ecran_depuis_arbre([{"titre": "x", "arbre": ta.arbre_atspi(atspi_page("section", (("Plus tard", False),)))}])
