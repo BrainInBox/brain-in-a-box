@@ -776,6 +776,7 @@ for f in brain_search.py gbq.py; do place "$REPO/engine/search/$f" "$H/.brain-se
 place "$REPO/engine/bin/gbq" "$BIN/gbq" "gbq → $BIN/gbq"
 place "$REPO/engine/bin/brain-verify" "$BIN/brain-verify" "brain-verify → $BIN/brain-verify"
 place "$REPO/engine/bin/controle" "$BIN/controle" "controle → $BIN/controle"
+place "$REPO/engine/bin/brain-update" "$BIN/brain-update" "brain-update → $BIN/brain-update"
 place "$REPO/engine/bin/importer-memoire" "$BIN/importer-memoire" "importer-memoire → $BIN/importer-memoire"
 for s in gbrain-nightly gbrain-lint gbrain-selfupdate; do
   place "$REPO/engine/nightly/$s.sh" "$HOOKS/$s.sh"
@@ -934,6 +935,10 @@ if [ -n "$EMBED" ]; then
     || warn_log "embedding did not finish (no card on Voyage yet? it allows 3 requests a minute without one). Re-run: gbrain embed --stale --max-usd 1"
 fi
 
+# Everything is in place: the version now here, that a newer one is compared with (brain-update).
+was="$(python3 -I "$REPO/engine/hooks/brain-update.py" --record "$REPO")" || warn "the version was not recorded: you will not hear of newer ones"
+[ -z "$was" ] || warn "version $(cat "$REPO/VERSION") installed, older than the $was that was here: ~/.local/bin/brain-update brings the latest back"
+
 # Proof, not a promise: a real question taken from the vault must come back with its page.
 say "Proof — the memory answers a question"
 MEMORY_OK=1
@@ -966,7 +971,9 @@ if [ -n "$COMPANY_URL" ]; then
 fi
 
 # ── 13. Obsidian (to browse/visualize the vault) ────────────────────────────
-if [ "$OS" = Linux ]; then
+# Not in an update (brain-update): it brings the kit, never an app the person may have taken off.
+if [ -n "${BIAB_UPDATE:-}" ]; then :
+elif [ "$OS" = Linux ]; then
   if with_agent claude; then
     say "Claude Code + Obsidian (to browse your brain)"
     linux_claude

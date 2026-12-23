@@ -23,7 +23,6 @@ session _agents.codex_hook() lets through.
 import datetime as dt
 import json
 import os
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -93,20 +92,6 @@ def left_to_do(nightly):
     return todo
 
 
-def detached(cmd, home, env=None):
-    """Starts cmd in the background, apart from the session that asked for it, its output nowhere."""
-    kw = {"cwd": str(home), "env": env, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
-          "stderr": subprocess.DEVNULL}
-    if os.name != "nt":
-        subprocess.Popen(cmd, start_new_session=True, **kw)
-        return
-    flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
-    try:  # out of the session's job object: closing Claude Code must not kill it halfway
-        subprocess.Popen(cmd, creationflags=flags | 0x01000000, **kw)  # CREATE_BREAKAWAY_FROM_JOB
-    except OSError:  # a job that forbids breaking away; gbrain_update.py rolls back a cut run
-        subprocess.Popen(cmd, creationflags=flags, **kw)
-
-
 def main():
     try:
         raw = sys.stdin.read()
@@ -121,16 +106,17 @@ def main():
             payload = None
         if not _agents.codex_hook("gbrain-update-check", payload):
             return
+    import _kit
     home = Path.home()
     nightly = Path(__file__).resolve().parent / "gbrain-nightly.sh"
     headless = os.environ.get("BRAIN_HEADLESS") == "1" or os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "sdk-cli"
     todo = None if headless else left_to_do(nightly)
     if todo == "all":   # it updates gbrain too
-        detached(["/bin/zsh" if sys.platform == "darwin" else "/bin/bash", str(nightly)], home,
-                 {k: v for k, v in os.environ.items() if k in NIGHT_ENV})
+        _kit.detached(["/bin/zsh" if sys.platform == "darwin" else "/bin/bash", str(nightly)], home,
+                      {k: v for k, v in os.environ.items() if k in NIGHT_ENV})
         return
     if todo == "send":
-        detached([sys.executable, "-I", str(nightly.with_name("controle.py")), "sauvegarde"], home)
+        _kit.detached([sys.executable, "-I", str(nightly.with_name("controle.py")), "sauvegarde"], home)
     data = Path(os.environ.get("GBRAIN_HOME", "").strip() or str(home)) / ".gbrain"
     script = Path(__file__).resolve().parent / "gbrain_update.py"
     if not (home / "DEV" / "gbrain" / ".git").exists() or not script.is_file() or not sys.executable:
@@ -150,7 +136,7 @@ def main():
         pass
     data.mkdir(parents=True, exist_ok=True)
     stamp.write_text(now.strftime("%Y-%m-%dT%H:%M:%SZ") + "\n", encoding="utf-8")
-    detached([sys.executable, "-I", str(script)], home)
+    _kit.detached([sys.executable, "-I", str(script)], home)
 
 
 if __name__ == "__main__":

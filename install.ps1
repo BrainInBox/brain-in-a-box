@@ -15,6 +15,8 @@
   tache de nuit le met a jour (gbrain_update.py : version stable depuis au moins 7 jours, jamais plus bas).
   La tache de nuit fait aussi le controle du cerveau (controle.py, un commit par correction, annulable) ;
   controle.cmd et controle (Git Bash) le lancent a la demande, pour le skill /controle.
+  brain-update.cmd et brain-update (Git Bash) installent la derniere version du kit, une fois que tu as dit oui
+  a ton agent, qui te l'annonce.
   Pre-requis : Windows 10 (1809+) ou 11. Le reste s'installe tout seul.
   Lance par `irm | iex`, le script telecharge le repo dans ~\.brain-in-a-box\src
   (BIAB_ARCHIVE = autre archive .zip, URL ou chemin local).
@@ -983,16 +985,19 @@ $gbqSh = "#!/bin/sh`n# brain-in-a-box : gbq pour Git Bash, meme logique que gbq.
          "[ -n `"`$BRAIN_DIR`" ] || BRAIN_DIR=$(ShQuote (& $fwd $BrainDir))`nexport BRAIN_DIR`n" +
          "exec $(ShQuote (& $fwd $Py)) -I $(ShQuote (& $fwd "$BSDIR\gbq.py")) `"`$@`"`n"
 Place-File "$BIN\gbq" (New-Object Text.UTF8Encoding $false).GetBytes($gbqSh)
-# <nom>.cmd et <nom> (Git Bash) -> <nom>.py : le controle de nuit a la demande (skill /controle) ; la memoire
-# de ChatGPT ou de Claude dans le cerveau (skill importer-memoire, qui passe par Git Bash : cmd.exe relit ses
-# arguments).
-foreach ($n in "controle", "importer-memoire") {
+# <nom>.cmd et <nom> (Git Bash) -> son programme : le controle de nuit a la demande (skill /controle) ; la
+# memoire de ChatGPT ou de Claude dans le cerveau (skill importer-memoire, qui passe par Git Bash : cmd.exe
+# relit ses arguments) ; la preuve que la memoire repond, ou ce qui manque ; la nouvelle version du kit, dont le
+# .cmd tient sur une ligne : cmd.exe relit un .cmd ligne a ligne, et l'installation qu'il lance peut le remplacer.
+foreach ($n in "controle", "importer-memoire", "brain-verify", "brain-update") {
+    $prog = if ($n -eq "brain-verify") { "$BSDIR\$n" } else { "$HOOKS\$n.py" }
+    $end = if ($n -eq "brain-update") { " & exit /b`r`n" } else { "`r`nexit /b %ERRORLEVEL%`r`n" }
     $cmd = "@echo off`r`nsetlocal`r`nset `"BRAIN_DIR=$(To-CmdPath $BrainDir)`"`r`n" +
-           "`"$pyCmd`" -I `"$(To-CmdPath "$HOOKS\$n.py")`" %*`r`nexit /b %ERRORLEVEL%`r`n"
+           "`"$pyCmd`" -I `"$(To-CmdPath $prog)`" %*$end"
     Place-File "$BIN\$n.cmd" $oem.GetBytes($cmd)
     $sh = "#!/bin/sh`n# brain-in-a-box : $n pour Git Bash, meme logique que $n.cmd`n" +
           "[ -n `"`$BRAIN_DIR`" ] || BRAIN_DIR=$(ShQuote (& $fwd $BrainDir))`nexport BRAIN_DIR`n" +
-          "exec $(ShQuote (& $fwd $Py)) -I $(ShQuote (& $fwd "$HOOKS\$n.py")) `"`$@`"`n"
+          "exec $(ShQuote (& $fwd $Py)) -I $(ShQuote (& $fwd $prog)) `"`$@`"`n"
     Place-File "$BIN\$n" (New-Object Text.UTF8Encoding $false).GetBytes($sh)
 }
 $userPath = [Environment]::GetEnvironmentVariable("PATH","User")
@@ -1004,6 +1009,7 @@ if (($env:Path -split ";") -notcontains $BIN) { $env:Path = "$BIN;$env:Path" }
 Ok "gbq installe ($BIN\gbq.cmd + gbq pour Git Bash)"
 Ok "controle installe ($BIN\controle.cmd + controle pour Git Bash)"
 Ok "importer-memoire installe ($BIN\importer-memoire.cmd + importer-memoire pour Git Bash)"
+Ok "brain-update installe ($BIN\brain-update.cmd + brain-update pour Git Bash)"
 
 # 5-6bis. Claude Code, quand il est choisi : ses hooks, son CLAUDE.md et ses skills.
 function Wire-Claude([string]$What) {
@@ -1271,6 +1277,11 @@ if ($GbrainOk) {
 }
 [IO.File]::WriteAllText("$BSDIR\engine", "$Engine`n")
 
+# Tout est en place : la version installee ici, a laquelle brain-update compare la derniere publiee.
+$was = "$(Invoke-Native { & $Py -I "$REPO\engine\hooks\brain-update.py" --record $REPO })".Trim()
+if ($LASTEXITCODE -ne 0) { Warn "version du kit non notee : les nouvelles ne te seront pas annoncees" }
+elseif ($was) { Warn "version $([IO.File]::ReadAllText("$REPO\VERSION").Trim()) posee, plus ancienne que la $was d'avant : $BIN\brain-update.cmd remet la derniere" }
+
 # 8bis. La preuve : les dernieres notes ecrites, demandees par gbq, doivent revenir.
 Say "Preuve : la memoire repond"
 $env:PYTHONIOENCODING = "utf-8"
@@ -1329,9 +1340,10 @@ try {
     Warn "Task Scheduler : $($_.Exception.Message) - recree les taches a la main si besoin"
 }
 
-# 10. Applis : Claude Code (l'agent) et Obsidian (pour voir ton cerveau)
+# 10. Applis : Claude Code (l'agent) et Obsidian (pour voir ton cerveau). Une mise a jour (brain-update) apporte
+# le kit, jamais une appli que tu as pu retirer.
 Say "Claude Code + Obsidian"
-if ($WithClaude -and -not (Find-Claude)) {
+if ($WithClaude -and -not $env:BIAB_UPDATE -and -not (Find-Claude)) {
     Write-Host "  ... Claude Code : installation (installeur officiel d'Anthropic)"
     # Processus a part : l'installeur officiel peut faire `exit`, ce qui fermerait cette fenetre en mode `irm | iex`.
     $psExe = if ($PSVersionTable.PSEdition -eq "Core") { Join-Path $PSHOME "pwsh.exe" } else { Join-Path $PSHOME "powershell.exe" }
@@ -1343,7 +1355,7 @@ if ($WithClaude) {
     if ($Claude) { Ok "Claude Code ($Claude)" } else { Warn "Claude Code non installe - telecharge-le sur https://claude.com/download puis relance" }
 }
 # Obsidian est optionnel : winget seulement, pas d'installeur de secours.
-if (-not (Find-Obsidian)) { $null = Winget-Install "Obsidian.Obsidian" "Obsidian" }
+if (-not $env:BIAB_UPDATE -and -not (Find-Obsidian)) { $null = Winget-Install "Obsidian.Obsidian" "Obsidian" }
 $Obsidian = Find-Obsidian
 if ($Obsidian) { Ok "Obsidian ($Obsidian)" } else { Warn "Obsidian non installe (optionnel, pour voir ton cerveau) : gratuit sur https://obsidian.md" }
 

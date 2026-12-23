@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""SessionStart: one line when something needs the person, nothing otherwise, then the brain.
+"""SessionStart: one line when something needs the person, a sentence when a newer version of the kit is out
+(_kit.py: a fixed one too), nothing otherwise, then the brain.
 
 The night's line. Reads five state files: etat.json, written by controle.py, and
 sauvegarde.json, written by vault_backup.py, in ~/.brain-in-a-box/controle (or
@@ -474,6 +475,13 @@ def kept_part(home, given):
     return KEPT % "\n".join(lines), "lessons.md + " + " · ".join(quotes)
 
 
+def kit_part(home):
+    """(the sentence for the agent when a newer version of the kit is out, nothing shown), or None."""
+    import _kit
+    said = _kit.notice(home)
+    return (said, "") if said else None
+
+
 def quietly(part, *args):
     """A part's answer, or None on any error: one part failing never silences the other."""
     try:
@@ -496,7 +504,9 @@ def main():
         return
     home = os.path.expanduser("~")
     given, held = quietly(recent_lessons, home) or ([], 0)
-    parts = [quietly(check_part, home, held), quietly(kept_part, home, given)] if source == "startup" else []
+    parts = []
+    if source == "startup":
+        parts = [quietly(check_part, home, held), quietly(kept_part, home, given), quietly(kit_part, home)]
     parts = [part for part in parts if part]
     said = [part[0] for part in parts]
     room = CONTEXT_MAX - sum(units(t) + 2 for t in said)

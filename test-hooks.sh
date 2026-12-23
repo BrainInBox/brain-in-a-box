@@ -407,7 +407,7 @@ echo "════ 7) gbrain-update-check — SessionStart catch-up: gbrain's up
 # records how it was started. env -u: a GBRAIN_HOME from your shell would point at your real state.
 UH="$H/update-check"; UB="$UH/.claude/hooks/brain"; UM="$UH/started"
 mkdir -p "$UB" "$UH/DEV/gbrain/.git" "$UH/.gbrain"
-cp "$HB/gbrain-update-check.py" "$REPO"/engine/hooks/{_sans_secret,_redact}.py "$UB/"
+cp "$HB/gbrain-update-check.py" "$HB/_kit.py" "$REPO"/engine/hooks/{_sans_secret,_redact}.py "$UB/"
 cat > "$UB/gbrain_update.py" <<STUB
 import os, sys
 open("$UM", "a").write("isolated=%d leader=%d args=%s\n" % (sys.flags.isolated, os.getsid(0) == os.getpid(), sys.argv[1:]))
@@ -1588,7 +1588,7 @@ chmod +x "\$HOME/.local/bin/codex"
 STUB
 printf '#!/bin/sh\necho "$(basename "$0") $*" >> "%s/calls"\n' "$IX" > "$IX/stub"
 chmod +x "$IB"/* "$IX/stub"
-cp -R "$REPO/install.sh" "$REPO/engine" "$REPO/skills" "$REPO/vault-skeleton" "$REPO/onboarding" "$KIT/"
+cp -R "$REPO/install.sh" "$REPO/VERSION" "$REPO/engine" "$REPO/skills" "$REPO/vault-skeleton" "$REPO/onboarding" "$KIT/"
 printf '#!/bin/sh\necho "test-hooks.sh BIAB_FROM_INSTALL=${BIAB_FROM_INSTALL:-}" >> "%s/calls"\n' "$IX" > "$KIT/test-hooks.sh"
 # The same kit with Codex open on every system, as the PR that opens it will make it, and Codex's
 # installer pinned to the stand-in's: the path without Claude, and both.
@@ -1637,7 +1637,7 @@ ixout(){ sed -E -e "s/$ESC\[[0-9;]*m//g" -e 's/\[[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9
 added(){ diff "$1" "$2" | grep '^>' | sed 's/^> //'; }   # the lines only the second has
 gone(){ diff "$1" "$2" | grep '^<'; }                     # the lines the second lost
 ixcalls(){ cat "$IX/calls" 2>/dev/null; }
-nogate(){ grep -v -e '^\.claude/hooks/brain/_agents\.py ' -e '^\.brain-in-a-box/installed\.json ' "$@"; }   # the open copy's own _agents.py
+nogate(){ grep -v -e '^\.claude/hooks/brain/_agents\.py ' -e '^\.brain-in-a-box/\(installed\|kit\)\.json ' "$@"; }   # the open copy's own _agents.py, and its folder
 ajson(){ python3 -c 'import json, sys; d = json.load(open(sys.argv[1], encoding="utf-8")); print(" ".join("%s=%s" % (k, ",".join(v) if isinstance(v, list) else v) for k, v in sorted(d.items())))' "$IX/home/.brain-in-a-box/agents.json"; }
 TODAY=$(date +%Y-%m-%d)
 
@@ -1680,6 +1680,12 @@ ixrun "$KIT"; rc=$?
   && ok "e2e: a vault already there: saved but the file with a key in it, left as it was; the folder's rights too" \
   || no "e2e: a vault already there (rc $rc): rights $(mode "$EV"), saved: $(git -C "$EV" log --format= --name-only | tr '\n' ' ')"
 
+# What brain-update runs: the same installer, without the apps.
+IXENV=(BIAB_UPDATE=1); ix "$KIT"; rc=$?; IXENV=()
+[ "$rc" = 0 ] && ! ixcalls | grep -qiE '^brew |claude\.ai/install|obsidian' && ! ixout | grep -q "to browse your brain)" \
+  && [ "$(ixtree | grep '^\.claude/')" = "$(grep '^\.claude/' "$IX/tree-default")" ] \
+  && ok "e2e: an update brings the kit, never an app (Obsidian, Claude Code)" || no "e2e: an update installs apps or not the kit (rc $rc): $(ixcalls | grep -iE 'brew|obsidian|claude' | head -3)"
+
 # A brain that is in ~/Brain, where the hooks look too: linked, never a second and empty one beside it.
 ixhome; mkdir -p "$IX/home/Brain/Profile"; printf 'Mine.\n' > "$IX/home/Brain/Profile/lessons.md"; ixrun "$KIT"; rc=$?
 [ "$rc" = 0 ] && [ "$(readlink "$IX/home/Documents/Brain")" = "$IX/home/Brain" ] && [ "$(ls "$IX/home/Brain" "$IX/home/Brain/Profile" | tr '\n' ' ')" = "$IX/home/Brain: Profile  $IX/home/Brain/Profile: lessons.md " ] \
@@ -1698,9 +1704,13 @@ ixtree > "$IX/tree-claude"; ixout > "$IX/out-claude"
   && [ -z "$(gone "$IX/out-default" "$IX/out-claude")" ] \
   && ok "e2e: --agents claude: the default's output, plus the line that says it was recorded" || no "e2e: --agents claude output differs: $(diff "$IX/out-default" "$IX/out-claude")"
 # A re-run without a choice keeps the one made before; BIAB_PREFERE alone (the app's way) changes nothing then.
-# On a Mac, a job deleted since stays so.
+# It is done from a copy of the kit older than what is in place: that is said. On a Mac, a job deleted since stays so.
+printf '{"version": "9999.0.0"}\n' > "$IX/home/.brain-in-a-box/kit.json"
 rm -f "$IX/home/Library/LaunchAgents/"*.gbrain-lint.plist "$IX/calls"
 IXENV=(BIAB_PREFERE=claude); ixrun "$KIT"; rc=$?; IXENV=()
+ixout | grep -qF "version $(cat "$KIT/VERSION") installed, older than the 9999.0.0 that was here: ~/.local/bin/brain-update brings the latest back" \
+  && ! grep -q "older than the" "$IX/out-claude" \
+  && ok "e2e: a version older than the one in place is installed, and said" || no "e2e: an older version came back without a word: $(ixout | grep -i version)"
 if [ "$(uname -s)" != Linux ]; then
   ixout | grep -qF "gbrain-lint: you took it off, left so (to put it back: $(printf %q "$KIT/install.sh") --agents claude)" \
     && [ -z "$(ls "$IX/home/Library/LaunchAgents/"*.gbrain-lint.plist 2>/dev/null)" ] && [ "$(ixcalls | grep -c '^launchctl bootstrap ')" = 2 ] \
@@ -1916,7 +1926,7 @@ done
 # install as it found it; ~/.codex untouched, no ~/.agents. What the change adds (a source, a launcher,
 # a skill master has not) is the one more thing: the lines that name it, its files, the skills'
 # manifest; each of those lines must be there. A skill master has too and this change edits: its
-# files differ, and the skills' manifest. Master is origin/master, which test.yml fetches;
+# files differ, and the skills' manifest. kit.json names the copy that ran. Master is origin/master, which test.yml fetches;
 # .github/ci/same-as-master.ps1 is install.ps1's.
 MK="$IX/master-kit"; rm -rf "$MK"; mkdir -p "$MK"
 if git -C "$REPO" rev-parse -q --verify origin/master >/dev/null 2>&1 \
@@ -1986,6 +1996,7 @@ if git -C "$REPO" rev-parse -q --verify origin/master >/dev/null 2>&1 \
     done)
     [ -n "$want" ] && want=$(printf '%s\n.brain-in-a-box/installed.json\n' "$want" | sort -u)
     [ -n "$added_skills$edited_skills" ] && want=$(printf '%s\n.brain-in-a-box/skills.json\n' "$want" | sort -u)
+    want=$(printf '%s\n.brain-in-a-box/kit.json\n' "$want" | sed '/^$/d' | sort -u)
     [ "$apart" = "$want" ] || bad="$bad $choice:files[$(echo $apart)]not[$(echo $want)]"
     ixtree | grep -E '^\.(codex|agents)/' | cmp -s - "$IX/sm-codex" || bad="$bad $choice:user-codex"
   done

@@ -617,7 +617,7 @@ def install_sh_wires_codex():
     kit, home, stubs = (os.path.join(root, n) for n in ("kit", "home", "bin"))
     os.makedirs(stubs)
     os.makedirs(kit)
-    for name in ("install.sh", "engine", "skills", "vault-skeleton", "onboarding"):
+    for name in ("install.sh", "VERSION", "engine", "skills", "vault-skeleton", "onboarding"):
         (shutil.copytree if os.path.isdir(os.path.join(repo, name)) else shutil.copy)(
             os.path.join(repo, name), os.path.join(kit, name))
     with open(os.path.join(kit, "test-hooks.sh"), "w", encoding="utf-8") as f:
@@ -745,7 +745,7 @@ def install_ps1_wires_codex():
     kit, lad, chome, vault, bun = (os.path.join(root, n) for n in ("kit", "localappdata", "codex-home", "Brain", "bun"))
     os.makedirs(kit)
     os.makedirs(chome)
-    for name in ("install.ps1", "engine", "skills", "vault-skeleton", "onboarding"):
+    for name in ("install.ps1", "VERSION", "engine", "skills", "vault-skeleton", "onboarding"):
         (shutil.copytree if os.path.isdir(os.path.join(repo, name)) else shutil.copy)(
             os.path.join(repo, name), os.path.join(kit, name))
     gate = os.path.join(kit, "engine", "hooks", "_agents.py")
