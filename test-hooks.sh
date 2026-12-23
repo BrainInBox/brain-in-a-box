@@ -850,15 +850,15 @@ for c in sync import; do [ "$(cat "$GC/cwd-$c" 2>/dev/null)" = "$here" ] || bad=
 [ -z "$bad" ] && ok "gbq: a read starts gbrain from / (nothing of the caller's folder reaches Bun), a write from the caller's folder" \
   || no "gbq: gbrain started from the wrong folder:$bad"
 
-BV="$H/bs-vault"; BSI="$H/bs-index.json"; BS="$REPO/engine/search/brain_search.py"
+BV="$H/bs-vault"; BSH="$H/bs-home"; BS="$REPO/engine/search/brain_search.py"
 mkdir -p "$BV/Decisions"
 printf '# Pricing\n\nWe chose the annual plan → cheaper for small teams.\n' > "$BV/Decisions/pricing.md"
 printf '# Lunch\n\nNotes about the cafeteria menu.\n' > "$BV/lunch.md"
-BRAIN_SEARCH_INDEX="$BSI" python3 "$BS" index --brain "$BV" >/dev/null 2>&1
-out=$(BRAIN_SEARCH_INDEX="$BSI" python3 "$BS" query "annual plan" --json 2>/dev/null)
+HOME="$BSH" python3 "$BS" index --brain "$BV" >/dev/null 2>&1
+out=$(HOME="$BSH" BRAIN_DIR="$BV" python3 "$BS" query "annual plan" --json 2>/dev/null)
 python3 -c 'import json,sys; h=json.loads(sys.argv[1])["hits"]; sys.exit(0 if h and h[0]["path"]=="Decisions/pricing.md" else 1)' "$out" 2>/dev/null \
   && ok "brain_search: indexes the vault and ranks the right note first" || no "brain_search: wrong or no ranking"
-BRAIN_SEARCH_INDEX="$BSI" PYTHONIOENCODING=ascii python3 "$BS" query "annual plan" >/dev/null 2>&1 \
+HOME="$BSH" BRAIN_DIR="$BV" PYTHONIOENCODING=ascii python3 "$BS" query "annual plan" >/dev/null 2>&1 \
   && ok "brain_search: a non-UTF-8 console does not crash on '→'" || no "brain_search: crashed on a non-UTF-8 console"
 
 # Windows gbq (engine/search/gbq.py) against a stub gbrain: busy N times, then answers.
@@ -943,7 +943,7 @@ done
 printf '# Lighthouse\n\nThe keeper logs every storm.\n' > "$NV/lighthouse.md"; echo "$FAKE_KEY" > "$NV/.env"
 git init -q --bare "$NW/remote.git"; git -C "$NV" remote add origin "$NW/remote.git"
 nightly_win(){ env -u BUN_INSTALL -u GBRAIN_HOME HOME="$NW" FAKE_API_KEY=canari CLAUDE_CODE_OAUTH_TOKEN=canari-claude-token GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader \
-  GIT_CONFIG_VALUE_0="Authorization: Bearer canari" BRAIN_SEARCH_INDEX="$NW/index.json" python3 "$NWB/windows-nightly.py" --brain "$NV" --git "$GIT"; }
+  GIT_CONFIG_VALUE_0="Authorization: Bearer canari" python3 "$NWB/windows-nightly.py" --brain "$NV" --git "$GIT"; }
 nightly_win
 [ "$(git -C "$NV" status --porcelain)" = "?? .env" ] && git --git-dir="$NW/remote.git" log -1 --format=%s | grep -q nightly \
   && ok "windows nightly: saves and sends the day's notes, but the file with a key in it, even though the night check crashed" || no "windows nightly: vault not saved or not sent"
@@ -964,7 +964,7 @@ grep -q "gbrain sync --source vault --no-pull --no-embed" "$NW/gbrain-calls" 2>/
   && ok "windows nightly: gbrain sync + embed with a spend cap" || no "windows nightly: gbrain steps missing"
 [ ! -f "$NW/gbrain-saw-token" ] && ok "windows nightly: gbrain never gets the Claude token" \
   || no "windows nightly: gbrain got the Claude token ($(tr '\n' ' ' < "$NW/gbrain-saw-token"))"
-grep -q "lighthouse.md" "$NW/index.json" 2>/dev/null && grep -q "nightly done" "$NW/.gbrain/nightly.log" \
+HOME="$NW" BRAIN_DIR="$NV" python3 "$BS" health | grep -q '"count": 2' && grep -q "nightly done" "$NW/.gbrain/nightly.log" \
   && ok "windows nightly: keyword index rebuilt, run logged" || no "windows nightly: no reindex or no log"
 
 echo "════ 11) skills → ~/.claude/skills ════"
