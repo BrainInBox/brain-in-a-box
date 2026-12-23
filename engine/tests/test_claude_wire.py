@@ -5,6 +5,7 @@ put in place, brought up to date, and what the person took out or changed left a
 """
 import json
 import os
+import shlex
 import stat
 import subprocess
 import sys
@@ -19,6 +20,10 @@ START, END = "<!-- brain-in-a-box -->", "<!-- /brain-in-a-box -->"
 NAMES = ["correction-detector.py", "session-logger.py", "session-indexer.py", "session-recap.py",
          "gbrain-update-check.py", "controle-sessionstart.py"]
 WINDOWS = os.name == "nt"
+# What the person is told to type: this copy's installer, or with --ps1 the official line.
+AGAIN = (shlex.quote(str(ENGINE.parent / "install.sh")),
+         "irm https://raw.githubusercontent.com/BrainInBox/brain-in-a-box/master/install.ps1 | iex")
+PUT_BACK = (AGAIN[0] + " --agents claude)", "$env:BIAB_AGENTS='claude'; " + AGAIN[1] + ")")
 
 
 class Home(unittest.TestCase):
@@ -52,7 +57,7 @@ class Home(unittest.TestCase):
     def wired(self):
         """The kit's hooks in settings.json, in order, by event."""
         d = json.loads(self.settings.read_text(encoding="utf-8"))
-        return [(e, os.path.basename((h.get("args") or [h["command"]])[0].replace("\\", "/")))
+        return [(e, os.path.basename((h.get("args") or shlex.split(h["command"]))[0].replace("\\", "/")))
                 for e, groups in d["hooks"].items() for g in groups for h in g["hooks"] if "brain" in json.dumps(h)]
 
     def change(self, function):
@@ -104,7 +109,7 @@ class Hooks(Home):
                 self.without("session-recap.py")
                 said = self.install(ps1=ps1)
                 self.assertNotIn("session-recap.py", [n for _, n in self.wired()])
-                self.assertEqual(len([l for l in said if "session-recap.py" in l]), 1, said)
+                self.assertEqual([l.endswith(PUT_BACK[ps1]) for l in said if "session-recap.py" in l], [True], said)
                 self.install(named=True, ps1=ps1)
                 self.assertIn("session-recap.py", [n for _, n in self.wired()])
 
@@ -151,6 +156,57 @@ class Hooks(Home):
         d = json.loads(self.settings.read_text(encoding="utf-8"))
         self.assertEqual([h["command"] for g in d["hooks"]["Stop"] for h in g["hooks"] if "session-recap" in h["command"]], [own])
 
+    @unittest.skipIf(WINDOWS, "the command line of macOS and Linux")
+    def test_the_commands_run_from_a_home_with_a_space_or_an_apostrophe(self):
+        for name in ("a home", "d'arc"):
+            with self.subTest(name):
+                home = self.home.parent / name
+                self.env.update(HOME=str(home))
+                self.settings = home / ".claude" / "settings.json"
+                hook = home / ".claude" / "hooks" / "brain" / "session-recap.py"
+                hook.parent.mkdir(parents=True, exist_ok=True)
+                hook.write_text("#!/bin/sh\necho ran\n", encoding="utf-8")
+                hook.chmod(0o755)
+                self.install()
+                self.change(lambda d: [h.update(command=str(hook)) for g in d["hooks"]["Stop"] for h in g["hooks"]
+                                       if "session-recap" in h["command"]])   # as an older kit wrote it
+                self.install()
+                before = self.settings.read_bytes()
+                self.install()
+                self.assertEqual(self.settings.read_bytes(), before)
+                said = [subprocess.run(["sh", "-c", h["command"]], capture_output=True, text=True).stdout
+                        for g in json.loads(before)["hooks"]["Stop"] for h in g["hooks"] if "session-recap" in h["command"]]
+                self.assertEqual(said, ["ran\n"])
+
+    def test_the_kit_s_groups_have_the_matcher_cursor_looks_for(self):
+        self.install()
+        self.change(lambda d: [g.pop("matcher") for groups in d["hooks"].values() for g in groups])   # an older kit
+        self.install()
+        groups = [g for groups in json.loads(self.settings.read_text(encoding="utf-8"))["hooks"].values() for g in groups]
+        self.assertEqual([g.get("matcher") for g in groups], ["", "", ""])
+        self.assertEqual(sorted(n for _, n in self.wired()), sorted(NAMES))
+
+    def test_an_older_kit_run_since_leaves_one_hook_each_and_two_matchers_stay_two(self):
+        for ps1 in (False, True):
+            with self.subTest(ps1=ps1):
+                self.install(ps1=ps1)
+                self.change(lambda d: d["hooks"]["SessionStart"][0].update(matcher="startup"))
+                self.change(lambda d: d["hooks"]["SessionStart"].append(dict(d["hooks"]["SessionStart"][0], matcher="clear")))
+                before = json.loads(self.settings.read_text(encoding="utf-8"))
+                self.change(lambda d: d["hooks"]["Stop"].append({"hooks": d["hooks"]["Stop"][0]["hooks"]}))   # as it adds them
+                self.install(ps1=ps1)
+                self.assertEqual(json.loads(self.settings.read_text(encoding="utf-8")), before)
+                self.settings.unlink()
+
+    def test_another_claude_folder_is_said_and_orca_s_is_not(self):
+        said = lambda: [l for l in self.install() if "CLAUDE_CONFIG_DIR" in l]
+        self.env["CLAUDE_CONFIG_DIR"] = str(self.home / "elsewhere")
+        self.assertEqual([l[:5] for l in said()], ["warn "])
+        self.env["ORCA_CLAUDE_CONFIG_DIR"] = self.env["CLAUDE_CONFIG_DIR"]
+        self.assertEqual(said(), [])
+        self.env.update(CLAUDE_CONFIG_DIR=str(self.home / ".claude"), ORCA_CLAUDE_CONFIG_DIR="")
+        self.assertEqual(said(), [])
+
     def test_windows_gets_one_entry_each_with_the_python_of_the_day(self):
         old = str(self.hooks / "session-recap.py")
         self.settings.write_text(json.dumps({"hooks": {"Stop": [
@@ -167,8 +223,10 @@ class Hooks(Home):
             with self.subTest(text):
                 self.settings.write_text(text, encoding="utf-8")
                 for args in (("before",), ("settings", "")):
-                    self.assertIn(where, self.wire(*args, code=1))
-                self.assertIn("NON cables", self.wire("--ps1", sys.executable, "settings", code=1))
+                    said = self.wire(*args, code=1)
+                    self.assertTrue(where in said and said.endswith(" run " + AGAIN[0]), said)
+                said = self.wire("--ps1", sys.executable, "settings", code=1)
+                self.assertTrue("NON cables" in said and said.endswith(" lance " + AGAIN[1]), said)
                 self.assertEqual(self.settings.read_text(encoding="utf-8"), text)
         self.assertFalse(self.manifest.exists())
 
@@ -245,7 +303,7 @@ class Block(Home):
                 for _ in range(2):
                     said = self.install()
                     self.assertEqual(self.get(), "# Mine\n")
-                    self.assertEqual(len([l for l in said if "CLAUDE.md" in l or "block" in l]), 1, said)
+                    self.assertEqual([l.endswith(PUT_BACK[0]) for l in said if "block" in l], [True], said)
         self.install(named=True)
         self.assertIn(START, self.get())
 

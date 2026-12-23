@@ -17,7 +17,6 @@ Replace every `{{PLACEHOLDER}}` in:
 - `Profile/business.md` (their work)
 - `Profile/soul.md` (language, tone)
 - `Profile/stack.md` (their tools)
-- Path B only: your global instructions, in the brain-in-a-box block (after `<!-- brain-in-a-box -->`): `~/.claude/CLAUDE.md` for Claude Code, `~/.codex/AGENTS.md` for Codex (`AGENTS.override.md` there when it has text; `$CODEX_HOME` instead of `~/.codex` when set). It holds {{NAME}}; the language goes in `soul.md`. On Path A, leave it: it is outside the brain, and Claude Code would ask again.
 
 Write these notes in the person's language, headings and explanations included. Keep the file and folder names as they are: programs look for them. In `soul.md`, the language stays under its own heading, the word for "language" in theirs (« ## Langue »), and the line below names it (« Français »): the journal and every session take it from there. Remove the sections that do not apply and the lines left empty. If they do not read French, rewrite `Commence ici.md` (their map of the brain) in their language too, under the same name.
 
@@ -71,7 +70,7 @@ Each of these folders ships a `README.md` (purpose) + `_template.md` (schema). C
 
 ## After the interview (both paths)
 1. **Edit** each Profile file, replacing the `{{...}}` with real answers. Remove irrelevant empty sections.
-2. **Verify**: no `{{` left in `Profile/` (Path B: nor in your global instructions, `~/.claude/CLAUDE.md`; Codex: the `AGENTS.md` above). Read or search the files with your own tools, not a shell command: reading asks nothing.
+2. **Verify**: no `{{` left in `Profile/`. Read or search the files with your own tools, not a shell command: reading asks nothing.
 3. **Save + re-index** — Path A: skip this step and show no command; the night saves and indexes the notes. Path B, with the brain's full path for `<brain>`:
    ```bash
    python3 -I ~/.claude/hooks/brain/_sans_secret.py "<brain>" "onboarding: profile filled"   # commit, but the files with a key in them (Windows: python)

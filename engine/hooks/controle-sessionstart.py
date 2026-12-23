@@ -34,7 +34,8 @@ such, each one a line cleaned as the journal's are, the whole bounded (CONTEXT_M
 out first; the rules that do not fit are counted). A line that is no correction of theirs is held back
 (_lecon_sure.py), and they are told. Then the names of the vault's latest notes (_carte.py; without one to show,
 SEARCH for the agents of the bridge), and what to write down, and where (WRITE_DOWN). Again after /clear and a
-compaction, which lose them; not in a resumed session, which has them.
+compaction, which lose them; not in a resumed session, which has them. When it was last given is dated, per agent
+(received()): the night check says so when an agent goes without it (_agents.muets()).
 
 Between the night's line and the brain, once: what the evening's reflection kept of the person's own words since
 the last time (kept_part). The agent tells them, in their language, and they can say no.
@@ -203,6 +204,27 @@ def summary_lines(home, now):
         return []
     return [("resume", "Le résumé de ta journée échoue depuis le %s : dis-moi “regarde pourquoi”."
              % since.strftime("%d/%m"))]
+
+
+def agent_lines(etat, home, here, seen):
+    """Reds for the agents in use that go without the brain (etat.json, as the last check saw them), and for
+    those a night wired to it (harness.json, by engine/harness/wire.py), told once (seen). Only what is still
+    so; never, to the agent this runs in (here), that it goes without the brain it is being given."""
+    import _kit
+    kit, keys = os.path.join(home, ".brain-in-a-box"), {}
+    checked = parsed((etat or {}).get("dernier_succes"), "%Y-%m-%dT%H:%M:%S")
+    for agent in (etat or {}).get("muets") or []:
+        if agent != here and os.path.getmtime(os.path.join(kit, "received", agent)) < checked.timestamp():
+            keys[agent] = "agent_muet:" + agent
+    for agent, w in (_kit.read(os.path.join(kit, "harness.json")).get("wired") or {}).items():
+        key = "agent_branche:%s:%s" % (agent, w.get("night"))
+        if w.get("night") and key not in seen:
+            keys.setdefault(agent, key)
+    if not keys:
+        return []
+    import _agents   # slow to load: only when there is something to say
+    return [(key, _agents.DIT[key.partition(":")[0]].format(x=_agents.LABEL[agent])) for agent, key in keys.items()
+            if _agents.etat_hook(agent, home, os.environ) == "on"]
 
 
 def update_lines(info, now):
@@ -412,9 +434,17 @@ def brain_context(home, given, held, room, gbq=None):
     return text + latest(lines) + notes + last
 
 
-def check_part(home, held):
+def received(home, agent):
+    d = os.path.join(home, ".brain-in-a-box", "received")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    with open(os.path.join(d, agent), "w") as f:
+        f.write("\n")
+
+
+def check_part(home, held, here):
     """(the night's sentence for the agent, the text shown to the person), or None when
-    there is nothing to say. What was said already: shown.json. held: the lessons held back."""
+    there is nothing to say. What was said already: shown.json. held: the lessons held back.
+    here: the agent this runs in."""
     state = os.environ.get("BRAIN_CONTROLE_DIR") or os.path.join(home, ".brain-in-a-box", "controle")
     gbrain = os.path.join(os.environ.get("GBRAIN_HOME", "").strip() or home, ".gbrain")
     etat = read_json(os.path.join(state, "etat.json"))
@@ -433,6 +463,7 @@ def check_part(home, held):
                      "%d de tes leçons n'ont pas l'air de venir de toi : je les ai mises de côté, tes agents ne les "
                      "suivent pas. Dis-moi “montre-les-moi” pour les garder ou les effacer." % held))
     seen = shown.get("rouge") if isinstance(shown.get("rouge"), dict) else {}
+    reds += quietly(agent_lines, etat, home, here, seen) or []
     parts = [(k, text) for k, text in reds if due(k, seen.get(k), now)][:2]
     if not parts:
         return None
@@ -443,7 +474,7 @@ def check_part(home, held):
             shown[k] = sorted({*told, *listed(etat, k)})
         else:
             seen[k] = now.strftime("%Y-%m-%d")
-    shown["rouge"] = {k: v for k, v in seen.items() if k in {r for r, _ in reds}}
+    shown["rouge"] = {k: v for k, v in seen.items() if k in {r for r, _ in reds} or k.startswith("agent_branche:")}
     quietly(write_shown, shown_path, shown)   # a full disk is what must be said: twice, rather than never
 
     text = " · ".join(t for _, t in parts)
@@ -503,10 +534,11 @@ def main():
     if source not in ("startup", "clear", "compact"):   # a resumed session has it all already
         return
     home = os.path.expanduser("~")
+    agent = "codex" if sys.argv[1:] else payload.get("brain_agent", "claude")   # named by agent-bridge.py
     given, held = quietly(recent_lessons, home) or ([], 0)
     parts = []
     if source == "startup":
-        parts = [quietly(check_part, home, held), quietly(kept_part, home, given), quietly(kit_part, home)]
+        parts = [quietly(check_part, home, held, agent), quietly(kept_part, home, given), quietly(kit_part, home)]
     parts = [part for part in parts if part]
     said = [part[0] for part in parts]
     room = CONTEXT_MAX - sum(units(t) + 2 for t in said)
@@ -520,6 +552,8 @@ def main():
     if shown:   # even if the agent forgets to say it
         out["systemMessage"] = shown
     sys.stdout.write(json.dumps(out) + "\n")
+    if brain and not sys.argv[1:]:
+        quietly(received, home, agent)
 
 
 if __name__ == "__main__":

@@ -9,12 +9,14 @@ speak, the rules, the latest lessons, the names of the latest notes, how to sear
 (controle-sessionstart.py), and the night's work, when it was missed (gbrain-update-check.py).
 What the brain gets: one block per session in the day's journal (its first message, its folder), and, from
 OpenCode, Gemini CLI and Antigravity, the person's messages, kept a week for the evening's reflection. Gemini
-CLI and Antigravity send a command's text as if it had been typed: theirs are for the journal only.
+CLI and Antigravity send a command's text as if it had been typed, and OpenCode 2 a program's message: theirs
+are for the journal only.
 
 Hermes and OpenCode are called by the kit's own plugins (engine/harness/), with
 {"session_id", "prompt", "cwd", "start"}, and get {"brain"}. OpenCode's adds "keep": whether
-this message may be kept, in the journal too. Gemini CLI and Antigravity call it themselves (wired by
-engine/harness/wire.py) and get the answer their documentation asks for.
+this message may be kept (true), in the journal alone ("journal") or not at all. Gemini CLI and
+Antigravity call it themselves (wired by engine/harness/wire.py) and get the answer their
+documentation asks for.
 
 Never blocks an agent: any error is silence, exit code 0. Nothing in a run without a person
 (BRAIN_HEADLESS=1, claude -p) nor for a sub-agent.
@@ -59,10 +61,10 @@ def hook(name, payload, cwd):
         return ""
 
 
-def brain(cwd, source="startup"):
+def brain(agent, cwd, source="startup"):
     """What Claude Code is told, with the search by its full path: on Windows, their shell is not Git Bash."""
     gbq = os.path.join(os.path.expanduser("~"), ".local", "bin", "gbq.cmd" if os.name == "nt" else "gbq")
-    text = hook("controle-sessionstart", {"source": source, "gbq": gbq}, cwd)
+    text = hook("controle-sessionstart", {"source": source, "gbq": gbq, "brain_agent": agent}, cwd)
     if text:
         hook("gbrain-update-check", {}, cwd)
     return text
@@ -166,11 +168,11 @@ def text_of(d, *keys):
 
 def plugin(agent, d):
     sid, prompt, cwd = text_of(d, "session_id"), text_of(d, "prompt"), text_of(d, "cwd")
-    b = brain(cwd) if d.get("start") is True else ""
-    keep = agent == "opencode" and d.get("keep") is True   # Hermes's own database is read
-    noted(agent, sid, prompt, cwd, said=keep or agent == "hermes")
-    if keep:
-        kept(agent, sid, prompt, cwd)
+    b = brain(agent, cwd) if d.get("start") is True else ""
+    keep = d.get("keep") if agent == "opencode" else None   # Hermes's own database is read
+    noted(agent, sid, prompt, cwd, said=keep in (True, "journal") or agent == "hermes")
+    if keep in (True, "journal"):   # daily-reflection.py takes a rule from "opencode", never from "opencode2"
+        kept("opencode" if keep is True else "opencode2", sid, prompt, cwd)
     return {"brain": b}
 
 
@@ -178,7 +180,7 @@ def gemini(agent, d):
     event, cwd, text = text_of(d, "hook_event_name"), text_of(d, "cwd"), ""
     if event == "SessionStart":
         # A resumed session has it already.
-        text = brain(cwd, d["source"]) if d.get("source") in ("startup", "clear") else ""
+        text = brain(agent, cwd, d["source"]) if d.get("source") in ("startup", "clear") else ""
     elif event == "BeforeAgent":
         # Without a terminal (gemini -p), what SessionStart added comes back in front of the message.
         sid, sent = text_of(d, "session_id"), text_of(d, "prompt")
@@ -196,7 +198,7 @@ def antigravity(agent, d):
     if not SID.fullmatch(sid) or text_of(d, "rootConversationId") not in ("", sid):
         return {}
     start, message = seen(agent, sid, prompt)
-    text = brain(cwd) if start else ""
+    text = brain(agent, cwd) if start else ""
     noted(agent, sid, prompt, cwd)
     if message:
         kept(agent, sid, prompt, cwd)

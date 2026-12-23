@@ -2,9 +2,9 @@
 """brain-in-a-box nightly maintenance on Windows (Task Scheduler "BrainNightly", 04:00),
 the counterpart of gbrain-nightly.sh on macOS:
 
-  gbrain update (newest stable release) -> night check of the vault
-  -> commit the vault, send it to origin if there is one (vault_backup.py)
-  -> gbrain sync (gbrain-sync-vault.py) -> gbrain embed
+  gbrain update (newest stable release) -> the brain given to an agent that came after the
+  install -> night check of the vault -> commit the vault, send it to origin if there is one
+  (vault_backup.py) -> gbrain sync (gbrain-sync-vault.py) -> gbrain embed
   -> index of the search by words (brain_search) -> proof that the search answers (brain-verify).
 
 The gbrain steps run only when install.ps1 set gbrain up; the night check only
@@ -167,6 +167,10 @@ def main():
     # it halfway would leave gbrain broken, hence 90 min here.
     if engine == "gbrain" and gbrain.is_file():
         step("gbrain-update", HERE / "gbrain_update.py", ["--log", str(LOG)] + git_arg, 5400, py_env)
+    # Before the check, which says so in the morning. python.exe: pythonw.exe has no output to give an agent.
+    python = Path(sys.executable).with_name("python.exe")
+    step("harness", HERE / "harness" / "wire.py",
+         ["--ps1", str(python if python.is_file() else sys.executable), str(HERE), "new"], 300, py_env)
     sweep_git_lock(vault)
     step("controle", HERE / "controle.py", ["nuit", "--brain", str(vault)] + git_arg, 1500, py_env)
 

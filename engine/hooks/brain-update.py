@@ -26,7 +26,6 @@ import _kit  # noqa: E402
 import gbrain_update as gu  # noqa: E402  (its git, lock and time limits)
 
 REPO_URL = "https://github.com/BrainInBox/brain-in-a-box.git"
-RAW_URL = "https://raw.githubusercontent.com/BrainInBox/brain-in-a-box/v%s/install.ps1"
 ZIP_URL = "https://github.com/BrainInBox/brain-in-a-box/archive/refs/tags/v%s.zip"
 TAG = re.compile(r"[0-9a-f]{40,64}\trefs/tags/v(%s)" % _kit.NUMBER.pattern, re.A)
 CHECK_S, GIT_S, INSTALL_S, VERIFY_S = 10, 300, 45 * 60, 400
@@ -147,7 +146,7 @@ def update(home):
         env = {k: v for k, v in env.items() if k.upper() != "PSMODULEPATH"}   # PowerShell 7's: 5.1 cannot load its modules
         env["BIAB_ARCHIVE"] = ZIP_URL % version
         cmd = [gu.system_tool(r"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile", "-NonInteractive",
-               "-ExecutionPolicy", "Bypass", "-Command", "irm %s | iex" % (RAW_URL % version)]
+               "-ExecutionPolicy", "Bypass", "-Command", _kit.ONE_LINE % ("v" + version)]
     else:
         copy = fetch(home, env, version)
         if not copy:

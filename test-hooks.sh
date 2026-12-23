@@ -604,8 +604,8 @@ assert before.index("« for this session »") < before.index("## Files to fill")
 assert "allow all edits" not in text, "Claude Code 2.1.309 has no such answer"
 assert "« ## Langue »" in text, "soul.md's language under a heading _langue.py finds"
 assert "else `~/Brain`" in (repo / "engine" / "CLAUDE.global.template.md").read_text(encoding="utf-8")
-assert "- Path B only: your global instructions" in before and "On Path A, leave it" in before
-assert "~/.claude/CLAUDE.md" not in path_a
+assert "{{" not in (repo / "engine" / "CLAUDE.global.template.md").read_text(encoding="utf-8") and "~/.claude/CLAUDE.md" not in text, \
+    "a kit's block filled in by hand is the person's from then on: no new version ever reaches it"
 assert '_sans_secret.py "<brain>"' in text and "add -A" not in text, "saved with the look for keys"
 skeleton = (repo / "vault-skeleton" / "CLAUDE.md").read_text(encoding="utf-8")
 assert skeleton.startswith("> Cette note est pour Claude. Pour toi : ouvre « Commence ici ».\n"), "Obsidian lists CLAUDE first"
@@ -616,8 +616,9 @@ echo "════ 9) gbrain-nightly — night check, then commit; waits for the
 # stubbed. python3 (the DNS probe, and the night check) and sleep are shadowed
 # through ~/.bun/bin, which comes first on the nightly's PATH: a dead resolver is
 # faked without waiting 5 min, no real DNS is needed, and the check (controle.py,
-# tested in engine/tests) only records how it was called and exits with $3. The
-# backup (vault_backup.py) is the real one, without its wait between two tries.
+# tested in engine/tests) only records how it was called and exits with $3, as does
+# harness/wire.py before it. The backup (vault_backup.py) is the real one, without
+# its wait between two tries.
 # Under each shell that starts it: zsh (launchd, macOS), bash (systemd and cron, Linux).
 NIGHT_SHELLS="bash"; command -v zsh >/dev/null 2>&1 && NIGHT_SHELLS="zsh bash"
 REAL_PY="$(command -v python3)"
@@ -625,13 +626,14 @@ backup_to() { cp "$REPO"/engine/hooks/{vault_backup,_sans_secret,_redact,_vault_
 FAKE_KEY="sk-ant-api03-$(printf 'A1b2C3d4%.0s' 1 2 3 4 5 6)"
 nightly_run() {   # $1 = probe exit code (0 = network up), $2 = vault remote ("" = a local bare repo), $3 = check's exit code
   NH="$(mktemp -d "${TMPDIR:-/tmp}/biab-nightly.XXXXXX")"
-  mkdir -p "$NH/.bun/bin" "$NH/.gbrain" "$NH/nightly" "$NH/Documents/Brain"
+  mkdir -p "$NH/.bun/bin" "$NH/.gbrain" "$NH/nightly/harness" "$NH/Documents/Brain"
   printf '#!/bin/sh\necho "gbrain $1" >> "$HOME/gbrain-calls"\n[ -z "$CLAUDE_CODE_OAUTH_TOKEN" ] || echo "gbrain $1" >> "$HOME/gbrain-saw-token"\nexit 0\n' > "$NH/.bun/bin/gbrain"
   printf '#!/bin/sh\nexit 0\n' > "$NH/.bun/bin/sleep"
-  printf '#!/bin/sh\ncase "$*" in *controle.py*) echo "$*" >> "$HOME/controle.calls"; exit %s;; *vault_backup.py*) exec "%s" "$@" --wait 0;; *_vault_write.py) exec "%s" "$@";; esac\nexit %s\n' \
+  printf '#!/bin/sh\ncase "$*" in *controle.py*|*wire.py*) echo "$*" >> "$HOME/controle.calls"; exit %s;; *vault_backup.py*) exec "%s" "$@" --wait 0;; *_vault_write.py) exec "%s" "$@";; esac\nexit %s\n' \
     "${3:-0}" "$REAL_PY" "$REAL_PY" "$1" > "$NH/.bun/bin/python3"
   printf '#!/bin/sh\nexit 0\n' > "$NH/nightly/gbrain-selfupdate.sh"
   cp "$REPO/engine/nightly/gbrain-nightly.sh" "$REPO/engine/hooks/controle.py" "$NH/nightly/"; backup_to "$NH/nightly"
+  cp "$REPO/engine/harness/wire.py" "$NH/nightly/harness/"
   chmod +x "$NH/.bun/bin/"* "$NH/nightly/"*.sh
   git init -q --bare "$NH/remote.git"
   git -C "$NH/Documents/Brain" init -q
@@ -655,9 +657,11 @@ grep -q "$FAKE_KEY" "$NH/Documents/Brain/export.csv" && ! grep -qF "$FAKE_KEY" "
   && echo '{"source": "startup"}' | env -u CLAUDE_CODE_ENTRYPOINT -u BRAIN_DIR -u BRAIN_CONTROLE_DIR HOME="$NH" python3 "$HB/controle-sessionstart.py" \
     | python3 -c 'import json,sys; assert "Le fichier export.csv contient une clé" in json.load(sys.stdin)["systemMessage"]' \
   && ok "$NSH: that file stays as it was, and the morning names it" || no "$NSH: the file left out was changed, or the morning says nothing"
-[ "$(cat "$NH/controle.calls" 2>/dev/null)" = "-I $(cd "$NH/nightly" && pwd -P)/controle.py nuit --brain $NH/Documents/Brain" ] \
+ND="$(cd "$NH/nightly" && pwd -P)"
+[ "$(cat "$NH/controle.calls" 2>/dev/null)" = "$(printf '%s\n' "-I $ND/harness/wire.py $ND new" "-I $ND/controle.py nuit --brain $NH/Documents/Brain")" ] \
   && [ -n "$(first '^\[controle\] exit 0$')" ] && [ "$(first '^\[controle\] exit')" -lt "$(first 'vault pushed')" ] \
-  && ok "$NSH: night check: python -I controle.py nuit on the vault, '[controle] exit 0' logged before the push" || no "$NSH: night check not run as expected: $(cat "$NH/controle.calls" 2>/dev/null)"
+  && ok "$NSH: the agents that came since, then the night check: python -I controle.py nuit on the vault, '[controle] exit 0' logged before the push" \
+  || no "$NSH: agents or night check not run as expected: $(cat "$NH/controle.calls" 2>/dev/null)"
 grep -q "gbrain embed" "$NH/gbrain-calls" 2>/dev/null && [ ! -f "$NH/gbrain-saw-token" ] \
   && ok "$NSH: nightly: gbrain never gets a CLAUDE_CODE_OAUTH_TOKEN the job was started with" || no "$NSH: nightly: gbrain got the Claude token ($(tr '\n' ' ' < "$NH/gbrain-saw-token"))"
 NK="$NH/.brain-in-a-box/nuit.lock"
@@ -854,12 +858,12 @@ HOME="$BSH" BRAIN_DIR="$BV" PYTHONIOENCODING=ascii python3 "$BS" query "annual p
   && ok "brain_search: a non-UTF-8 console does not crash on '→'" || no "brain_search: crashed on a non-UTF-8 console"
 
 # Windows nightly (engine/nightly/windows-nightly.py), installed next to the hooks as install.ps1 does:
-# gbrain update, night check, then commits the vault, syncs, embeds, reindexes, proves. The update and
-# the check are stubs that record how and when they ran; the check crashes (exit 3). The
-# nightly has a *KEY* variable and git settings in its environment (as a Claude Code session
+# gbrain update, the agents that came since, night check, then commits the vault, syncs, embeds,
+# reindexes, proves. The first three are stubs that record how and when they ran; the check crashes
+# (exit 3). The nightly has a *KEY* variable and git settings in its environment (as a Claude Code session
 # passes them): neither reaches the update or the check, and git still works for them.
 NW="$H/nightly-home"; NV="$NW/Brain"; NWB="$NW/.claude/hooks/brain"; GIT="$(command -v git)"
-mkdir -p "$NW/.bun/bin" "$NW/.brain-search" "$NW/.local/bin" "$NV" "$NWB"
+mkdir -p "$NW/.bun/bin" "$NW/.brain-search" "$NW/.local/bin" "$NV" "$NWB/harness"
 cp "$BS" "$REPO/engine/search/gbq.py" "$REPO/engine/bin/brain-verify" "$NW/.brain-search/"; echo gbrain > "$NW/.brain-search/engine"
 cp "$REPO/engine/nightly/windows-nightly.py" "$REPO/engine/nightly/gbrain-sync-vault.py" "$NWB/"; cp "$REPO/engine/bin/gbq" "$NW/.local/bin/"; backup_to "$NWB"
 cat > "$NW/.bun/bin/gbrain" <<STUB
@@ -869,7 +873,7 @@ echo "gbrain \$*" >> "$NW/gbrain-calls"
 [ "\$1 \$2" != "sources list" ] || echo '{"sources": [{"id": "vault", "local_path": "$NV"}]}'
 STUB
 chmod +x "$NW/.bun/bin/gbrain"
-for st in gbrain_update:0 controle:3; do
+for st in gbrain_update:0 harness/wire:0 controle:3; do
   cat > "$NWB/${st%:*}.py" <<STUB
 import os, subprocess, sys
 dirty = bool(subprocess.run(["git", "-C", "$NV", "status", "--porcelain"], capture_output=True).stdout.strip())
@@ -890,14 +894,14 @@ nightly_win(){ env -u BUN_INSTALL -u GBRAIN_HOME HOME="$NW" FAKE_API_KEY=canari 
 nightly_win
 [ "$(git -C "$NV" status --porcelain)" = "?? .env" ] && git --git-dir="$NW/remote.git" log -1 --format=%s | grep -q nightly \
   && ok "windows nightly: saves and sends the day's notes, but the file with a key in it, even though the night check crashed" || no "windows nightly: vault not saved or not sent"
-[ "$(cat "$NW/steps" 2>/dev/null)" = "$(printf 'gbrain_update isolated=1 dirty=1 secret=0 args=--log %s --git %s\ncontrole isolated=1 dirty=1 secret=0 args=nuit --brain %s --git %s' "$NW/.gbrain/nightly.log" "$GIT" "$NV" "$GIT")" ] \
-  && ok "windows nightly: gbrain update, then the night check, before the commit (python -I, no credential)" \
+[ "$(cat "$NW/steps" 2>/dev/null)" = "$(printf 'gbrain_update isolated=1 dirty=1 secret=0 args=--log %s --git %s\nharness/wire isolated=1 dirty=1 secret=0 args=--ps1 %s %s new\ncontrole isolated=1 dirty=1 secret=0 args=nuit --brain %s --git %s' "$NW/.gbrain/nightly.log" "$GIT" "$(python3 -c 'import sys; print(sys.executable)')" "$(cd "$NWB" && pwd -P)" "$NV" "$GIT")" ] \
+  && ok "windows nightly: gbrain update, the agents that came since, then the night check, before the commit (python -I, no credential)" \
   || { no "windows nightly: update/check not run as expected"; cat "$NW/steps" 2>/dev/null; }
 NL="$NW/.gbrain/nightly.log"
 grep -q "^\[gbrain-update\] exit 0$" "$NL" && grep -q "^\[controle\] exit 3$" "$NL" \
   && grep -q "gbrain_update wrote its own line" "$NL" && grep -q "gbrain_update printed this" "$NL" && grep -q "^\[proof\] exit 0$" "$NL" \
   && ok "windows nightly: each step's exit code and output in nightly.log" || no "windows nightly: step results missing from the log"
-rm -f "$NW/steps" "$NWB/controle.py"; echo brain_search > "$NW/.brain-search/engine"
+rm -f "$NW/steps" "$NWB/controle.py" "$NWB/harness/wire.py"; echo brain_search > "$NW/.brain-search/engine"
 nightly_win
 [ ! -f "$NW/steps" ] && grep -q "^\[controle\] not installed: skipped$" "$NL" \
   && ok "windows nightly: no update on a keyword brain, no check before controle.py is installed" || no "windows nightly: a step ran that should not"
@@ -946,7 +950,8 @@ for d in sorted(p for p in Path(sys.argv[1]).iterdir() if p.is_dir()):
 print("  bad: %s" % ", ".join(bad)) if bad else None
 sys.exit(1 if bad else 0)
 PY
-  ! grep -rqi --exclude=LICENSE 'hermes' "$REPO/skills" && ok "skills: no Hermes leftovers in the bundled skills (attributions aside)" || no "skills: Hermes references remain"
+  ! grep -rhi --exclude=LICENSE 'hermes' "$REPO/skills" | grep -qv 'plugins disable brain-in-a-box' \
+    && ok "skills: no Hermes leftovers in the bundled skills (attributions, and how to unplug it, aside)" || no "skills: Hermes references remain"
 fi
 
 echo "════ 12) install.sh keeps what it replaces ════"
@@ -1060,6 +1065,9 @@ PY
 cp "$SJ" "$SH/ref"; out=$(ms)
 [ "$(baks)" = 1 ] && cmp -s "$SH/ref" "$SJ" && echo "$out" | grep -q "already registered" \
   && ok "settings: a re-run with the hooks already there writes nothing" || no "settings: needless rewrite or backup"
+out=$( ok(){ :; }; warn(){ echo "$*"; }; KEPT=""; claude_before "$SH"; CLAUDE_CONFIG_DIR="$SH/other" claude_wire "$SH" settings; echo "kept:$KEPT" )
+echo "$out" | grep -q "^CLAUDE_CONFIG_DIR is $SH/other" && echo "$out" | grep -qx "kept:" \
+  && ok "settings: a Claude Code that reads another folder is said, CLAUDE.md not listed as changed" || no "settings: another Claude folder not said, or CLAUDE.md listed as changed: $out"
 rm -f "$SJ" "$SH/.claude"/settings.json.bak-*; mkdir -p "$SH/dotfiles"; printf '{}\n' > "$SH/dotfiles/settings.json"
 ln -s ../dotfiles/settings.json "$SJ"; ms >/dev/null
 [ -L "$SJ" ] && grep -q correction-detector "$SH/dotfiles/settings.json" \
@@ -1485,20 +1493,16 @@ cxhome; out=$(cx codex_wire)
   && ok "codex wire: without Codex, hooks.json written, nothing approved, and said" || no "codex wire: no-Codex path: $out"
 
 # The global AGENTS.md: the kit's block once, after the user's text; in AGENTS.override.md when that
-# is the one Codex reads; the template's few lines about Claude's own file turned into Codex's.
+# is the one Codex reads.
 cxhome; printf 'My own rules.\n' > "$CD/AGENTS.md"
 out=$(cx codex_global); out2=$(cx codex_global)
 python3 - "$CD/AGENTS.md" "$REPO/engine/CLAUDE.global.template.md" <<'PY' && echo "$out" | grep -q "OK ~/.codex/AGENTS.md: the kit's block appended (your content kept)" \
   && echo "$out2" | grep -q "already has the kit's block" \
-  && ok "codex AGENTS.md: the user's text kept, the kit's block once: the template, only its lines about CLAUDE.md made Codex's" || no "codex AGENTS.md: $out | $out2"
+  && ok "codex AGENTS.md: the user's text kept, the kit's block once, with what Codex needs to know of CLAUDE.md" || no "codex AGENTS.md: $out | $out2"
 import sys
 text, tpl = open(sys.argv[1], encoding="utf-8").read(), open(sys.argv[2], encoding="utf-8").read()
-assert text.startswith("My own rules.\n\n<!-- brain-in-a-box -->\n# AGENTS.md — Global directives ({{NAME}})\n"), text[:120]
-assert text.count("<!-- brain-in-a-box -->") == 1 and "~/.claude/CLAUDE.md" not in text and "If you already had a `~/.codex/AGENTS.md`" in text
-block = text.split("<!-- brain-in-a-box -->\n", 1)[1].split("\n")
-extra = [l for l in block if l not in tpl.split("\n")]
-assert len(extra) == 3 and extra[2].startswith("Codex does not load `CLAUDE.md` files."), extra
-assert [l for l in tpl.split("\n") if l not in block] == [tpl.split("\n")[0], tpl.split("\n")[2]]
+assert text.startswith("My own rules.\n\n<!-- brain-in-a-box -->\n" + tpl + "\nCodex does not load `CLAUDE.md` files."), text[:120]
+assert text.count("<!-- brain-in-a-box -->") == 1
 PY
 cxhome; printf '  \n' > "$CD/AGENTS.override.md"; cx codex_global >/dev/null
 grep -q "brain-in-a-box" "$CD/AGENTS.md" && [ "$(cat "$CD/AGENTS.override.md")" = "  " ] \
@@ -1506,10 +1510,6 @@ grep -q "brain-in-a-box" "$CD/AGENTS.md" && [ "$(cat "$CD/AGENTS.override.md")" 
 cxhome; printf 'Override.\n' > "$CD/AGENTS.override.md"; out=$(cx codex_global)
 grep -q "brain-in-a-box" "$CD/AGENTS.override.md" && [ ! -e "$CD/AGENTS.md" ] && echo "$out" | grep -q "Codex reads this file instead of AGENTS.md" \
   && ok "codex AGENTS.md: an AGENTS.override.md with text is the one Codex reads: the block goes there, and that is said" || no "codex AGENTS.md: override not used: $out"
-cxhome; sed 's/^# CLAUDE.md — Global directives/# Directives/' "$REPO/engine/CLAUDE.global.template.md" > "$CX/tpl.md"
-out=$( (H="$CXH" HOME="$CXH" CODEX_DIR="$CD"; codex_py global "$CD" "$CX/tpl.md") ); rc=$?
-[ "$rc" = 1 ] && [ ! -e "$CD/AGENTS.md" ] && echo "$out" | grep -q 'no longer has the line "# CLAUDE.md — Global directives"' \
-  && ok "codex AGENTS.md: a template whose Claude lines moved writes no half-made block for Codex" || no "codex AGENTS.md: changed template: $out"
 
 # gbq's two reads allowed at the kit's gbq only; the vault's AGENTS.md placed only when missing.
 cxhome; out=$(cx codex_rules)
@@ -1899,22 +1899,24 @@ ixrun "$IX/kit-codex" --agents codex; rc=$?
 
 # Claude alone with a Codex of the user's own: nothing of ~/.codex read into the output, nothing written there,
 # even when its hooks.json names one of the kit's hooks (wired by hand): only a Codex the kit wired is
-# told it is not chosen any more.
+# told it is not chosen any more. Closed, it is said to be seen and not wired, and that is all.
 ixhome; mkdir -p "$IX/home/.codex/sessions/2026/10/16" "$IX/home/.agents"
 printf 'model = "gpt-x"\n[hooks]\n' > "$IX/home/.codex/config.toml"; printf 'Mine.\n' > "$IX/home/.codex/AGENTS.md"
 printf '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "/x/mine.sh"}, {"type": "command", "command": "%s/.claude/hooks/brain/session-logger.py"}]}]}}\n' \
   "$IX/home" > "$IX/home/.codex/hooks.json"
 printf '{}\n' > "$IX/home/.codex/sessions/2026/10/16/rollout-x.jsonl"
 ixtree | grep -E '^\.(codex|agents)/' > "$IX/codex-mine"
+printf '▶ Your brain in the other agents found here\n  ⚠ Codex: seen here, not wired: the kit cannot do it yet\n' > "$IX/codex-seen"
 bad=""
 for kit in "$KIT" "$IX/kit-codex"; do
   ixrun "$kit"; rc=$?
-  ixtree | grep -E '^\.(codex|agents)/' | cmp -s - "$IX/codex-mine" && [ "$rc" = 0 ] && ixout | sed "s#$IX/kit-codex#$IX/kit#g" | cmp -s - "$IX/out-default" \
+  added "$IX/out-default" <(ixout | sed "s#$IX/kit-codex#$IX/kit#g") | cmp -s - "$([ "$kit" = "$KIT" ] && echo "$IX/codex-seen" || echo /dev/null)" || bad="$bad said-$(basename "$kit")"
+  ixtree | grep -E '^\.(codex|agents)/' | cmp -s - "$IX/codex-mine" && [ "$rc" = 0 ] && [ -z "$(gone "$IX/out-default" <(ixout | sed "s#$IX/kit-codex#$IX/kit#g"))" ] \
     && [ ! -e "$IX/home/.agents/skills" ] && [ ! -e "$IX/home/.brain-in-a-box/codex-hooks-poses.json" ] || bad="$bad $(basename "$kit")"
   rm -rf "$IX/home/.brain-in-a-box" "$IX/home/.claude" "$IX/home/Documents" "$IX/home/Library" "$IX/home/.local" "$IX/home/.config" \
          "$IX/calls" "$IX/crontab"
 done
-[ -z "$bad" ] && ok "e2e: Claude alone, a Codex of the user's own beside it (closed or open): ~/.codex untouched, the output the default's" \
+[ -z "$bad" ] && ok "e2e: Claude alone, a Codex of the user's own beside it (closed or open): ~/.codex untouched, the output the default's, but the line saying it is not wired where it is closed" \
   || no "e2e: Claude alone touched the user's own Codex:$bad"
 
 # Claude alone, install.sh says and does what master's does: master's, then this one's, each in a new
@@ -1938,6 +1940,11 @@ if git -C "$REPO" rev-parse -q --verify origin/master >/dev/null 2>&1 \
   skel=$(git -C "$REPO" diff --name-only origin/master -- vault-skeleton engine/CLAUDE.global.template.md \
     | sed -e 's#^vault-skeleton/#Documents/Brain/#' -e 's#^engine/CLAUDE\.global\.template\.md$#.claude/CLAUDE.md#')
   [ -e "$MK/engine/claude/wire.py" ] || skel=$(printf '%s\n.claude/CLAUDE.md\n' "$skel")   # the block's end marker, until master writes it
+  grep -qs shlex "$MK/engine/claude/wire.py" || skel=$(printf '%s\n.claude/settings.json\n' "$skel")   # its hooks' matcher, until then
+  # What the night runs for the agents that come later: what differs, and all of it until master copies it.
+  night=$(git -C "$REPO" diff --name-only origin/master -- engine/harness engine/CLAUDE.global.template.md)
+  grep -q 'HOOKS/harness' "$MK/install.sh" || night=$(git -C "$REPO" ls-files engine/harness engine/CLAUDE.global.template.md)
+  skel=$(printf '%s\n' "$skel" "$(printf '%s\n' "$night" | sed 's#^engine/#.claude/hooks/brain/#')")
   # What it adds: the line install.sh prints for each new copy, install_skills.py's for a new skill.
   added=$(git -C "$REPO" diff --diff-filter=A --name-only origin/master -- engine/hooks engine/bin skills)
   added_skills=$(printf '%s\n' "$added" | sed -nE 's#^skills/([^/]+)/SKILL\.md$#\1#p' | sort -u)
@@ -1950,12 +1957,18 @@ if git -C "$REPO" rev-parse -q --verify origin/master >/dev/null 2>&1 \
   for n in $added_skills; do printf '^  (installed|up to date) +%s$\n' "$(smesc "$n")" >> "$IX/sm-added"; done
   # gbq's Python, until master's install.sh puts it there.
   grep -q 'engine/search' "$MK/install.sh" || printf '^  ✓ (brain_search|gbq)\\.py$\n' >> "$IX/sm-added"
+  # The night's copies, and the user's Codex seen but not wired, until master says them.
+  grep -q 'HOOKS/harness' "$MK/install.sh" || printf '^  ✓ (harness/.*|CLAUDE\\.global\\.template\\.md)$\n' >> "$IX/sm-added"
+  grep -q PAS_ENCORE "$MK/engine/hooks/_agents.py" || sed 's/^/^/; s/$/$/' "$IX/codex-seen" >> "$IX/sm-added"
   smmine(){ if [ -s "$IX/sm-added" ]; then grep -Ev -f "$IX/sm-added" "$1"; else cat "$1"; fi; }
   # The kits' folders, and mktemp's names (install.sh hands crontab a file of its own). What the proof
   # answers is the search's, not install.sh's; whose the vault is, gbrain-sync-vault.py asks.
   smnorm(){ sed -E -e "s#$MK#<kit>#g" -e "s#$KIT#<kit>#g" -e 's#/tmp\.[A-Za-z0-9]{6,}/#/tmp.<x>/#g' \
+    -e 's#\.bak-[0-9]{8}-[0-9]{6}#.bak-<date>#g' \
     -e '/^  (✓|⚠) (the memory answers:|asked for, |no note to ask for |the search |no page |no vault |gbq )/d' \
     -e '/^⚠ But the memory does not answer yet: |^  [^ ]*\/brain-verify "|^  Why: |^gbrain sources writer status /d'; }
+  # Until master knows its hooks in a group with a matcher, its run between the two adds them again, and each keeps the file it found.
+  smtree(){ if grep -qs shlex "$MK/engine/claude/wire.py"; then cat "$1"; else grep -v '^\.claude/settings\.json\.bak-' "$1"; fi; }
   smrun(){ local name="$1" kit="$2" log="$IX/home/.brain-in-a-box/install.log" from; shift 2
     from=$(( $( [ -f "$log" ] && wc -c < "$log" || echo 0) + 1 ))
     rm -f "$IX/calls"; ixrun "$kit" "$@"; echo "$?" > "$IX/sm-$name.rc"
@@ -1985,7 +1998,7 @@ if git -C "$REPO" rev-parse -q --verify origin/master >/dev/null 2>&1 \
       done < "$IX/sm-added"
     done
     [ -s "$IX/sm-b.log" ] || bad="$bad $choice:no-command-in-install.log"
-    cmp -s "$IX/sm-b.tree" "$IX/sm-b2.tree" || bad="$bad $choice:re-run-changed-the-install"
+    cmp -s <(smtree "$IX/sm-b.tree") <(smtree "$IX/sm-b2.tree") || bad="$bad $choice:re-run-changed-the-install"
     # A tree's line: the path (a note's name may hold a space), its mode, its hash.
     apart=$(diff "$IX/sm-m.tree" "$IX/sm-b.tree" | sed -n 's/^[<>] \(.*\) [^ ]* [^ ]*$/\1/p' | sort -u)
     want=$(sed -E 's/ [^ ]+ [^ ]+$//' "$IX/sm-b.tree" | while IFS= read -r f; do

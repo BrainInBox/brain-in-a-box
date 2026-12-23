@@ -41,6 +41,7 @@ in 3 short lines. The script is the only one that fixes: never edit a note yours
 | to group lessons into rules | see "Lessons" below |
 | a backup now, or to know what stops it | `~/.local/bin/controle sauvegarde`: its last line is `[backup] done`, or what is wrong |
 | no more reminder that their notes are only here | `~/.local/bin/controle sauvegarde --copie-ailleurs` |
+| another agent to stop getting the brain | Hermes: `hermes plugins disable brain-in-a-box`. OpenCode: delete `~/.config/opencode/plugins/brain-in-a-box.js`. Gemini CLI: take the hooks that run `agent-bridge.py` out of `~/.gemini/settings.json`. Antigravity: take `brain-in-a-box` out of `~/.gemini/config/hooks.json`. Then delete the block from `<!-- brain-in-a-box -->` to `<!-- /brain-in-a-box -->`, which still tells the agent to read the notes: in `~/.gemini/GEMINI.md` for Gemini CLI and Antigravity (both read it: if they keep one of the two, ask them first), in `~/.config/opencode/AGENTS.md` for OpenCode, if it is there. The kit puts none of it back, as long as `~/.brain-in-a-box` is left alone |
 
 `controle nuit` is the nightly's own command: use `maintenant` instead. On Windows
 without Git Bash, `controle.cmd` takes the same arguments. Never stop a running

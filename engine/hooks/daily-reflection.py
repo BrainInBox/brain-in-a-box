@@ -16,7 +16,7 @@ Sources, all read-only:
     the day, when Codex is one of them (never without agents.json).
   - Hermes sessions (~/.hermes/state.db), when Hermes is installed.
   - What the person wrote to OpenCode, Gemini CLI and Antigravity, which
-    agent-bridge.py keeps for SAID_DAYS days: from the last two, for the journal only.
+    agent-bridge.py keeps for SAID_DAYS days: for the journal only, but from OpenCode 1.
   - A digest of your own git commits that day: the authoritative record of
     what was produced, since the chat under-reports the busiest days.
 
@@ -979,8 +979,9 @@ def merge_memory(note, base, day, draft, lang=None):
 # ── Profile/lessons.md, what the person said ────────────────────────────────
 
 # A session whose "user:" lines the person typed, by its label: no program started it. Not Gemini CLI's nor
-# Antigravity's: nothing there tells the text of a command from what was typed. Not Hermes's: it writes some of
-# them itself (a task that ends, a goal it goes on with), and other people may talk to it.
+# Antigravity's: nothing there tells the text of a command from what was typed. Nor OpenCode 2's ("opencode2"): a
+# program's messages look the same. Not Hermes's: it writes some of them itself (a task that ends, a goal it goes
+# on with), and other people may talk to it.
 TYPED_IN = re.compile(r"(?:claude|codex|opencode) \S+ · cwd=")
 USER_ENTRY = re.compile(r"(?m)^\d\d:\d\d user: (.*(?:\n    \| .*)*)")
 PASTED = re.compile(r"(?s)\s*<pasted_content([^>\n]{0,100})>.*?(?:</pasted_content\1>\s*|\Z)")

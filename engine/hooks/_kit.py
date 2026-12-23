@@ -8,12 +8,15 @@ agent, and nothing is downloaded nor run before the person says yes (brain-updat
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NUMBER = re.compile(r"(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,3})", re.A)
+# Windows: the official line, of a branch or of a version's tag.
+ONE_LINE = "irm https://raw.githubusercontent.com/BrainInBox/brain-in-a-box/%s/install.ps1 | iex"
 DAY_S = 86400
 AGAIN_S = 7 * DAY_S
 NOTICE = ("A newer version of Brain in a Box, the kit behind this person's memory, is ready. Once you have answered "
@@ -58,6 +61,14 @@ def dotted(version):
 
 def installed(home):
     return numbers(read(os.path.join(folder(home), "kit.json")).get("version"))
+
+
+def again(kit, windows, choice="", value=""):
+    """What to type to install again, with a choice (agents, harness): the installer of this copy of the
+    kit; on Windows the official line, which is how it is installed there."""
+    if windows:
+        return ("$env:BIAB_%s='%s'; " % (choice.upper(), value) if choice else "") + ONE_LINE % "master"
+    return shlex.quote(os.path.join(kit, "install.sh")) + (" --%s %s" % (choice, value) if choice else "")
 
 
 def recent(then, now, seconds):
