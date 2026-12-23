@@ -14,9 +14,9 @@ labels: bug
 3. 
 
 ## Environment
-- macOS version: <!-- `sw_vers -productVersion` -->
+- System and version: <!-- macOS: `sw_vers -productVersion`; Linux: `cat /etc/os-release`; Windows: `winver` -->
 - Claude Code version: <!-- `claude --version` -->
-- brain-in-a-box commit: <!-- `cd ~/DEV/brain-in-a-box && git rev-parse --short HEAD` -->
+- brain-in-a-box version: <!-- the "version" in ~/.brain-in-a-box/kit.json -->
 - Bun version: <!-- `bun --version` -->
 
 ## Logs / output
@@ -24,7 +24,8 @@ labels: bug
 <summary>Click to expand</summary>
 
 ```
-paste relevant output here — install.sh transcript, ~/.gbrain/nightly.log, test-hooks.sh output, etc.
+paste relevant output here: the installer's last lines, ~/.brain-in-a-box/install.log or update.log,
+~/.gbrain/nightly.log, test-hooks.sh output. Read it first: this page is public, no key and no private note.
 ```
 
 </details>

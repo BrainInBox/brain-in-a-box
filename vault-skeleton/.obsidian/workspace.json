@@ -1,0 +1,44 @@
+{
+  "main": {
+    "id": "a1",
+    "type": "split",
+    "children": [
+      {
+        "id": "a2",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "b1",
+            "type": "leaf",
+            "state": {
+              "type": "markdown",
+              "state": {"file": "Commence ici.md", "mode": "preview", "source": false}
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "vertical"
+  },
+  "left": {
+    "id": "a3",
+    "type": "split",
+    "children": [
+      {
+        "id": "a4",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "c1",
+            "type": "leaf",
+            "state": {"type": "file-explorer", "state": {"sortOrder": "alphabetical"}}
+          }
+        ]
+      }
+    ],
+    "direction": "horizontal",
+    "width": 260
+  },
+  "active": "b1",
+  "lastOpenFiles": ["Commence ici.md"]
+}

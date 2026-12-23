@@ -97,6 +97,14 @@ class Ps1(Ps1Bench):
                 self.assertEqual(stop, [{"hooks": [mine] + [{"type": "command", "command": self.command(n), "commandWindows": self.command(n),
                                                              "timeout": 30} for n in ("session-indexer.py", "session-recap.py")]}])
 
+    def test_the_kit_s_block_names_gbq_without_its_folder(self):
+        code, out = self.wire("global", self.home, os.path.join(os.path.dirname(HERE), "CLAUDE.global.template.md"))
+        self.assertEqual(code, 0, out)
+        with open(os.path.join(self.home, "AGENTS.md"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn('`gbq query "<question>"`', text)
+        self.assertNotIn("~/.local/bin/", text)
+
     def test_its_lines_in_french(self):
         with open(os.path.join(self.home, "hooks.json"), "w", encoding="utf-8") as f:
             f.write("{,}")

@@ -122,7 +122,7 @@ class Wire:
 
     def block(self, path, again):
         """The kit's instructions in the file the agent reads at every session, for when no hook runs."""
-        body = read(os.path.join(UP, "CLAUDE.global.template.md")).decode("utf-8")
+        body = _kit.typed(read(os.path.join(UP, "CLAUDE.global.template.md")).decode("utf-8"), self.ps1)
         done = put_block(H, path, body, path + "#brain-in-a-box" in recorded(H) and not again)
         if done == "kept":
             raise Stop("block", shown(path))

@@ -144,7 +144,7 @@ jobs:
           h = sys.argv[1]
           s = json.load(open(h + "/.claude/settings.json", encoding="utf-8"))
           want = {"UserPromptSubmit": ["correction-detector.py"], "SessionStart": ["gbrain-update-check.py", "controle-sessionstart.py"],
-                  "Stop": ["session-logger.py", "session-indexer.py", "session-recap.py"]}
+                  "Stop": ["session-recap.py"]}
           for event, names in want.items():
               cmds = [x["command"] for g in s["hooks"][event] for x in g["hooks"]]
               for n in names:
@@ -361,7 +361,7 @@ jobs:
           # The pull request's merge commit: its first parent is master.
           files=$(git diff --name-only HEAD^1 HEAD)
           echo "$files"
-          if grep -qE '^(engine/hooks/(_headless(_codex|_claude)?|_agents|_codex_rollout|_controle_judge|daily-reflection|session-recap|session-logger|correction-detector|controle-sessionstart)\.py|engine/codex-features\.json|engine/tests/(codex_mock|mock_openai|codex_captures)\.py|\.github/workflows/test\.yml|install\.sh|install\.ps1|engine/codex/[^/]+|engine/CLAUDE\.global\.template\.md|engine/install_skills\.py|skills/[^/]+/SKILL\.md)$' <<< "$files"; then codex=true; else codex=false; fi
+          if grep -qE '^(engine/hooks/(_headless(_codex|_claude)?|_agents|_kit|_codex_rollout|_controle_judge|daily-reflection|session-recap|session-logger|correction-detector|controle-sessionstart)\.py|engine/codex-features\.json|engine/tests/(codex_mock|mock_openai|codex_captures)\.py|\.github/workflows/test\.yml|install\.sh|install\.ps1|engine/codex/[^/]+|engine/CLAUDE\.global\.template\.md|engine/install_skills\.py|skills/[^/]+/SKILL\.md)$' <<< "$files"; then codex=true; else codex=false; fi
           echo "codex=$codex" | tee -a "$GITHUB_OUTPUT"
           if grep -qE '^(install\.ps1|\.github/workflows/test\.yml|\.github/ci/(poste-neuf|sans-git|winget-casse|install-ps1-secours|install-ps1-arrets)\.ps1)$' <<< "$files"; then winget=true; else winget=false; fi
           echo "winget=$winget" | tee -a "$GITHUB_OUTPUT"
@@ -603,6 +603,10 @@ jobs:
           foreach ($sk in Get-ChildItem skills -Directory) {
             if (-not (Test-Path "$H\.claude\skills\$($sk.Name)\SKILL.md")) { throw "skill $($sk.Name) not installed" }
           }
+          # Given ~/.local/bin/gbq, Git Bash's launcher, PowerShell runs nothing: these texts say gbq.
+          $texts = @(Get-Item "$H\.claude\CLAUDE.md") + @(Get-ChildItem "$H\.claude\skills", "$H\Documents\Brain" -Recurse -File -Filter *.md)
+          $byPath = @($texts | Select-String -SimpleMatch '~/.local/bin/')
+          if ($byPath) { throw "a command PowerShell does not run: $($byPath -join ' | ')" }
           # Nothing chosen: Claude alone, as before there was a choice, and no file says so.
           if (Test-Path "$H\.brain-in-a-box\agents.json") { throw 'nothing was chosen, yet agents.json was written' }
           if ((Get-Content "$env:RUNNER_TEMP\install-1.txt" -Raw) -match 'agents IA') { throw 'a line about agents with nothing chosen' }
@@ -689,12 +693,23 @@ jobs:
           # gbrain knows the vault too: its pages are in lower case (README.md files are none).
           $q = (& "$H\.local\bin\gbq.cmd" query "captured corrections" --brut) -join "`n"; $q
           if ($LASTEXITCODE -or $q -cnotmatch 'profile/lessons') { throw 'gbq.cmd query --brut was not answered by gbrain' }
-          # As the kit's instructions write it, where Claude Code has PowerShell alone: the folder also holds gbq
-          # without an extension, for Git Bash.
-          foreach ($sh in 'powershell', 'pwsh') {
-            $q = (& $sh -NoProfile -NonInteractive -Command "~/.local/bin/gbq query 'captured corrections'") -join "`n"
-            if ($q -notmatch '(?i)profile/lessons') { throw "~/.local/bin/gbq query, typed in ${sh}, found no note: $q" }
+          # What an agent types: the search as the installed CLAUDE.md writes it, and the night check's state as its
+          # skill does, in each shell it may have here, with the PATH the installer left the person.
+          $command = { param($f, $end) [regex]::Match([IO.File]::ReadAllText($f), '`([^`\r\n]*' + [regex]::Escape($end) + ')`').Groups[1].Value }
+          $search = (& $command "$H\.claude\CLAUDE.md" 'gbq query "<question>"').Replace('<question>', 'captured corrections')
+          $status = & $command "$H\.claude\skills\controle\SKILL.md" 'controle statut'
+          if (-not $search -or -not $status) { throw "no command in the installed texts: '$search', '$status'" }
+          $shells = (Get-Command powershell).Source, (Get-Command pwsh).Source, "$env:ProgramFiles\Git\bin\bash.exe"
+          $was = $env:PATH
+          $env:PATH = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          foreach ($sh in $shells) {
+            $run = @(if ($sh -like '*\bash.exe') { '-c' } else { '-NoProfile', '-NonInteractive', '-Command' })
+            $q = (& $sh @run $search) -join "`n"
+            if ($LASTEXITCODE -or $q -notmatch '(?i)profile/lessons') { throw "$search, typed in $sh (exit $LASTEXITCODE), found no note: $q" }
+            $q = (& $sh @run $status) -join "`n"
+            if ($LASTEXITCODE -or $q -notmatch '(Aucun|Dernier) contr') { throw "$status, typed in $sh (exit $LASTEXITCODE): $q" }
           }
+          $env:PATH = $was
           # The onboarding's re-index, verbatim.
           & "$H\.local\bin\gbq.cmd" sync --repo "$H\Documents\Brain" --no-pull --no-embed; if ($LASTEXITCODE) { throw 'gbq.cmd sync failed' }
           & "$H\.local\bin\gbq.cmd" embed --stale --max-usd 0.10; if ($LASTEXITCODE) { throw 'gbq.cmd embed failed on a keyword brain' }
@@ -899,7 +914,7 @@ jobs:
           if ($q -cnotmatch 'journal/lighthouse') { throw 'gbrain lost the note on a second run' }
           $j = Get-Content "$env:USERPROFILE\.claude\settings.json" -Raw | ConvertFrom-Json
           $all = @(@($j.hooks.UserPromptSubmit.hooks) + @($j.hooks.Stop.hooks) + @($j.hooks.SessionStart.hooks))
-          foreach ($h in 'correction-detector', 'session-logger', 'session-indexer', 'session-recap', 'gbrain-update-check', 'controle-sessionstart') {
+          foreach ($h in 'correction-detector', 'session-recap', 'gbrain-update-check', 'controle-sessionstart') {
             $n = @($all | Where-Object { "$($_.command) $($_.args)" -like "*$h.py*" }).Count
             if ($n -ne [int]($h -ne 'session-recap')) { throw "$h wired $n times after a second run" }   # that one was taken out: it stays out
           }
@@ -1123,6 +1138,7 @@ jobs:
           if ($rc) { throw 'Codex does not read config.toml as the kit left it' }
           $am = [IO.File]::ReadAllText("$C\AGENTS.md")
           if (-not $am.StartsWith($user['AGENTS.md'].TrimEnd()) -or ([regex]::Matches($am, '<!-- brain-in-a-box -->')).Count -ne 1) { throw "AGENTS.md: the user's text lost, or the block not there once" }
+          if ($am.Contains('~/.local/bin/')) { throw 'AGENTS.md names gbq by its folder: PowerShell, where Codex runs it, would find nothing' }
           # No gbq rule on Windows: gbq.cmd goes through cmd.exe, which reads an & in its arguments again.
           if (Test-Path "$C\rules") { throw "a rules folder in Codex's home: gbq would run without asking" }
           if ($out -notmatch 'Codex demande avant chaque gbq') { throw 'that Codex asks before gbq was not said' }

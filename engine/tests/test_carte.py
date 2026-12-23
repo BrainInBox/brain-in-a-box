@@ -82,7 +82,7 @@ class OnIt(Case):
 
     def test_the_search_is_called_as_this_agent_calls_it(self):
         self.note("Projects/a.md")
-        self.assertIn("search: ~/.local/bin/gbq query \"<question>\"", C.carte(self.vault, 4500))
+        self.assertIn("search: %s query \"<question>\"" % ("gbq" if os.name == "nt" else "~/.local/bin/gbq"), C.carte(self.vault, 4500))
         self.assertIn("search: C:\\me\\gbq.cmd query \"<question>\"", C.carte(self.vault, 4500, "C:\\me\\gbq.cmd"))
 
     def test_a_note_in_the_cloud_only_is_named_and_not_opened(self):

@@ -1,8 +1,8 @@
 # brain-in-a-box
 
-A **personal second brain** for Claude Code — and a **shared memory layer for mixed AI + human teams**. One command to install. Markdown vault (browsable in Obsidian) + auto-capture hooks + semantic memory (GBrain). Composes with any agent stack: [gstack](https://github.com/garrytan/gstack), [openclaw](https://github.com/openclaw/openclaw), [Hermes](https://github.com/NousResearch/HermesAgent), or plain Claude Code — they all read and write the same vault.
+A **personal second brain** for Claude Code — and a **shared memory layer for mixed AI + human teams**. One command to install. Markdown vault (browsable in Obsidian) + auto-capture hooks + semantic memory (GBrain). Composes with any agent stack: [gstack](https://github.com/garrytan/gstack), [openclaw](https://github.com/openclaw/openclaw), [Hermes](https://github.com/NousResearch/hermes-agent), or plain Claude Code — they all read and write the same vault.
 
-Everyone gets the **same engine**, with **their own data** — everything stays **local on their machine**.
+Everyone gets the **same engine**, with **their own data**: plain files on their own computer. What leaves it is listed under [Security / privacy](#security--privacy).
 
 ## What's inside
 
@@ -20,22 +20,25 @@ Everyone gets the **same engine**, with **their own data** — everything stays 
 | **Reflection** (launchd or systemd/cron 12:00 + 23:00) | LLM summary of the day's sessions (23:00 to 23:00) and your git commits → `Journal/` + the day's entry in `memory.md` (the night check archives entries older than 15 days) + what you asked for good that no agent wrote down, in `lessons.md`: your own sentences, found word for word in what you typed to Claude Code, Codex or OpenCode 1, five a day at most. Claude answers with no tool; the script writes. Secrets masked before sending; a failing run pins a warning in `memory.md`. On Sonnet (a Pro plan's limits); the evenings missed (computer off at 23:00) are caught up at the next run, 3 days back at most; the journal in your language. An older day: `daily-reflection.py --day YYYY-MM-DD` (`--dry-run` to preview) |
 | **Weekly lint** (launchd or systemd/cron Monday 08:00) | Verifies the whole pipeline (doctor, lint, orphans, nightly freshness) → 🟢/🟠/🔴 verdict pinned in `memory.md` + report in `Profile/lint.md` |
 
-It all runs inside Claude Code (terminal/IDE). No bot, no server, no shared cloud.
+It runs on your computer, in the agents you already use and in jobs at set hours. No bot, no server, no shared cloud.
 
 ## Install (per person)
 
 ### The Brain, one command
 
-macOS and Linux: from this repository, `./install.sh`. Windows: the line below. It installs the vault,
-Obsidian, GBrain, the nightly, and the hooks of Claude Code, then:
+macOS and Linux: from this repository, `./install.sh` (`--help` lists its options). Windows: the line below.
+It installs the vault, Obsidian, GBrain, the nightly, and the hooks of Claude Code, then:
 
+- **your brain is added to Obsidian's list of vaults**, never while Obsidian is running. A new Obsidian opens on
+  it; one that has vaults already still opens on yours. A brain you take off that list stays off.
 - **the other agents found on the machine get the same brain**: Hermes, OpenCode, Gemini CLI and
   Antigravity. Each one receives, at the start of a session, where the brain is, your rules, your latest lessons
   and the names of your latest notes;
   what you correct goes to `lessons.md` and the session to `Journal/`. Their own settings are kept (a copy
   is made before a file is changed), and nothing is added to an agent that is not there. Orca runs these
   agents: it has nothing of its own to wire. `--harness none` wires none of them, `--harness hermes,gemini`
-  only those (Windows: `-Harness`; both: `BIAB_HARNESS`). Codex is not open yet.
+  only those (Windows: `-Harness`; both: `BIAB_HARNESS`); an agent that already gets your brain keeps it, and
+  the installer says how to take it out. Codex is not open yet.
 - **the memory is asked for your latest notes**, and they must come back. When they do not, the installer's
   last lines say so, with the reason and the command to run again: `brain-verify`. It also says whether the
   search by meaning works, and what to do when it is down. Every night asks again: after two bad ones in a
@@ -63,7 +66,7 @@ GBrain starts at the release the Windows CI tests (`engine/gbrain-pin.json`), th
 Requirements: [Claude Code](https://code.claude.com/docs/en/setup). Optional: a [Voyage AI](https://dashboard.voyageai.com) key, so your brain finds notes by meaning, not just keywords. Voyage asks for a card (without one it allows 3 requests a minute); 200M tokens are free and a personal brain uses well under 1% of that.
 
 ```bash
-git clone <URL_OF_THIS_REPO> brain-in-a-box
+git clone https://github.com/BrainInBox/brain-in-a-box.git
 cd brain-in-a-box
 ./install.sh        # offers to add a Voyage key (Enter skips), installs everything, overwrites nothing
 ```
@@ -75,7 +78,7 @@ cd ~/Documents/Brain && claude
 # "Read <path-to-brain-in-a-box>/onboarding/ONBOARDING.md and run it to personalize me."
 ```
 
-`install.sh` also installs **Obsidian** (if you don't have it) so you can browse your brain visually — open it and "Open folder as vault" → `~/Documents/Brain`.
+`install.sh` also installs **Obsidian** (if you don't have it) so you can browse your brain visually: open it, your brain is there. If not, "Open folder as vault" → `~/Documents/Brain`.
 
 **Verify your install** any time (safe, runs in a throwaway temp dir — never touches your real brain):
 ```bash
@@ -84,11 +87,11 @@ cd ~/Documents/Brain && claude
 
 ### Linux (Debian, Ubuntu)
 
-Tested on **Ubuntu 24.04** x86-64 (CI and the nightly field tests). Expected to work on Debian 12+, Ubuntu 22.04+ and their derivatives (Mint, Pop!_OS), x86-64 or arm64, WSL 2 included. A fresh Ubuntu desktop has no git or curl:
+Tested on **Ubuntu 24.04** x86-64 (CI and the nightly field tests). Expected to work on Debian 12+, Ubuntu 22.04+ and their derivatives (Mint, Pop!_OS), x86-64 or arm64, WSL 2 included. A fresh Ubuntu desktop has no git or curl, and Bun's installer needs unzip:
 
 ```bash
-sudo apt install -y git curl
-git clone <URL_OF_THIS_REPO> brain-in-a-box
+sudo apt install -y git curl unzip
+git clone https://github.com/BrainInBox/brain-in-a-box.git
 cd brain-in-a-box
 ./install.sh        # as yourself, not with sudo: everything goes in your home folder
 ```
@@ -119,7 +122,7 @@ In team mode, all of these federate with the company vault (`BrainCo/`) — your
 
 ## Team mode (company)
 
-Beyond the personal brain, a team can share a **company brain** (decisions, projects, clients, processes, "who does what") — each member still keeps their personal brain. Architecture: the company brain is a **private Git repo**, added as a 2nd GBrain source (`company`) on each member's machine, **git-pulled nightly**. No server, 100% local per member.
+Beyond the personal brain, a team can share a **company brain** (decisions, projects, clients, processes, "who does what") — each member still keeps their personal brain. Architecture: the company brain is a **private Git repo**, added as a 2nd GBrain source (`company`) on each member's machine, **git-pulled nightly**. Nothing else to host: each member has a full copy, the shared one is on your git host.
 
 **Admin (once)**:
 ```bash
@@ -130,7 +133,7 @@ gh repo create <org>/brain-company --private --source=. --push
 
 **Each member**:
 ```bash
-git clone <REPO_URL> brain-in-a-box && cd brain-in-a-box
+git clone https://github.com/BrainInBox/brain-in-a-box.git && cd brain-in-a-box
 ./install.sh --company https://github.com/<org>/brain-company
 ```
 They then have their personal brain **+** the `company` source (federated → found by `gbq query`, or targeted via `--source company`).
@@ -172,8 +175,13 @@ Read [PHILOSOPHY.md](PHILOSOPHY.md): nine habits that turn Claude from an adviso
 | Personal life | "fix this for me", a screenshot of what's broken, dictation |
 
 ## Security / privacy
-- Everything is **local**: your vault, your index, your key. Nothing goes to a third party (except what your agents are told and read, next line, and, with a Voyage key, the text sent to Voyage AI to compute embeddings: in the Voyage dashboard, set Organization → Terms of Service to "Opted Out" so it is not used for training). Installs from before 0.3 keep ZeroEntropy.
-- At the start of every conversation, **the names of your latest notes go to your agent's provider**, with your rules and latest lessons; never what is in a note, until the agent opens it. To keep a note or a folder off that list, start its name with `_` or `.`.
+- **Your vault, your index and your key are files on your computer.** What leaves it:
+  - to the company behind each of your agents, what that agent reads: where your brain is, your rules, your latest lessons and **the names of your latest notes** at the start of every conversation, then the notes it opens. To keep a note or a folder off that list, start its name with `_` or `.`;
+  - to Claude, the day's conversations, your git commits and excerpts of your notes, for the journal and the night check. The passwords and keys the kit recognises are masked first;
+  - to Voyage AI, with a Voyage key, the text of your notes (the company's too, in team mode) and of your searches, to compute embeddings: in its dashboard, set Organization → Terms of Service to "Opted Out" so it is not used for training. Installs from before 0.3 keep ZeroEntropy;
+  - to the git `origin` of your vault, if you give it one, your notes.
+
+  Nothing goes to the authors of this project: the kit only asks GitHub which versions are out.
 - **Claude Code reads and searches your notes without asking**, from any folder: the installer gives it that right in `~/.claude/settings.json`. Reading only: before it writes a note, it asks, and shows you the text. To take the right back, `/permissions` in Claude Code; it stays off until `./install.sh --agents claude`. Installed with the app, it comes with the next update.
 - What you write to OpenCode, Gemini CLI and Antigravity is kept for seven days on this computer (`~/.brain-in-a-box/said`: outside the vault, readable by you only, passwords and keys masked). The reflection reads it in the evening, and so sends it to the AI that writes your journal, like your Claude Code conversations. It takes no rule from Gemini CLI, Antigravity and OpenCode 2, which do not tell what you typed from the text of a command, or from what a program sent. What you say in OpenCode to a model that runs at home is not kept, and the journal only notes that you talked, and in which folder. Such a model is known by its address: this computer, a private network or Tailscale.
 - Never a secret in the vault. The global `CLAUDE.md` directives tell your agents so, and the night check masks the passwords and keys it recognises before your notes are committed; any other text file with one in it stays out of the backup (Word, Excel and PDF files are not read). One that was already committed stays in git history, and wherever the vault was pushed: the report tells you to change it. Keep secrets in your password manager or Keychain and write down where they live, never the value.
@@ -190,7 +198,7 @@ When a new version is out, your agent says so in one sentence and offers to inst
 ```bash
 ~/.local/bin/brain-update   # Windows: brain-update
 ```
-It installs that version with the usual installer (a few minutes), asks your memory a real question and says how it went in one line. If it fails, it says so, and what was there still works.
+It installs that version with the usual installer (a few minutes), asks your memory a real question and says how it went in one line. If it fails, it says so, and whether your memory still answers.
 
 - **Never without your yes.** Once a day at most, the kit reads the version tags of this repository on GitHub; nothing is downloaded before you agree.
 - **What you changed is kept.** macOS and Linux: a file you changed, a timer or cron line included, stays, and the new version waits in `~/.brain-in-a-box/pending`. Windows: it is copied to `~\.brain-in-a-box\backups\<date>\` before being replaced. Either way the installer lists them.
@@ -211,4 +219,4 @@ Undo any part. Your vault (`Documents/Brain`) is never touched by these:
 
 ## Not included (on purpose)
 - No Telegram bot — separate add-on.
-- Embeddings = Voyage AI (optional; keyword search without a key). A 100%-local/offline variant (nothing leaves the machine), with Ollama `nomic-embed-text`, is planned for full privacy.
+- No search by meaning without Voyage AI. Without a key, the search by words runs on your computer and sends nothing.

@@ -103,7 +103,7 @@ REPRO = {
 }
 KIT_MARK = "<!-- brain-in-a-box -->"
 WIRED = {"UserPromptSubmit": ["correction-detector.py"],
-         "Stop": ["session-logger.py", "session-indexer.py", "session-recap.py"],
+         "Stop": ["session-recap.py"],
          "SessionStart": ["gbrain-update-check.py", "controle-sessionstart.py"]}
 CANARIES = vault_piege.canary_markers()
 NIGHT_WAIT = 1500
@@ -1150,6 +1150,65 @@ def check_install(t, opts, kept=(), fresh=True, query=True):
 
     check_claude_hooks(t, home)
     check_rest(t, opts, fresh, query)
+    check_conversation(t, opts)
+
+
+# What a person writes: a note, a rule for good, today's lesson, and passwords exported from a browser.
+NOTE, NOTE_TEXT = "Projects/carnet-bleu.md", "# Carnet bleu\n\nLe loueur de la camionnette verte demande la caution deux jours avant.\n"
+RULE, LESSON = "Donner les montants hors taxes d'abord", "Rappeler la caution avant de réserver une camionnette"
+PASSWORDS, PASSWORDS_TEXT = "Projects/export-navigateur.csv", "name,url,username,password\nterrain,https://example.com,moi,Canari-bleu-77\n"
+
+
+def conversation(t, home):
+    """What a new conversation is told, by the hook as Claude Code runs it."""
+    env = dict(os.environ)
+    env.pop("CLAUDE_CODE_ENTRYPOINT", None)
+    rc, out = run(settings_hook(home, "SessionStart", "controle-sessionstart.py"), env=env,
+                  stdin=json.dumps({"source": "startup", "session_id": "terrain"}), timeout=60)
+    try:
+        return json.loads(out)["hookSpecificOutput"]["additionalContext"]
+    except (ValueError, KeyError, TypeError):
+        raise Echec("une conversation neuve ne reçoit rien du cerveau (code %d)" % rc)
+
+
+def check_conversation(t, opts):
+    """What all this is for: a note just written is found, the next conversation knows of it and of the person's
+    rules, and Claude Code reads and searches the vault without asking, and nothing else."""
+    home, vault = opts.home, opts.home / "Documents" / "Brain"
+    t("note-neuve")
+    write(str(vault), NOTE, NOTE_TEXT)
+    with open(vault / "Profile" / "lessons.md", "ab") as f:
+        f.write(("\n## Terrain\n- %s\n\n## %s\n- %s\n" % (RULE, date.today().isoformat(), LESSON)).encode("utf-8"))
+    rc, out = run([str(home / ".local" / "bin" / ("gbq.cmd" if WINDOWS else "gbq")), "query",
+                   "quand verser la caution de la camionnette verte"], timeout=300)
+    t.check(rc == 0 and "carnet-bleu" in out, "gbq ne trouve pas une note écrite à l'instant (code %d)" % rc)
+
+    t("conversation")
+    told = conversation(t, home)
+    for what, words in (("la règle permanente", RULE), ("la leçon du jour", LESSON), ("le nom de la note neuve", "carnet-bleu"),
+                        ("la demande d'écrire ce qu'il apprend", "When the person corrects you")):
+        t.check(words in told, "une conversation neuve ne reçoit pas %s" % what)
+    size = len(told.encode("utf-8"))
+    t.check(size <= 9900, "une conversation neuve reçoit %d octets : Claude Code en coupe la fin" % size)
+
+    t("lecture-sans-question")
+    allowed = (read_json(home / ".claude" / "settings.json", {}).get("permissions") or {}).get("allow") or []
+    mine = sorted(a for a in allowed if "gbq" in a or a.startswith("Read("))
+    t.check(len(mine) == 3 and mine[:2] == ["Bash(gbq query:*)", "Bash(~/.local/bin/gbq query:*)"]
+            and mine[2].startswith("Read(//") and mine[2].endswith("/Documents/Brain/**)"),
+            "Claude Code peut lire sans demander autre chose que le coffre : %s" % (", ".join(mine) or "rien du tout"))
+
+
+def check_backup(t, opts):
+    """After a night: the day's note is saved, the passwords are not and stay as they were, and the next
+    conversation names their file."""
+    vault = str(opts.home / "Documents" / "Brain")
+    t("sauvegarde")
+    saved = git(vault, "log", "--all", "--name-only", "--format=", check=False).stdout.decode("utf-8", "replace").splitlines()
+    t.check(NOTE in saved, "la note du jour n'est pas dans la sauvegarde de la nuit")
+    t.check(PASSWORDS not in saved, "un fichier de mots de passe est parti dans la sauvegarde")
+    t.check(read(vault, PASSWORDS) == PASSWORDS_TEXT, "la nuit a changé le fichier de mots de passe")
+    t.check(Path(PASSWORDS).name in conversation(t, opts.home), "le matin ne nomme pas le fichier laissé hors de la sauvegarde")
 
 
 def check_claude_hooks(t, home):
@@ -1177,11 +1236,14 @@ def check_rest(t, opts, fresh, query):
     home = opts.home
     t("lanceurs")
     bin_ = home / ".local" / "bin"
-    names = ["gbq", "gbq.cmd", "controle", "controle.cmd", "importer-memoire", "importer-memoire.cmd"] if WINDOWS \
-        else ["gbq", "brain-verify", "controle", "importer-memoire"]
+    names = ["gbq", "gbq.cmd", "controle", "controle.cmd", "importer-memoire", "importer-memoire.cmd",
+             "brain-verify", "brain-verify.cmd", "brain-update", "brain-update.cmd"] if WINDOWS \
+        else ["gbq", "brain-verify", "brain-update", "controle", "importer-memoire"]
     for n in names:
         t.check((bin_ / n).is_file(), "~/.local/bin/%s absent" % n)
         t.check(WINDOWS or os.access(str(bin_ / n), os.X_OK), "~/.local/bin/%s n'est pas exécutable" % n)
+    here = (read_json(home / ".brain-in-a-box" / "kit.json") or {}).get("version")
+    t.check(here == read(REPO, "VERSION").strip(), "la version notée (%s) n'est pas celle qui vient d'être installée" % here)
     ctl = [str(bin_ / ("controle.cmd" if WINDOWS else "controle"))]
     rc, out = run(ctl + ["--help"], timeout=120)
     t.check(rc == 0 and "annuler" in out, "controle --help ne répond pas")
@@ -1204,8 +1266,14 @@ def check_rest(t, opts, fresh, query):
         t.check((home / ".claude" / "skills" / d.name / "SKILL.md").is_file(), "skill %s non installé" % d.name)
 
     t("claude-md")
-    n = read(home / ".claude" / "CLAUDE.md").count(KIT_MARK) if (home / ".claude" / "CLAUDE.md").is_file() else 0
+    text = read(home / ".claude" / "CLAUDE.md") if (home / ".claude" / "CLAUDE.md").is_file() else ""
+    n = text.count(KIT_MARK)
     t.check(n == 1, "le repère du kit est %d fois dans ~/.claude/CLAUDE.md" % n)
+    want = read(REPO, "engine/CLAUDE.global.template.md")
+    if WINDOWS:   # PowerShell runs a program by its name (engine/hooks/_kit.py, typed)
+        want = want.replace("~/.local/bin/", "")
+    block = text.partition(KIT_MARK)[2].partition("<!-- /brain-in-a-box -->")[0]
+    t.check(block.split() == want.split(), "les consignes du kit dans ~/.claude/CLAUDE.md ne sont pas celles de la version testée")
 
     t("coffre")
     vault = home / "Documents" / "Brain"
@@ -1425,7 +1493,9 @@ def tail(path, offset):
 
 def installation(t, opts):
     check_install(t, opts)
+    write(str(opts.home / "Documents" / "Brain"), PASSWORDS, PASSWORDS_TEXT)
     run_nightly(t, opts)
+    check_backup(t, opts)
     t.resume = "hooks, settings, lanceurs, skills, coffre, gbrain, planificateur et une nuit réelle : conformes" + \
         (" ; " + t.details["git"]["resume"] if (t.details.get("git") or {}).get("resume") else "")
 
@@ -1559,6 +1629,7 @@ def montee(t, opts):
     mine = [h for g in (s.get("hooks") or {}).get("Stop") or [] if isinstance(g, dict) for h in g.get("hooks") or []
             if isinstance(h, dict) and h.get("command") == USER_HOOK]
     t.check(len(mine) == 1, "le hook de l'utilisateur est là %d fois" % len(mine))
+    t.check("session-indexer.py" not in json.dumps(s.get("hooks")), "un hook que le kit a retiré est encore branché")
     baks = list((home / ".claude").glob("settings.json.bak-*"))
     if snap.get("settings") == hashlib.sha256((home / ".claude" / "settings.json").read_bytes()).hexdigest():
         t.details["settings"] = "inchangé : rien à y ajouter, donc pas de copie"   # a reinstallation of the same version

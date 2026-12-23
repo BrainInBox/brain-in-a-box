@@ -21,14 +21,15 @@ git checkout -b <type>/<short-name>     # e.g. fix/yaml-validation, feat/ollama-
 # 2. Make your change
 
 # 3. Run tests locally BEFORE pushing
-bash test-hooks.sh                       # 25/25 expected
+bash test-hooks.sh                       # ends on "All hooks healthy"
+python3 -I -m unittest discover -s engine/tests
 bash -n install.sh                       # syntax check on every shell script you touched
 
 # 4. Push + open PR
 git push -u origin <your-branch>
 gh pr create                             # or use the GitHub UI
 
-# 5. CI runs automatically (.github/workflows/test.yml — macos-latest)
+# 5. CI runs automatically (.github/workflows/test.yml, on macOS, Linux and Windows)
 #    All checks must pass. 1 review approval required before merge.
 ```
 
@@ -41,10 +42,10 @@ A `v*` tag reaches everyone with no other review: before the first one, a GitHub
 ## What you can contribute
 
 - **Hook fixes** (`engine/hooks/*.py`) — fixes welcome, ping if behavior change
-- **New skills** (`vault-skeleton/Skills/` templates) — gstack-compatible SKILL.md format
+- **New skills** (`skills/<name>/SKILL.md`, installed in `~/.claude/skills`)
 - **Docs** (`README.md`, `CONTRIBUTING.md`, this one) — clarity > completeness
 - **CI improvements** (`.github/workflows/`) — make tests faster, add coverage
-- **Other Linux distributions** (open an issue first: `install.sh` and the app install Debian packages with apt)
+- **Other Linux distributions** (open an issue first: `install.sh` installs Debian packages with apt)
 - **Ollama variant** (`engine/bin/gbq`, install.sh) — opt-in offline embeddings
 - **Translations** (vault-skeleton templates) — keep the structure, swap the prose
 
@@ -52,14 +53,13 @@ A `v*` tag reaches everyone with no other review: before the first one, a GitHub
 
 - New folders in `vault-skeleton/` without strong rationale (the schema is meant to stay stable)
 - Heavy dependencies (the install is bash + python3 + bun + git; keep it light)
-- Telemetry, analytics, or any phone-home (the project is 100% local by design)
+- Telemetry, analytics, or any phone-home (nothing about a person goes to the authors, by design)
 
 ## Where to ask first
 
-- **Vision / scope questions** → open a Discussion (not an Issue)
+- **Vision, scope, "is this aligned with the roadmap?"** → open an Issue with the feature template, before coding
 - **Bugs** → open an Issue using the template
-- **Security vulnerabilities** → see [SECURITY.md](SECURITY.md), never an Issue
-- **"Is this aligned with the roadmap?"** → ping in a Discussion before coding
+- **Security vulnerabilities** → see [SECURITY.md](SECURITY.md), never described in an Issue
 
 ## A note on the maintainer's bandwidth
 

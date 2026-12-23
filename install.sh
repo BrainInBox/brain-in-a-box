@@ -21,34 +21,55 @@ LOG="$STATE/install.log"
 # The app runs its own copy of the kit, kept there: see engine/claude/wire.py. On Windows it says so itself.
 [ ! "$REPO" -ef "$STATE/src" ] || export BIAB_APP=1
 
-# Flags:
-#   --company <git-url>   join a team (clone company vault as 2nd GBrain source)
-#   --with-gstack         also install gstack (Garry Tan's 23 AI specialists for Claude Code)
-#   --agents <list>       the AI agents to wire: claude (the default), codex, claude,codex,
-#                         or auto (each agent found on this machine: its folder or its command)
-#   --prefere <agent>     the one that writes the evening summary when both are chosen
-#                         (or BIAB_AGENTS / BIAB_PREFERE; Codex is not open on any system yet)
-#   --harness <list>      the other agents that get the brain: auto (each one found here), none, or
-#                         hermes,opencode,gemini,antigravity (or BIAB_HARNESS). Without it, what was
-#                         chosen the last time, auto until then
+say() { printf "\033[1;36m▶ %s\033[0m\n" "$*"; }
+ok()  { printf "  \033[1;32m✓\033[0m %s\n" "$*"; }
+warn(){ printf "  \033[1;33m⚠\033[0m %s\n" "$*"; }
+die() { printf "\033[1;31m✗ %s\033[0m\n" "$*" >&2; exit 1; }
+
+usage() {
+  cat <<'EOF'
+Installs your brain on this computer (macOS, Linux), or brings it up to date: run it again any time,
+your notes and what you changed are kept.
+
+  ./install.sh [options]
+
+  --agents <list>       the AI agents to wire: claude (the default), codex, claude,codex,
+                        or auto (each agent found on this machine: its folder or its command)
+  --prefere <agent>     the one that writes the evening summary when both are chosen
+                        (or BIAB_AGENTS / BIAB_PREFERE; Codex is not open on any system yet)
+  --harness <list>      the other agents that get the brain: auto (each one found here), none, or
+                        hermes,opencode,gemini,antigravity (or BIAB_HARNESS). Without it, what was
+                        chosen the last time, auto until then
+  --company <git-url>   join a team: its vault becomes a second place your searches look in
+  --with-gstack         also install gstack (Garry Tan's 23 AI specialists for Claude Code)
+  --version             the version of this copy
+  --help                this page
+
+To take a part of it off: README.md, "Undo any part".
+EOF
+}
 COMPANY_URL=""
 WITH_GSTACK=""
 AGENTS_OPT=""
 PREFERE_OPT=""
 HARNESS="${BIAB_HARNESS:-}"
-while [ $# -gt 0 ]; do case "$1" in
-  --company)     COMPANY_URL="${2:-}"; shift 2;;
-  --with-gstack) WITH_GSTACK=1; shift;;
-  --agents)      AGENTS_OPT="${2:-}"; shift; [ $# -eq 0 ] || shift;;
-  --prefere)     PREFERE_OPT="${2:-}"; shift; [ $# -eq 0 ] || shift;;
-  --harness)     HARNESS="${2:-}"; shift; [ $# -eq 0 ] || shift;;
-  *) shift;;
-esac; done
-
-say() { printf "\033[1;36m▶ %s\033[0m\n" "$*"; }
-ok()  { printf "  \033[1;32m✓\033[0m %s\n" "$*"; }
-warn(){ printf "  \033[1;33m⚠\033[0m %s\n" "$*"; }
-die() { printf "\033[1;31m✗ %s\033[0m\n" "$*" >&2; exit 1; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --help|-h) usage; exit 0 ;;
+    --version) echo "brain-in-a-box $(cat "$REPO/VERSION")"; exit 0 ;;
+    --with-gstack) WITH_GSTACK=1; shift; continue ;;
+    --company|--agents|--prefere|--harness) ;;
+    *) die "$1 is not an option of ./install.sh: nothing was installed. See ./install.sh --help" ;;
+  esac
+  case "${2:-}" in ""|-*) die "$1 needs a value: nothing was installed. See ./install.sh --help" ;; esac
+  case "$1" in
+    --company) COMPANY_URL="$2" ;;
+    --agents)  AGENTS_OPT="$2" ;;
+    --prefere) PREFERE_OPT="$2" ;;
+    --harness) HARNESS="$2" ;;
+  esac
+  shift 2
+done
 
 # The output of clone, bun and gbrain goes to $LOG (0600, appended run after run);
 # when one of them fails, its last 15 lines are shown. The Voyage key never
@@ -632,14 +653,19 @@ print(d["tag"], d["sha"])' "$REPO/engine/gbrain-pin.json" 2>/dev/null)" || die "
   PIN_TAG="${PIN% *}"; PIN_SHA="${PIN#* }"
   # Cloned aside and moved into place once at the pinned commit: an interrupted
   # clone never leaves a gbrain at master that a re-run would then keep.
+  # That version alone: its whole history is 2.5 GB. A connection that no longer brings
+  # anything ends the download after a minute, instead of never.
+  echo "  … downloading GBrain $PIN_TAG: 44 MB, about a minute"
   CLONE="$(mktemp -d "$H/DEV/.gbrain-clone.XXXXXX")"
-  if logged git clone https://github.com/garrytan/gbrain.git "$CLONE/gbrain" \
+  if logged git init -q "$CLONE/gbrain" \
+     && logged git -C "$CLONE/gbrain" remote add origin https://github.com/garrytan/gbrain.git \
+     && logged git -C "$CLONE/gbrain" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60 fetch -q --depth 1 origin "$PIN_SHA" \
      && logged git -C "$CLONE/gbrain" -c advice.detachedHead=false checkout -q --detach "$PIN_SHA"; then
     rmdir "$GREPO" 2>/dev/null || true   # an empty folder, which git clone used to accept
     mv "$CLONE/gbrain" "$GREPO" && rmdir "$CLONE" || die "could not move the gbrain clone to $GREPO (left in $CLONE)"
   else
     rm -rf "$CLONE"
-    die_log "could not clone gbrain $PIN_TAG (network?)"
+    die_log "could not download GBrain $PIN_TAG: check your connection, then run ./install.sh again"
   fi
   ok "cloned at $PIN_TAG (the version CI tested)"
 fi
@@ -659,9 +685,10 @@ GBQ_BIN="$H/.bun/bin/gbrain"
 # ── 4. Vault skeleton (never overwrite) ─────────────────────────────────────
 say "Brain vault ($BRAIN)"
 ELSEWHERE="${BRAIN_DIR:-$H/Brain}"   # where the hooks look too
+case "$ELSEWHERE" in \~|\~/*) ELSEWHERE="$H${ELSEWHERE#\~}" ;; esac   # between quotes, no shell expanded it
 if [ -d "$BRAIN" ]; then
   warn "vault already exists → skeleton NOT copied (keeping your content)"
-elif [ -d "$ELSEWHERE/Profile" ]; then   # never a second, empty brain: the night jobs find it through a link
+elif [ -d "$ELSEWHERE/Profile" ] || [ -d "$ELSEWHERE/Profil" ]; then   # never a second, empty brain: the night jobs find it through a link
   mkdir -p "$(dirname "$BRAIN")"
   ln -s "$(cd "$ELSEWHERE" && pwd)" "$BRAIN" || die "your brain is in $ELSEWHERE, and $BRAIN could not be linked to it"
   ok "your brain is in $ELSEWHERE: linked here, nothing copied"
@@ -952,7 +979,8 @@ if vout="$("$BIN/brain-verify" "$BRAIN" 2>&1)"; then
   vout="${vout//$'\n'brain-verify:/;}"; vout="the memory answers:${vout#brain-verify: ok,}"
   case "$vout" in *" is down: "*) warn "$vout" ;; *) ok "$vout" ;; esac
 else
-  MEMORY_OK=""; warn "${vout#brain-verify: }"
+  [ $? = 3 ] || MEMORY_OK=""   # 3: a vault with nothing to ask for yet
+  warn "${vout#brain-verify: }"
 fi
 
 # ── 12. TEAM mode: company vault as a 2nd source (federated, git-pull nightly)
@@ -997,6 +1025,7 @@ else
   say "Obsidian (to browse your brain)"
   warn "not installed — download free at https://obsidian.md"
 fi
+[ -n "${BIAB_UPDATE:-}" ] || python3 -I "$REPO/engine/obsidian.py" "$BRAIN" || true
 
 # ── 14. GStack (optional — 23 AI specialists for Claude Code) ───────────────
 if [ -n "$WITH_GSTACK" ] && ! with_agent claude; then
@@ -1021,9 +1050,10 @@ say "Verifying hooks"
 BIAB_FROM_INSTALL=1 bash "$REPO/test-hooks.sh" >/dev/null 2>&1 && ok "hooks + gbrain self-update healthy" || warn "hook check reported issues — run ./test-hooks.sh to see them"
 
 # ── Done ─────────────────────────────────────────────────────────────────────
-printf "\n\033[1;32m✅ brain-in-a-box installed.\033[0m\n"
-if [ -z "$MEMORY_OK" ]; then
-  printf "\033[1;33m⚠ But the memory does not answer yet: a question about your own notes did not bring them back. Your agents cannot count on it until this says ok:\n  %s \"%s\"\n  Why: %s\033[0m\n" "$BIN/brain-verify" "$BRAIN" "$STATE/install.log"
+if [ -n "$MEMORY_OK" ]; then
+  printf "\n\033[1;32m✅ brain-in-a-box installed.\033[0m\n"
+else
+  printf "\n\033[1;33m⚠ brain-in-a-box installed, but the memory does not answer yet: a question about your own notes did not bring them back. Your agents cannot count on it until this says ok:\n  %s \"%s\"\n  Why: %s\033[0m\n" "$BIN/brain-verify" "$BRAIN" "$STATE/install.log"
 fi
 if [ "$BACKED_UP" -gt 0 ]; then
   printf "\033[1;33m⚠ Your previous versions of %s replaced file(s) are in %s\033[0m\n" "$BACKED_UP" "$BACKUP"
@@ -1079,7 +1109,7 @@ fi
 cat <<EOF
 
 Browse your brain visually in Obsidian:
-  open it → "Open folder as vault" → $BRAIN
+  open it: your brain is there. If not: "Open folder as vault" → $BRAIN
 
 Checks:
   ./test-hooks.sh                         # verify all hooks + gbrain self-update work

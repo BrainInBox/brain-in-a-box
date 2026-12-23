@@ -3,6 +3,7 @@ put in place, brought up to date, and what the person took out or changed left a
 
     python3 -I -m unittest discover -s engine/tests -v
 """
+import hashlib
 import json
 import os
 import shlex
@@ -17,8 +18,8 @@ ENGINE = Path(__file__).resolve().parent.parent
 WIRE = ENGINE / "claude" / "wire.py"
 PAST = Path(__file__).resolve().parent / "fixtures" / "claude-md"   # the block's text in the kits of May and October 2026
 START, END = "<!-- brain-in-a-box -->", "<!-- /brain-in-a-box -->"
-NAMES = ["correction-detector.py", "session-logger.py", "session-indexer.py", "session-recap.py",
-         "gbrain-update-check.py", "controle-sessionstart.py"]
+NAMES = ["correction-detector.py", "session-recap.py", "gbrain-update-check.py", "controle-sessionstart.py"]
+RETIRED = ["session-logger.py", "session-indexer.py"]   # what earlier kits wired too
 WINDOWS = os.name == "nt"
 # What the person is told to type: this copy's installer, or with --ps1 the official line.
 AGAIN = (shlex.quote(str(ENGINE.parent / "install.sh")),
@@ -144,17 +145,10 @@ class Hooks(Home):
 
     def test_a_command_the_person_adapted_is_kept_and_not_doubled(self):
         self.install()
-        own = "python3.12 '%s'" % (self.hooks / "session-recap.py")
-
-        def adapt(d):
-            for g in d["hooks"]["Stop"]:
-                for h in g["hooks"]:
-                    if "session-recap" in h["command"]:
-                        h["command"] = own
-        self.change(adapt)
+        own = [{"type": "command", "command": "python3.12 '%s'" % (self.hooks / n)} for n in ["session-recap.py"] + RETIRED]
+        self.change(lambda d: d["hooks"]["Stop"][0].update(hooks=own))
         self.install()
-        d = json.loads(self.settings.read_text(encoding="utf-8"))
-        self.assertEqual([h["command"] for g in d["hooks"]["Stop"] for h in g["hooks"] if "session-recap" in h["command"]], [own])
+        self.assertEqual(json.loads(self.settings.read_text(encoding="utf-8"))["hooks"]["Stop"], [{"matcher": "", "hooks": own}])
 
     @unittest.skipIf(WINDOWS, "the command line of macOS and Linux")
     def test_the_commands_run_from_a_home_with_a_space_or_an_apostrophe(self):
@@ -197,6 +191,35 @@ class Hooks(Home):
                 self.install(ps1=ps1)
                 self.assertEqual(json.loads(self.settings.read_text(encoding="utf-8")), before)
                 self.settings.unlink()
+
+    def test_the_hooks_nothing_reads_leave_but_the_person_s_own(self):
+        for ps1 in (False, True):
+            with self.subTest(ps1=ps1):
+                def entry(name):
+                    path = str(self.hooks / name)
+                    return {"type": "command", "command": sys.executable, "args": [path]} if ps1 else \
+                        {"type": "command", "command": shlex.quote(path)}
+                mine = {"type": "command", "command": "mine"}
+                older = {"hooks": {"Stop": [{"matcher": "", "hooks": [mine] + [entry(n) for n in RETIRED + ["session-recap.py"]]},
+                                            {"matcher": "x", "hooks": [entry(RETIRED[0])]}]}}
+                left = [{"matcher": "", "hooks": [mine, entry("session-recap.py")]}]
+                kits, own = b"the kit's\n", b"the person's\n"
+                put = hashlib.sha256(kits).hexdigest()
+                # The file there, what the installer noted of it: gone, as the kit put it, changed since, kept
+                # by the installer because the kit never wrote it.
+                for there, noted, after in ((None, put, left), (kits, put, left),
+                                            (own, put, older["hooks"]["Stop"]), (own, None, older["hooks"]["Stop"])):
+                    with self.subTest(there=there, noted=noted):
+                        for n in RETIRED if there else ():
+                            (self.hooks / n).write_bytes(there)
+                        self.manifest.parent.mkdir(exist_ok=True)
+                        self.manifest.write_text(json.dumps({str(self.hooks / n): noted for n in RETIRED if noted}), encoding="utf-8")
+                        self.settings.write_text(json.dumps(older), encoding="utf-8")
+                        for _ in range(2):
+                            self.install(ps1=ps1)
+                            self.assertEqual(json.loads(self.settings.read_text(encoding="utf-8"))["hooks"]["Stop"], after)
+                for n in RETIRED:
+                    (self.hooks / n).unlink()
 
     def test_another_claude_folder_is_said_and_orca_s_is_not(self):
         said = lambda: [l for l in self.install() if "CLAUDE_CONFIG_DIR" in l]
@@ -377,6 +400,19 @@ class Block(Home):
         self.assertEqual(_files.put_block(home, str(self.md), "three", True), "updated")
         self.assertEqual(self.get(), "%s\nthree\n%s\nmine\n" % (START, END))
 
+    def test_on_windows_gbq_goes_by_its_name_and_an_earlier_block_follows_unless_the_person_changed_it(self):
+        there = self.now.replace("~/.local/bin/", "")
+        self.assertIn('`gbq query "<question>"`', there)
+        self.block("")   # as an earlier kit left it there
+        self.assertIn("`~/.local/bin/gbq query", self.get())
+        changed = self.get().replace(START + "\n", START + "\na line of mine\n")
+        for says in ("ok bloc du kit mis a jour", "ok deja present"):
+            self.assertRegex(self.wire("--ps1", sys.executable, "block", "CLAUDE.md"), "^" + says)
+            self.assertEqual(self.get(), there + "\n")
+        self.put(changed)
+        self.assertRegex(self.wire("--ps1", sys.executable, "block", "CLAUDE.md"), "^warn ")
+        self.assertEqual((self.get(), self.pending.read_text(encoding="utf-8")), (changed, there + "\n"))
+
     def test_a_block_taken_out_stays_out_until_claude_is_named(self):
         for older in (False, True):   # True: from a kit that kept no record
             with self.subTest(older=older):
@@ -400,9 +436,10 @@ class Block(Home):
         older = "# Mine\n\n%s\n%s" % (START, (PAST / "2026-10.txt").read_text(encoding="utf-8"))
         self.put(older)
         self.without("correction-detector.py")   # the app takes the brain for missing without this one
+        self.change(lambda d: d["hooks"]["Stop"][0]["hooks"].append({"type": "command", "command": shlex.quote(str(self.hooks / RETIRED[0]))}))
         self.install()
         self.assertEqual(self.get(), older)
-        self.assertEqual(sorted(n for _, n in self.wired()), sorted(NAMES))
+        self.assertEqual(sorted(n for _, n in self.wired()), sorted(NAMES + RETIRED[:1]))
 
     def test_a_file_that_is_not_utf8_keeps_its_bytes(self):
         self.md.write_bytes(b"caf\xe9\n")
