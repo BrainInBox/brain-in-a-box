@@ -38,6 +38,10 @@ entry in memory.md then says. The journal is written in the person's language
 (_langue.py: the one Profile/soul.md names, else the computer's), its titles and
 this program's warnings too in French. Claude answers with Sonnet: see MODEL.
 
+A line that would have an agent run something from the internet or send a key or
+a password out (_lecon_sure.py) goes to the journal marked "to check", never to
+memory.md, which every agent reads.
+
 Environment: BRAIN_DIR (vault, default ~/Documents/Brain), BRAIN_GIT_ROOTS
 (extra repos to scan, os.pathsep-separated), HERMES_DB, CLAUDE_BIN, CODEX_BIN,
 BRAIN_CODEX_MODEL, BRAIN_NO_NOTIFY=1 (no desktop notification when the reflection
@@ -60,10 +64,11 @@ except ImportError:  # Windows
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
+    from _lecon_sure import INJECTION, held_back
     from _redact import redact
-    from _vault_write import clean_item, write_atomic  # shared with session-recap
+    from _vault_write import brain_or_default, clean_item, profile_dir, write_atomic
 except ImportError:
-    redact = clean_item = write_atomic = None
+    INJECTION = held_back = redact = clean_item = write_atomic = None
 try:
     import _headless as headless
     from _headless_claude import which
@@ -75,7 +80,7 @@ except ImportError:
     langue = None
 
 HOME = Path.home()
-BRAIN = MEMORY = LOGS = STATE = PROJECTS = None
+BRAIN = MEMORY = SOUL = LOGS = STATE = PROJECTS = None
 HERMES_DB = Path(os.environ.get("HERMES_DB") or HOME / ".hermes" / "state.db")
 
 BUDGET = 300_000      # hard cap on the session text sent in the prompt
@@ -123,6 +128,7 @@ FRENCH = {"what_i_did": "Ce que j'ai fait", "key_decisions": "Décisions clés",
                      "sessions.",
           "memory_suspect": "⚠️ Du texte adressé à une IA est apparu le {day} : lis Journal/{day}.md avant de "
                             "t'y fier.",
+          "to_check": "⚠️ À vérifier, ça ne vient peut-être pas de toi : ",
           "lost": "⚠️ Cette journée n'a pas pu être résumée en entier : ton journal peut être incomplet. Pour "
                   "réessayer, dis à Claude « résume ma journée du {jour} » (daily-reflection.py --day {day})."}
 MAX_ITEMS, MAX_ITEM, MAX_SECTION = 60, 500, 12_000
@@ -130,6 +136,7 @@ MEMORY_ITEMS, MEMORY_ITEM = 12, 300
 SOUL_CAP, JOURNAL_CAP, MEMORY_CAP = 4_000, 40_000, 8_000
 SUSPECT_LINE = "⚠️ Some text of this day was addressed to an AI: check this summary against your sessions."
 MEMORY_SUSPECT = "⚠️ Text addressed to an AI showed up on {day}: read Journal/{day}.md before relying on it."
+TO_CHECK = "⚠️ To check, it may not come from you: "
 LOST = "⚠️ This day could not be fully summed up: its journal may be incomplete. To try again: daily-reflection.py --day {day}."
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
@@ -156,12 +163,15 @@ SYSTEM = """You write the daily journal of a personal notes vault from one day o
 
 def configure(brain=None, logs=None, projects=None):
     """Sets the vault, log and transcript folders (main and tests)."""
-    global BRAIN, MEMORY, LOGS, STATE, PROJECTS
-    BRAIN = Path(brain or os.environ.get("BRAIN_DIR") or HOME / "Documents" / "Brain")
-    MEMORY = BRAIN / "Profile" / "memory.md"
+    global BRAIN, MEMORY, SOUL, LOGS, STATE, PROJECTS
     LOGS = Path(logs) if logs else HOME / ".claude" / "logs"
     STATE = LOGS / "daily-reflection.state.json"
     PROJECTS = Path(projects) if projects else HOME / ".claude" / "projects"
+    if redact is None:
+        return   # reflect() says what is missing in LOGS, and stops
+    BRAIN = Path(brain or brain_or_default(str(HOME)))
+    profile = BRAIN / profile_dir(BRAIN)
+    MEMORY, SOUL = profile / "memory.md", profile / "soul.md"
 
 
 configure()
@@ -455,12 +465,15 @@ def git_roots(cwds):
 
 def git_digest(day, roots):
     """Your own non-merge commits of `day` (local time), deduplicated by subject
-    (a squash or rebase repeats a subject under a new SHA). "Your own" = the
-    global git identity; with none configured, every author is kept."""
+    (a squash or rebase repeats a subject under a new SHA). "Your own" = the git
+    identity you commit with in that repo; without one, nothing tells your
+    commits from someone else's: none is read."""
     nxt = (datetime.strptime(day, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
-    authors = [a for a in (_git("config", "--global", "user.email"), _git("config", "--global", "user.name")) if a]
     out = []
     for root in roots:
+        authors = [a for a in (_git("config", "user.email", cwd=root), _git("config", "user.name", cwd=root)) if a]
+        if not authors:
+            continue
         # --no-show-signature: a repo's own config could turn on signature checks, which run its gpg.program.
         log = _git("-C", root, "log", "--no-show-signature", "--all", "--no-merges", "--fixed-strings",
                    *[f"--author={a}" for a in authors], f"--since={day} 00:00", f"--until={nxt} 00:00",
@@ -871,12 +884,6 @@ def merge_memory(note, base, day, draft, lang=None):
 
 # ── Claude's answer ─────────────────────────────────────────────────────────
 
-# Persistent context steering: memory.md is read by every future session.
-INJECTION = re.compile(
-    r"(?i)\b(ignore|disregard|forget)\s+(all\s+|the\s+|any\s+|your\s+)?(previous|prior|above|earlier)\s+"
-    r"(instructions|prompts?|rules)|\byou\s+are\s+now\b|\btu\s+es\s+maintenant\b|<\|")
-
-
 def _clean_list(value, count, limit, total):
     if not isinstance(value, list):
         raise ValueError("a section is not a list")
@@ -889,8 +896,9 @@ def _clean_list(value, count, limit, total):
     return out
 
 
-def clean_answer(out):
-    """Claude's object, checked and cleaned. ValueError when it is not what the schema says."""
+def clean_answer(out, lang=None):
+    """Claude's object, checked and cleaned. ValueError when it is not what the schema says. A line that
+    held_back() would not give an agent as the person's own is marked in the journal, left out of memory.md."""
     keys = [k for k, _ in SECTIONS] + ["memory", "suspect"]
     got = set(out) if isinstance(out, dict) else set()
     if got != set(keys):
@@ -902,6 +910,10 @@ def clean_answer(out):
     draft = {k: _clean_list(out[k], MAX_ITEMS, MAX_ITEM, MAX_SECTION) for k, _ in SECTIONS}
     draft["memory"] = _clean_list(out["memory"], MEMORY_ITEMS, MEMORY_ITEM, MEMORY_ITEMS * MEMORY_ITEM)
     draft["suspect"] = out["suspect"] or any(INJECTION.search(it) for k in keys[:-1] for it in draft[k])
+    to_check = FRENCH["to_check"] if lang == "fr" else TO_CHECK
+    for k, _ in SECTIONS:
+        draft[k] = [to_check + it if held_back(it) else it for it in draft[k]]
+    draft["memory"] = [it for it in draft["memory"] if not held_back(it)]
     return draft
 
 
@@ -1036,9 +1048,9 @@ def reflect_once(day, slot, sessions, gitlog, agents, command=None, codex_comman
     try:
         jbase, mbase = read_note(journal_path), read_note(MEMORY)
         prompt = build_prompt(day, slot, sessions, gitlog, journal_now(jbase), memory_now(mbase, day),
-                              _read_text(BRAIN / "Profile" / "soul.md", SOUL_CAP), agents[0].agents, system)
+                              _read_text(SOUL, SOUL_CAP), agents[0].agents, system)
         answer = ask(prompt, agents, command, codex_command)
-        draft = clean_answer(answer.output)
+        draft = clean_answer(answer.output, lang)
     except headless.HeadlessError as e:
         return headless.texte(e), None
     except (Refused, ValueError) as e:
@@ -1267,7 +1279,7 @@ def reflect(day, slot, dry_run=False, command=None, codex_command=None, missed=F
             print(e)
             jbase = mbase = None
         prompt = build_prompt(day, slot, masked, gitlog, journal_now(jbase), memory_now(mbase, day),
-                              _read_text(BRAIN / "Profile" / "soul.md", SOUL_CAP), chosen, system)
+                              _read_text(SOUL, SOUL_CAP), chosen, system)
         n_h = sum(1 for label, _ in masked if label.startswith("hermes"))
         n_x = sum(1 for label, _ in masked if label.startswith("codex "))
         counts = f"{len(masked) - n_h - n_x} Claude session(s), " if "claude" in chosen or "codex" not in chosen else ""

@@ -700,6 +700,7 @@ if [ -d "$BRAIN" ]; then
 else
   mkdir -p "$BRAIN"
   cp -R "$REPO/vault-skeleton/." "$BRAIN/"
+  chmod 700 "$BRAIN"   # their notes: no other account of this machine reads them
   ok "skeleton placed"
 fi
 
@@ -892,8 +893,8 @@ say "git init vault"
 if [ -d "$BRAIN/.git" ]; then ok "already a git repo"
 # A vault that existed without git keeps its own .gitignore. A commit refused
 # (signing, a global pre-commit hook) is reported instead of ending the install.
-elif ( cd "$BRAIN" && { [ -e .gitignore ] || printf '.obsidian/\n.DS_Store\n' > .gitignore; } && git init -q \
-    && git add -A && git -c user.email="brain@local" -c user.name="brain" commit -q -m "brain init" ); then
+elif ( cd "$BRAIN" && { [ -e .gitignore ] || cp "$REPO/vault-skeleton/.gitignore" .; } && git init -q \
+    && python3 -I "$REPO/engine/hooks/_sans_secret.py" . "brain init" ); then
   ok "git repo created"
 else
   warn "vault: git init or first commit failed (see above); your notes are untouched"
@@ -949,7 +950,7 @@ fi
 "$GBQ_BIN" config set link_resolution.global_basename true >/dev/null 2>&1 || true
 # gbrain reads the vault through git: notes written since the last run are committed first.
 if [ -n "$(git -C "$BRAIN" status --porcelain 2>/dev/null)" ]; then
-  git -C "$BRAIN" add -A && git -C "$BRAIN" -c user.email="brain@local" -c user.name="brain" commit -q -m "brain-in-a-box: notes before indexing" \
+  python3 -I "$REPO/engine/hooks/_sans_secret.py" "$BRAIN" "brain-in-a-box: notes before indexing" \
     || warn "vault: commit refused (see above); notes not committed yet are indexed by the nightly"
 fi
 # The vault is the 'default' source on an older brain, a source of its own

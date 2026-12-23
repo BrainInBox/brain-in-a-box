@@ -6,7 +6,7 @@ and Antigravity. Each has its own way to call a hook; this turns it into the kit
 
 What a session gets, from the same scripts as Claude Code's:
 - when it starts, where the brain is, how to search it, the language to speak and the latest lessons
-  (controle-sessionstart.py);
+  (controle-sessionstart.py), and the night's work, when it was missed (gbrain-update-check.py);
 - on a message that corrects the agent, the reminder to write the rule down (correction-detector.py).
 What the brain gets: one block per session in the day's journal (its first message, its folder).
 
@@ -28,6 +28,7 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 NAMES = {"hermes": "hermes", "opencode": "opencode", "gemini": "gemini", "antigravity": "antigravity"}
 HOOK_CONTEXT = re.compile(r"\A\s*<hook_context>.*?</hook_context>\s*", re.S)
 SID = re.compile(r"[A-Za-z0-9_-]{1,128}")
@@ -39,8 +40,6 @@ SEEN_DAYS = 30
 
 def load(name):
     """A hook of the kit's, as a module: their names have a dash."""
-    if HERE not in sys.path:
-        sys.path.insert(0, HERE)
     spec = importlib.util.spec_from_file_location(name.replace("-", "_"), os.path.join(HERE, name + ".py"))
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
@@ -64,10 +63,14 @@ def brain(cwd, source="startup"):
     text = hook("controle-sessionstart", {"source": source}, cwd)
     if not text:
         return ""
-    gbq = os.path.join(os.path.expanduser("~"), ".local", "bin", "gbq.cmd" if os.name == "nt" else "gbq")
+    hook("gbrain-update-check", {}, cwd)
+    from _vault_write import brain_or_default, profile_dir
+    home = os.path.expanduser("~")
+    gbq = os.path.join(home, ".local", "bin", "gbq.cmd" if os.name == "nt" else "gbq")
+    profile = profile_dir(brain_or_default(home))
     return text + ("\nThis is their memory: before you guess, or ask them again, search it with "
-                   "%s query \"<question>\". Their active decisions are in Profile/memory.md, their tools and "
-                   "access in Profile/stack.md." % gbq)
+                   "%s query \"<question>\". Their active decisions are in %s/memory.md, their tools and "
+                   "access in %s/stack.md." % (gbq, profile, profile))
 
 
 def reminder(prompt, cwd):
@@ -103,10 +106,10 @@ def journal(agent, sid, prompt, cwd):
     temp = (tempfile.gettempdir(), os.path.realpath(tempfile.gettempdir()), "/tmp", "/private/tmp")
     if cwd and any(cwd == t or cwd.startswith(t + os.sep) for t in temp):
         return
-    vault = load("controle-sessionstart").vault_dir(os.path.expanduser("~"))
+    recap = load("session-recap")
+    vault = recap.brain_dir(os.path.expanduser("~"))
     if not vault:
         return
-    recap = load("session-recap")
     from pathlib import Path
     where = recap.clean_item(recap.short_cwd(cwd), 200).lstrip("=$ ") if cwd else ""
     lines = ["- **%s** `%s` %s · sid:`%s`" % (time.strftime("%H:%M"), where or "?", NAMES[agent], sid)]

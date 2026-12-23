@@ -92,8 +92,15 @@ if (((& $lines $m.Out) -join "`n") -cne ($bKept -join "`n")) {
     Compare-Object (& $lines $m.Out) $bKept | Format-Table -AutoSize -Wrap | Out-String -Width 400 | Write-Host
     throw "Claude alone: install.ps1 does not say what master's says (<= master, => this change)"
 }
-if ($m.Calls -cne $b.Calls) {
-    Compare-Object ($m.Calls -split "`n") ($b.Calls -split "`n") | Format-Table -AutoSize -Wrap | Out-String -Width 400 | Write-Host
+# What gbrain is told before it reads the notes, never to write in them: three commands, until master gives them.
+$calls = @($b.Calls -split "`n")
+if (-not (Get-Content -Raw "$T\master\install.ps1").Contains("mirror-readonly")) {
+    $told = @($calls | Where-Object { $_ -cmatch '^> gbrain\.exe (sources mirror-readonly vault|config set cycle\.(lint_fix|propose_takes\.enabled) false)$' })
+    if ($told.Count -ne 3) { throw "Claude alone: install.ps1 does not tell gbrain to only read the notes ($($told.Count) commands of 3)" }
+    $calls = @($calls | Where-Object { $told -cnotcontains $_ })
+}
+if ($m.Calls -cne ($calls -join "`n")) {
+    Compare-Object ($m.Calls -split "`n") $calls | Format-Table -AutoSize -Wrap | Out-String -Width 400 | Write-Host
     throw "Claude alone: install.ps1 does not run what master's runs (install.log)"
 }
 $again = Differ $before $b.Snap
@@ -116,7 +123,7 @@ if ((($apart | Sort-Object) -join "`n") -cne (($want | Sort-Object) -join "`n"))
 foreach ($a in @($added) + @($newSkills | ForEach-Object { "$H\.claude\skills\$_\SKILL.md" })) {
     if (-not $b.Snap.Contains($a) -or $m.Snap[$a] -cne $b.Snap[$a]) { throw "Claude alone: $a is not in place, or master's run changed it" }
 }
-Write-Host "Claude alone: the same lines on screen but the $($addedLines.Count) naming what it adds, the same $(@($b.Calls -split "`n").Count) commands in install.log, the same $($b.Snap.Count) files but the $($touched.Count) touched"
+Write-Host "Claude alone: the same lines on screen but the $($addedLines.Count) naming what it adds, the same $($calls.Count) commands in install.log, the same $($b.Snap.Count) files but the $($touched.Count) touched"
 $now = @(Get-ChildItem "$H\.codex" -Recurse -File -Force | ForEach-Object { "$($_.FullName) $((Get-FileHash $_.FullName).Hash)" } | Sort-Object)
 if (($now -join "`n") -cne ((Get-Content "$env:RUNNER_TEMP\user-codex.txt") -join "`n")) { throw "Claude alone wrote into the user's own ~\.codex" }
 if (Test-Path -LiteralPath "$H\.agents") { throw "Claude alone wrote ~\.agents" }
