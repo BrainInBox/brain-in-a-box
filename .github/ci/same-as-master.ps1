@@ -1,8 +1,7 @@
 # Claude alone, install.ps1 says and does what master's does. Both re-run over the install in place,
 # master's first, then this one's: on screen the same lines, in install.log the same commands, on disk
 # the same files, but for the kit's copies of the sources this change touches (each run puts its own
-# version back, backs the other up and says so, with the same names both ways) and their hashes in
-# installed.json. This one's run leaves everything as it found it. The user's own Codex (~\.codex, made
+# version back) and their hashes in installed.json. This one's run leaves everything as it found it. The user's own Codex (~\.codex, made
 # before the first install) is untouched, and nothing goes into ~\.agents. What the change adds (a source
 # or a skill master has not) is the one more thing on screen: the lines that name it, each one there;
 # its files, left by master's run, stay as this one put them. A skill master has too and this change
@@ -83,9 +82,12 @@ $skillLines = @(foreach ($n in $newSkills) { '^\s*(installed|up to date) +' + [r
 $addedLines = @(foreach ($n in @($added | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Where-Object { -not $_.StartsWith("_") -and (Test-Path -LiteralPath "$H\.local\bin\$_.cmd") })) {
     '^\s*\[OK\] ' + [regex]::Escape($n) + ' installe \('
 }) + $skillLines + $proofLines
-# Say puts a blank line before a title. What brain_search says of its own index is not the installer's, nor
+# Say puts a blank line before a title. Master backs up every file it replaces and says so ; this change, only
+# those the person had adapted: none here. What brain_search says of its own index is not the installer's, nor
 # whether test.yml's stand-in for Voyage still runs.
-$lines = { param($s) @($s -split "`r?`n" | Where-Object { $_.Trim() -and $_ -notmatch '^(\[brain_search\] index|\{"status": "ok", "count")|la recherche par le sens est en panne' }) }
+$other = '^\d+ fichier\(s\) remplace\(s\) par leur nouvelle version|^L''ancienne version de chacun est dans ' +
+  '|^(\[brain_search\] index|\{"status": "ok", "count")|la recherche par le sens est en panne'
+$lines = { param($s) @($s -split "`r?`n" | Where-Object { $_.Trim() -and $_ -notmatch $other }) }
 $bLines = & $lines $b.Out
 foreach ($p in $addedLines) {
     if (-not @($bLines | Where-Object { $_ -cmatch $p }).Count) { throw "Claude alone: install.ps1 does not say what this change adds ($p)" }
