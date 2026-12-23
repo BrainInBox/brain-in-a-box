@@ -292,11 +292,11 @@ $OFFICIAL_INSTALLERS = @{
         Args = @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCANCEL", "/SP-")
     }
     "Python" = @{
-        Version = "3.14.10"
-        x64 = @("https://www.python.org/ftp/python/3.14.10/python-3.14.10-amd64.exe",
-                "92480239264744fe0386a1bd8275786fefa126e3129e56a68e22b52c73329965")
-        arm64 = @("https://www.python.org/ftp/python/3.14.10/python-3.14.10-arm64.exe",
-                  "5b9547e4edae2f6fb2fbfec5e26cf91b4ea191e3b07f7727d5a2c5c2cca93ed3")
+        Version = "3.14.11"
+        x64 = @("https://www.python.org/ftp/python/3.14.11/python-3.14.11-amd64.exe",
+                "6151191bc5710e215e92edd214056313415330105e563c8028b78054539dabae")
+        arm64 = @("https://www.python.org/ftp/python/3.14.11/python-3.14.11-arm64.exe",
+                  "8cdefcf24ce2315a4c36d39a635fa89662d361abcf8a4f9409b45643d5e2742e")
         # Pour cet utilisateur (%LOCALAPPDATA%\Programs\Python), sur son PATH ; sans le lanceur py, qui
         # s'installe pour tous les comptes (une fenetre admin).
         Args = @("/quiet", "InstallAllUsers=0", "PrependPath=1", "Include_launcher=0", "Include_test=0")

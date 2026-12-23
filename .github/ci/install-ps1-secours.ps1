@@ -157,7 +157,7 @@ try {
     # ARM64: its own installer; a 32-bit Windows: none, nothing downloaded; no network: said, nothing run.
     New-Home; $Serve = $Fake; $Arch = "arm64"; $OFFICIAL_INSTALLERS.Python.arm64 = @($Pins.Python.arm64[0], $FakeSha)
     $null = Said { $script:r = Official-Install "Python" }
-    Check ($r -and "$Downloads" -ceq $Pins.Python.arm64[0] -and (Split-Path -Leaf $Started[0].file) -ceq "python-3.14.10-arm64.exe" -and
+    Check ($r -and "$Downloads" -ceq $Pins.Python.arm64[0] -and (Split-Path -Leaf $Started[0].file) -ceq "python-3.14.11-arm64.exe" -and
            "$($Started[0].args)" -ceq "$($OFFICIAL_INSTALLERS.Python.Args)") "official installer: on ARM64, the ARM64 one"
     New-Home; $Serve = $Fake; $Arch = ""
     $null = Said { $script:r = Official-Install "Git" }
@@ -179,7 +179,7 @@ try {
     Check (-not $r -and $out -match "Python : son installeur officiel a echoue \(code 1625\)") "official installer: one that fails says its code on screen: $($out.Trim())"
     # Python's failure stops the install before the log opens: its notes go in first (Open-Log), the log opened once.
     New-Home; Remove-Item -LiteralPath $LOG; $LogOpen = $false
-    $notes = @("> winget install -e --id Python.Python.3.12`r`nwinget : code -1978335217", "> installeur officiel : Python 3.14.10 (x64) u`r`ninstalleur officiel : code 1625")
+    $notes = @("> winget install -e --id Python.Python.3.12`r`nwinget : code -1978335217", "> installeur officiel : Python 3.14.11 (x64) u`r`ninstalleur officiel : code 1625")
     $WingetNotes = $notes
     $opener = [bool](Get-Command Open-Log -CommandType Function -ErrorAction SilentlyContinue)
     if ($opener) { Open-Log; Open-Log }
