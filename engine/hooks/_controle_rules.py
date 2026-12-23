@@ -119,6 +119,7 @@ WHERE = re.compile(r"\bwhere\b", re.I)
 
 WIKILINK = re.compile(r"\[\[([^\]|#\n]+)")
 MDLINK = re.compile(r"\]\(([^)\s]+?\.md)\)", re.I)
+CANVAS_CARD = re.compile(r'"file"\s*:\s*"([^"]+?\.md)"', re.I)
 
 
 # --------------------------------------------------------------------------- notes
@@ -214,6 +215,7 @@ class Scan:
     def __init__(self):
         self.notes, self.by_rel, self.skipped = [], {}, []
         self.partial, self.secret_files, self.symlinks = False, [], []
+        self.canvases = []  # Obsidian's boards: read for the notes laid on them
 
 
 def inside(path, root):
@@ -257,6 +259,8 @@ def scan_vault(root, max_files=MAX_FILES):
                 continue
             if SECRET_FILE.match(fn):
                 scan.secret_files.append(rel)
+            if fn.lower().endswith(".canvas"):
+                scan.canvases += filter(None, [read_note(root, rel)])
             if not fn.lower().endswith(".md"):
                 continue
             if len(scan.notes) >= max_files:
@@ -324,26 +328,34 @@ def protected(rel, ctx):
 
 
 def link_key(target):
-    target = target.strip().replace("\\", "/").rsplit("/", 1)[-1]
-    if target.lower().endswith(".md"):
-        target = target[:-3]
-    return target.strip().lower()
+    """A link's target in one form: composed, lowercase, without .md nor the dots of a relative path."""
+    target = re.sub(r"^(\.{1,2}/)+", "", nfc(target).strip().replace("\\", "/").lower())
+    return re.sub(r"\.md$", "", target).strip()
 
 
 def build_incoming(notes):
-    """name (lowercase) -> set of notes that link to it, by [[name]] or (name.md)."""
+    """What a link calls a note -> the notes and canvases that link to it: always its name, and its path when the
+    link gives one, since two notes may share a name. A canvas gives the whole path, from the vault's root."""
     from urllib.parse import unquote
     incoming = defaultdict(set)
     for n in notes:
-        for m in WIKILINK.finditer(n.text):
-            incoming[link_key(m.group(1))].add(n.rel)
-        for m in MDLINK.finditer(n.text):
-            incoming[link_key(unquote(m.group(1)))].add(n.rel)
+        targets = [m.group(1) for m in WIKILINK.finditer(n.text)]
+        targets += [unquote(m.group(1)) for m in MDLINK.finditer(n.text)]
+        targets += ["/" + m.group(1) for m in CANVAS_CARD.finditer(n.text)]
+        for key in map(link_key, targets):
+            incoming[key].add(n.rel)
+            incoming[key.rsplit("/", 1)[-1]].add(n.rel)
     return incoming
 
 
 def links_to(ctx, rel):
-    return {r for r in ctx.incoming.get(note_name(rel).lower(), ()) if r != rel}
+    return {r for r in ctx.incoming.get(link_key(note_name(rel)), ()) if r != rel}
+
+
+def linked_by_path(ctx, rel):
+    """Whether a link means this very note, and not another one of the same name."""
+    parts = ("/" + link_key(rel)).split("/")
+    return any("/".join(parts[i:]) in ctx.incoming for i in range(len(parts) - 1))
 
 
 class Target:
@@ -978,8 +990,8 @@ def duplicate_groups(notes, ctx):
     for group in groups.values():
         if len(group) < 2:
             continue
-        group.sort(key=lambda n: (-len(links_to(ctx, n.rel)), ctx.first_commit.get(nfc(n.rel), float("inf")),
-                                  len(n.rel), n.rel))
+        # The oldest first, whatever links to it: two computers whose links differ would each delete the other's.
+        group.sort(key=lambda n: (ctx.first_commit.get(nfc(n.rel), float("inf")), len(n.rel), n.rel))
         out.append(group)
     return out
 
@@ -992,7 +1004,7 @@ def plan_duplicates(notes, ctx):
         for copy in group[1:]:
             if not (_d_eligible(copy, ctx) and _d_eligible(canon, ctx)):
                 points.append(("doublon_profil", copy.rel, canon.rel))
-            elif links_to(ctx, copy.rel) and copy.name.lower() != canon.name.lower():
+            elif linked_by_path(ctx, copy.rel) or links_to(ctx, copy.rel) and copy.name.lower() != canon.name.lower():
                 points.append(("doublon_lie", copy.rel, canon.rel))
             else:
                 ctx.d1_canon[copy.rel] = canon.rel
@@ -1023,6 +1035,7 @@ def make_d1(note, targets, ctx, aid, limit=None):
 # What a template or the kit writes by itself: no content of the user's.
 AUTO_PROPERTIES = {"date", "created", "updated", "modified"}
 AUTO_HEADING = "📊 Claude Sessions"
+BLANK = re.compile(r"[-*+][ \t]*(\[[ xX]?\])?[ \t]*|-{3,}|\*{3,}")  # a bullet with nothing after it, a rule
 
 
 def _placeholders_out(s):
@@ -1037,7 +1050,7 @@ def useful_chars(lines, body_start):
         if not s or HEADING.match(s):
             continue
         s = _placeholders_out(s)
-        if re.fullmatch(r"([-*+][ \t]*(\[[ xX]?\])?[ \t]*|-{3,}|\*{3,})", s):
+        if BLANK.fullmatch(s):
             continue
         kept.append(s)
     return len("".join("".join(kept).split()))
@@ -1045,8 +1058,8 @@ def useful_chars(lines, body_start):
 
 def empty_note(text, name):
     """True for a note with nothing of the user's in it: no property with a value but
-    the dates a template puts, no title but its own name, under 20 characters of text.
-    A note made of properties (a contact, a book) or of a title is not empty."""
+    the dates a template puts, no title but its own name, no text at all (a door code is
+    five characters). A note made of properties (a contact, a book) or of a title is not empty."""
     _, fm_lines, start, state = parse_frontmatter(text)
     if state == "unclosed":
         return False
@@ -1059,21 +1072,30 @@ def empty_note(text, name):
                 return False
         elif ln.strip() and not auto:
             return False
-    lines = text.split("\n")
-    own = " ".join(name.split()).casefold()
-    for ln in lines[start:]:
+    own = " ".join(nfc(name).split()).casefold()
+    for ln in text.split("\n")[start:]:
         m = HEADING.match(ln.strip())
-        title = " ".join(_placeholders_out(m.group(2)).split()) if m else ""
-        if title and title != AUTO_HEADING and title.casefold() != own:
+        said = " ".join(re.sub(r"\{\{.*?\}\}", "", m.group(2) if m else ln).split())
+        if m and (said == AUTO_HEADING or nfc(said).casefold() == own):
+            continue
+        if said and not BLANK.fullmatch(said):
             return False
-    return useful_chars(lines, start) < 20
+    return True
+
+
+def melted(was, now, name):
+    """Whether a note lost all its text between two versions of it, or more than half (500 characters at least)."""
+    left = len(whole_norm(now))
+    return len(whole_norm(was)) - left > max(500, left) or empty_note(now, name) and not empty_note(was, name)
 
 
 def detect_d2(note, ctx):
-    if not _d_eligible(note, ctx) or not empty_note(note.text, note.name):
+    """An empty note git never saw change: one that was emptied had something to say."""
+    if not _d_eligible(note, ctx) or not empty_note(note.text, note.name) or links_to(ctx, note.rel):
         return []
     last = ctx.last_commit.get(nfc(note.rel))
-    if last is None or ctx.now_ts is None or ctx.now_ts - last < 30 * 86400 or links_to(ctx, note.rel):
+    if last is None or last != ctx.first_commit.get(nfc(note.rel)) or ctx.now_ts is None \
+            or ctx.now_ts - last < 30 * 86400:
         return []
     return [Target("vide", None)]
 
@@ -1523,7 +1545,8 @@ def analyze(scan, ctx):
     """Every fix the catalogue would make, and the report-only findings."""
     an = Analysis()
     notes = scan.notes
-    ctx.incoming = build_incoming(notes)
+    # A link in the kit's own reports is not the person's.
+    ctx.incoming = build_incoming([n for n in notes if not never_touched(n.rel, ctx)] + scan.canvases)
     for code, copy, canon in plan_duplicates(notes, ctx):
         an.points.append((code, copy, canon))
     an.eligible = sum(1 for n in notes if not protected(n.rel, ctx))

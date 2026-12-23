@@ -1,6 +1,6 @@
 ---
 name: controle
-description: The brain's night check (notes vault + gbrain memory) - what it fixed by itself last night, what needs the user's opinion, whether gbrain is up to date, and undoing one fix or a whole night. Use when the user types /controle, says "contrôle mon cerveau", "vérifie mes notes", "qu'est-ce que le contrôle a fait", "annule le contrôle (de cette nuit)", "c'est un faux positif", "gbrain est à jour ?", "pourquoi gbrain n'est pas à jour", "regroupe mes leçons", "enlève la clé de ce fichier", "laisse-le dehors", "montre-moi la leçon mise de côté", "rends mon cerveau privé", "check my brain", "undo last night's check", or when the first line of the session mentions the night check.
+description: The brain's night check (notes vault + gbrain memory) - what it fixed by itself last night, what needs the user's opinion, whether gbrain is up to date, and undoing one fix or a whole night. Use when the user types /controle, says "contrôle mon cerveau", "vérifie mes notes", "qu'est-ce que le contrôle a fait", "annule le contrôle (de cette nuit)", "c'est un faux positif", "gbrain est à jour ?", "pourquoi gbrain n'est pas à jour", "regroupe mes leçons", "enlève la clé de ce fichier", "laisse-le dehors", "montre-moi la leçon mise de côté", "rends mon cerveau privé", "remets la version d'avant", "check my brain", "undo last night's check", or when the first line of the session mentions the night check.
 allowed-tools: Bash(~/.local/bin/controle statut), Bash(~/.local/bin/controle essai), Bash(~/.local/bin/controle maintenant), Bash(~/.local/bin/controle gbrain), Bash(~/.local/bin/controle lecons)
 ---
 
@@ -8,9 +8,10 @@ allowed-tools: Bash(~/.local/bin/controle statut), Bash(~/.local/bin/controle es
 
 Every night at 04:00 a script checks the brain: secrets written in clear, commands that
 erase things, an old memory.md, duplicate or noisy lessons, exact duplicate or empty
-notes, broken frontmatter, contradictions between notes, decisions replaced by newer
-ones. It fixes what is safe, one git commit per fix, and writes Profile/controle.md
-(what it fixed, with an ID such as `S2-261014-02`, and what it left for the user).
+notes, notes that lost their text, broken frontmatter, contradictions between notes,
+decisions replaced by newer ones. It fixes what is safe, one git commit per fix, and
+writes Profile/controle.md (what it fixed, with an ID such as `S2-261014-02`, and what
+it left for the user).
 The same night, gbrain updates itself to the newest release this computer has known
 for at least 7 days, and rolls back by itself if the new one does not work.
 
@@ -62,7 +63,7 @@ without Git Bash, `controle.cmd` takes the same arguments. Never stop a running
 9. Never run `git reset`, `git push --force`, or edit files under
    ~/.brain-in-a-box/controle yourself.
 
-## What the morning line asks the user to tell you
+## What the morning line and the report ask the user to tell you
 
 - "enlève la clé de ce fichier": a file with a key in it was left out of the backup. Say where the
   key is, never the key itself. After a yes, replace it with where it is kept (a password manager,
@@ -78,6 +79,9 @@ without Git Bash, `controle.cmd` takes the same arguments. Never stop a running
 - "rends-le privé": anyone can read the online repository of their brain. Make it private with them
   (on GitHub: Settings, then Change visibility), then go through the keys and passwords that were
   in the notes: each one has to be changed where it was created.
+- "remets la version d'avant": the report names a note that lost its text. In the brain's folder,
+  `git log -p -- "<NOTE>"` tells what went and when: show it. After a yes, put that text back in the
+  note, with what was written since.
 
 ## Lessons ("regroupe mes leçons", /controle leçons)
 

@@ -102,7 +102,9 @@ POINT_TEXT = {
     "consignes_grosses": "[[{n}]] fait {x} : un fichier de consignes aussi gros n'est lu qu'en partie. Allège-le.",
     "doublon_profil": "[[{n}]] et [[{m}]] ont exactement le même contenu. Je ne supprime rien dans Profile/ ni "
                       "Decisions/ : choisis laquelle garder.",
-    "doublon_lie": "[[{n}]] est une copie exacte de [[{m}]], mais d'autres notes pointent vers elle : je l'ai gardée.",
+    "doublon_lie": "[[{n}]] est une copie exacte de [[{m}]], mais une autre note ou un tableau pointe vers elle : je "
+                   "l'ai gardée.",
+    "note_fondue": "[[{n}]] a perdu {x} ces derniers jours. Rien n'est perdu : dis « remets la version d'avant ».",
     "secret_ecarte": "Le fichier {rel} contient une clé ou un mot de passe : je l'ai laissé hors de la sauvegarde, il "
                      "est intact. Dis « enlève la clé de ce fichier », il repartira la nuit suivante, ou « laisse-le "
                      "dehors ».",
@@ -759,6 +761,30 @@ class Run:
                 self.alert("rouge", "attente_installeur")
         except OSError:
             pass
+        if self.git_ok:
+            self.melted_notes(scan)
+
+    def melted_notes(self, scan):
+        """The notes that lost their text in a commit of the last 7 days, whoever made it but this check, and have
+        not got it back since."""
+        notes = {rules.nfc(n.rel): n for n in scan.notes if not rules.never_touched(n.rel, self.ctx)}
+        since = (self.now - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%S")
+        changes, lost = [], {}
+        try:
+            for before, _, after, path in last_look.changed(self.git, "log", "--since=" + since, "--format=",
+                                                            "--invert-grep", "--grep=^Brain-Controle-Action: "):
+                note = notes.get(rules.nfc(os.fsdecode(path)))
+                if note and before.startswith(b"100"):
+                    changes.append((note, before.split()[1], after))
+            texts = last_look.texts(self.git, [version for _, *both in changes for version in both])
+            for was, now, (note, _, _) in zip(texts, texts, changes):
+                if rules.melted(was, now, note.name) and rules.melted(was, note.text, note.name):
+                    lost[note.rel] = note
+        except Exception as e:
+            print("[controle] notes de la semaine non comparées : %s %s" % (type(e).__name__, e))
+        for rel, note in lost.items():
+            self.points.append(("note_fondue", rel, "tout son texte" if rules.empty_note(note.text, note.name)
+                                else "plus de la moitié de son texte"))
 
     def tool_versions(self):
         exe = ".exe" if os.name == "nt" else ""
@@ -1354,9 +1380,10 @@ class Run:
             if code.startswith("juge_") and isinstance(x, dict):
                 out.append((self.fp("point", code, x["key"]), x["text"], True))
                 continue
-            m = x if isinstance(x, str) and code in ("doublon_profil", "doublon_lie") else None
+            twins = code in ("doublon_profil", "doublon_lie")  # often of the same name: say where each one is
             text = POINT_TEXT[code].format(
-                n=safe_name(rules.note_name(rel)), m=safe_name(rules.note_name(m)) if m else "",
+                n=safe_name(re.sub(r"\.md$", "", rel, flags=re.I) if twins else rules.note_name(rel)),
+                m=safe_name(re.sub(r"\.md$", "", x, flags=re.I)) if twins else "",
                 x=(rules.size_label(x) if code == "consignes_grosses" else safe_name(str(x)) if x is not None else ""),
                 s=plural(x) if isinstance(x, int) else "", rel=safe_name(rel), ia=self.ia())
             once = code.startswith(("piege_", "juge_"))

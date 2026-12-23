@@ -971,6 +971,66 @@ class Deletions(Sandbox):
         for name in ("Dune.md", "Sapiens.md"):
             self.assertTrue(os.path.exists(os.path.join(self.vault, "Lectures", name)), name)
 
+    def test_a_note_that_says_something_stays(self):
+        steps = "# Départ\n\n" + "".join("- [ ] étape %d, à faire avec le client\n" % n for n in range(9))
+        soup = "# Soupe\n\n" + "Poireaux, pommes de terre, crème, trente minutes à feu doux. " * 5 + "\n"
+        good = {
+            "Resources/Code portail.md": "4512B\n",
+            "Resources/Wifi bureau.md": "Livebox-42 / soleil\n",
+            "Resources/Anniversaire Léa.md": "12 mars\n",
+            "Resources/Plan.md": "![[plan.png]]\n",
+            "Projects/À faire.md": "- [ ] Payer le loyer\n",
+            # An exact copy is what someone keeps in two places, when a link or a board shows that very one.
+            "Clients/Durand/Départ.md": steps, "Clients/Martin/Départ.md": steps,
+            "Clients/Martin/Martin.md": "# Martin\n\nSa liste : [[Clients/Martin/Départ]].\n",
+            "Resources/Soupe.md": soup, "Projects/Noël/Soupe.md": soup,
+        }
+        self.small_vault(dict(good, **{"Projects/Noël/Menu.canvas": json.dumps(
+            {"nodes": [{"id": "a", "type": "file", "file": "Projects/Noël/Soupe.md"}], "edges": []},
+            ensure_ascii=False)}))
+        self.cli("nuit")
+        gone = [rel for rel in good if not os.path.exists(os.path.join(self.vault, *rel.split("/")))]
+        self.assertEqual(gone, [])
+        self.assertIn("[[Clients/Martin/Départ]] est une copie exacte de [[Clients/Durand/Départ]]",
+                      read(self.vault, "Profile/controle.md"))
+        write(self.vault, "Clients/Martin/Martin.md", "# Martin\n\nSa liste est faite.\n")
+        age_files(self.vault)
+        self.cli("nuit", "--maintenant", later(1))
+        self.assertFalse(os.path.exists(os.path.join(self.vault, "Clients", "Martin", "Départ.md")),
+                         "only last night's report still links to it")
+
+    def test_two_computers_keep_the_same_copy(self):
+        soup = "# Soupe\n\n" + "Poireaux, pommes de terre, crème, trente minutes à feu doux. " * 5 + "\n"
+        self.small_vault({"Resources/Soupe.md": soup})
+        write(self.vault, "Aide.md", soup)
+        commit_all(self.vault, days_ago=35)
+        write(self.vault, "Projects/Samedi.md", "# Samedi\n\nPréparer [[Aide]], celle de Julie.\n")
+        age_files(self.vault)
+        self.cli("nuit")
+        self.assertTrue(os.path.exists(os.path.join(self.vault, "Resources", "Soupe.md")),
+                        "the oldest, which the computer without that link keeps too")
+
+    def test_a_note_that_loses_its_text_is_reported_and_kept(self):
+        long = "".join("Point %d de la réunion, avec ce qui a été décidé.\n" % n for n in range(40))
+        old_day = (date.today() - timedelta(days=40)).isoformat()
+        self.small_vault({"Projects/fondue.md": long, "Projects/reprise.md": long, "Resources/Code.md": "4512B\n",
+                          "Notes/vide.md": "", "Profile/memory.md": "# Mémoire\n\n## %s journée\n\n%s" % (old_day, long)})
+        for rel, text in (("Projects/fondue.md", "Résumé.\n"), ("Projects/reprise.md", "Résumé.\n"),
+                          ("Resources/Code.md", "")):
+            write(self.vault, rel, text)
+        commit_all(self.vault, "an agent", days_ago=1)
+        write(self.vault, "Projects/reprise.md", long)
+        age_files(self.vault)
+        for _ in range(2):  # the second night sees the archiving of memory.md by the first
+            self.cli("nuit")
+            report = read(self.vault, "Profile/controle.md")
+            self.assertIn("[[fondue]] a perdu plus de la moitié de son texte", report)
+            self.assertIn("[[Code]] a perdu tout son texte", report)
+            self.assertEqual(report.count("a perdu "), 2, report)
+        self.cli("nuit", "--maintenant", later(31))
+        self.assertTrue(os.path.exists(os.path.join(self.vault, "Resources", "Code.md")), "it had something to say")
+        self.assertFalse(os.path.exists(os.path.join(self.vault, "Notes", "vide.md")))
+
 
 class SecretsLifecycle(Sandbox):
     def test_a_nights_undo_leaves_secrets_masked(self):
