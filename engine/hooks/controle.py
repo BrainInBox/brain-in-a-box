@@ -39,7 +39,7 @@ import _sans_secret as last_look  # noqa: E402
 from _headless_claude import which  # noqa: E402
 from _lecon_sure import held_back, lessons  # noqa: E402
 from _sans_secret import IDENT, NO_WINDOW, Git  # noqa: E402
-from _vault_write import brain_or_default, clean_item, has_notes, profile_dir  # noqa: E402
+from _vault_write import brain_or_default, clean_item, has_notes, one_writer, profile_dir  # noqa: E402
 
 ENV_HELP = """environment (all optional):
   BRAIN_DIR            the vault (default ~/Documents/Brain); --brain wins
@@ -1145,6 +1145,7 @@ class Run:
     def skip(self, t, rel, cause):
         self.skipped.append({"type": t, "chemin": rel, "cause": cause})
 
+    @one_writer()
     def write_change(self, t, aid, note, change, targets, commit):
         """Writes one fix, checks its contract on what is really on disk, then commits it.
         Returns True when the fix is done."""
@@ -1679,6 +1680,7 @@ class Undo:
                      "« controle maintenant », puis recommence l'annulation." % safe_name(held[0]))
         return bool(held)
 
+    @one_writer()
     def revert(self, aid, sha):
         if self.holds_a_key(self.touched(sha)):
             return "main"
@@ -1702,6 +1704,7 @@ class Undo:
             refused[fp] = {"type": action.get("type"), "id": action.get("id"), "le": self.now.date().isoformat()}
         self.state.save("refusees.json", refused)
 
+    @one_writer()
     def undo_secret(self, aid, action):
         """A masked secret comes back from quarantine, never through git, and only
         when asked for by its id with --remettre-le-secret."""

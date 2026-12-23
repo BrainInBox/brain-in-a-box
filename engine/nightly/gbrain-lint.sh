@@ -41,7 +41,7 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, sys.argv[3])
-from _vault_write import profile_dir
+from _vault_write import one_writer, profile_dir, write_atomic
 
 tmp, vault = Path(sys.argv[1]), Path(sys.argv[2])
 profile = profile_dir(vault)
@@ -170,17 +170,18 @@ block = (
     f"> **🧹 Weekly lint {today} {verdict}** — {summary}. Detail: `{profile}/lint.md`.\n"
     "<!-- LINT:END -->"
 )
-mem = mem_path.read_text() if mem_path.exists() else "# Memory\n"
-if "<!-- LINT:BEGIN -->" in mem:
-    mem = re.sub(r"<!-- LINT:BEGIN -->.*?<!-- LINT:END -->", block, mem, flags=re.S)
-else:
-    # Frontmatter-aware insertion: NEVER inside the YAML block. A naive
-    # line-2 insert lands inside the frontmatter of any page that has one
-    # and corrupts it (found in the field on a dashboard page).
-    fm = re.match(r"^---\n.*?\n---\n", mem, re.S)
-    at = fm.end() if fm else 0
-    mem = mem[:at] + "\n" + block + "\n" + mem[at:]
-mem_path.write_text(mem)
+with one_writer():
+    mem = mem_path.read_text(encoding="utf-8") if mem_path.exists() else "# Memory\n"
+    if "<!-- LINT:BEGIN -->" in mem:
+        mem = re.sub(r"<!-- LINT:BEGIN -->.*?<!-- LINT:END -->", block, mem, flags=re.S)
+    else:
+        # Frontmatter-aware insertion: NEVER inside the YAML block. A naive
+        # line-2 insert lands inside the frontmatter of any page that has one
+        # and corrupts it (found in the field on a dashboard page).
+        fm = re.match(r"^---\n.*?\n---\n", mem, re.S)
+        at = fm.end() if fm else 0
+        mem = mem[:at] + "\n" + block + "\n" + mem[at:]
+    write_atomic(mem_path, [mem], None)
 
 print(f"lint {verdict} — {summary}")
 PY

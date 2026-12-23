@@ -7,7 +7,8 @@ That text can come from a web page or a document. Obsidian runs some markdown
 on view (Dataview's inline `$= ...`, Templater's <% %>), loads HTML and images,
 and a line break could forge a heading or another program's block:
 clean_item() makes it one line of plain text, secrets masked. write_atomic()
-replaces a note in one step, so a reader never sees half of it.
+replaces a note in one step, so a reader never sees half of it. one_writer()
+keeps two programs of the kit from writing at the same time.
 
 Not a hook: installed next to them, never registered in settings.json. Run by
 itself, it prints where the vault is, for the shell scripts of the night.
@@ -18,6 +19,7 @@ import stat
 import tempfile
 import time
 import unicodedata
+from contextlib import contextmanager
 
 from _redact import redact
 
@@ -98,6 +100,42 @@ def clean_item(text, limit):
         s = s[:limit - 1].rstrip() + "…"
     # No image or embed: they load on view too. Last, and whole runs: "!![" and "!" + "[REDACTED]" are ones.
     return re.sub(r"!+\[", "[", redact(s)[0])
+
+
+@contextmanager
+def one_writer(wait=5):
+    """One program of the kit writes in the notes at a time: a line another one adds between a read and the
+    write that follows would be lost. The system releases the lock of a program that is killed. After `wait`
+    seconds, or where there is no lock to take, the write goes on: the note is read again just before."""
+    f, taken = None, False
+    try:
+        d = os.path.join(os.path.expanduser("~"), ".brain-in-a-box")
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        f = open(os.path.join(d, "vault.lock"), "a+b")
+        until = time.monotonic() + wait
+        while time.monotonic() < until:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                taken = True
+                break
+            except (BlockingIOError, PermissionError):  # held; PermissionError on Windows
+                time.sleep(0.02)
+    except OSError:
+        pass
+    try:
+        yield
+    finally:
+        if taken and os.name == "nt":  # closing the file is not enough: Windows gives it back when it has the time
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+        if f:
+            f.close()
 
 
 def write_atomic(path, lines, note):

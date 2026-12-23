@@ -104,6 +104,30 @@ class Clean(unittest.TestCase):
             self.assertLess(time.monotonic() - start, 5)
 
 
+class OneWriter(unittest.TestCase):
+    """_vault_write.one_writer, which the programs that write in the same notes share."""
+
+    def test_a_program_that_hangs_or_is_killed_never_stops_the_others(self):
+        def waited(**kw):
+            start = time.monotonic()
+            with rc.one_writer(**kw):
+                return time.monotonic() - start
+        home = tempfile.mkdtemp(prefix="biab-lock-")
+        self.addCleanup(shutil.rmtree, home, True)
+        with mock.patch.dict(os.environ, HOME=home, USERPROFILE=home):
+            p = subprocess.Popen([sys.executable, "-I", "-c", "import sys, time; sys.path.insert(0, sys.argv[1])\n"
+                                  "from _vault_write import one_writer\n"
+                                  "with one_writer():\n    print(flush=True)\n    time.sleep(60)", str(HOOKS)],
+                                 stdout=subprocess.PIPE)
+            p.stdout.readline()
+            self.assertGreaterEqual(waited(wait=0.5), 0.5)
+            p.kill()
+            p.communicate()
+            self.assertLess(waited(wait=30), 5)
+        with mock.patch.dict(os.environ, HOME=__file__, USERPROFILE=__file__):  # no folder to put the lock in
+            self.assertLess(waited(wait=30), 5)
+
+
 class Journal(unittest.TestCase):
 
     def setUp(self):

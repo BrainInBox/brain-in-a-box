@@ -1157,10 +1157,14 @@ class UpgradeOnAMonday(unittest.TestCase):
 
     def lint(self, profile="Profile"):
         env = {"HOME": str(self.home), "PATH": os.environ.get("PATH", "")}
+        mem = self.vault / profile / "memory.md"
+        before = mem.stat().st_ino
         p = subprocess.run(["bash", str(self.home / ".claude" / "hooks" / "brain" / "gbrain-lint.sh")], env=env,
                            capture_output=True, timeout=60)
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("<!-- LINT:BEGIN -->", (self.vault / profile / "memory.md").read_text(encoding="utf-8"))
+        self.assertIn("<!-- LINT:BEGIN -->", mem.read_text(encoding="utf-8"))
+        self.assertNotEqual(mem.stat().st_ino, before, "written over: cut short, the note would lose its end")
+        self.assertTrue((self.home / ".brain-in-a-box" / "vault.lock").exists(), "written without the notes' lock")
 
     def stopped_at(self):
         t = terrain.Etapes()

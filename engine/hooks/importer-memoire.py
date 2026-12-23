@@ -53,7 +53,7 @@ import _import_lecture as lecture  # noqa: E402
 import _controle_rules as rules  # noqa: E402
 from _lecon_sure import INJECTION  # noqa: E402
 from _redact import MASK, find_secrets, redact  # noqa: E402
-from _vault_write import brain_or_default, clean_item, profile_dir, write_atomic  # noqa: E402
+from _vault_write import brain_or_default, clean_item, one_writer, profile_dir, write_atomic  # noqa: E402
 
 SENTINEL = "<!-- brain-import-memoire -->"
 DEMANDE_MAX = 100000          # characters of blocks per request, about 28k tokens
@@ -736,20 +736,19 @@ def ajouter_memoire(brain, ligne):
             texte = texte[1:] if bom else texte
         nouveau, ajout = inserer(texte, ligne)
         occupe = raw is not None and abs(time.time() - mtime) < QUIET
-        try:
-            maintenant = path.read_bytes()
-        except FileNotFoundError:
-            maintenant = None
-        if occupe or maintenant != raw:
-            if essai == 2:
-                raise Erreur(1, "memoire", "%s est en cours de modification : je n'y ai pas ajouté la ligne." % rel)
+        with one_writer():
+            try:
+                maintenant = path.read_bytes()
+            except FileNotFoundError:
+                maintenant = None
+            if not occupe and maintenant == raw:
+                if os.path.islink(str(path)):
+                    raise Erreur(1, "lien", "%s est un lien : je n'écris pas à travers." % rel)
+                write_atomic(path, _lignes(nouveau), type("N", (), {"bom": bom})())
+                return rel, ajout
+        if essai == 1:
             time.sleep(QUIET)
-            continue
-        if os.path.islink(str(path)):
-            raise Erreur(1, "lien", "%s est un lien : je n'écris pas à travers." % rel)
-        write_atomic(path, _lignes(nouveau), type("N", (), {"bom": bom})())
-        return rel, ajout
-    raise Erreur(1, "memoire", "%s change sans arrêt : je n'y ai pas ajouté la ligne." % rel)
+    raise Erreur(1, "memoire", "%s est en cours de modification : je n'y ai pas ajouté la ligne." % rel)
 
 
 def ligne_memoire(plan, jour, n, rel_note):
@@ -1208,6 +1207,7 @@ def cmd_statut(opts, s):
     return 0
 
 
+@one_writer()
 def cmd_defaire(opts, s):
     with Verrou():
         brain = vault(opts)

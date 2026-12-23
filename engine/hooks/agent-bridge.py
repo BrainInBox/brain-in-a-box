@@ -73,12 +73,16 @@ def reminder(prompt, cwd):
     return hook("correction-detector", {"prompt": prompt, "cwd": cwd}, cwd) if prompt else ""
 
 
-def seen(agent, sid, mark=""):
+def session_file(name, sid):
+    return os.path.join(os.path.expanduser("~"), ".brain-in-a-box", "sessions", "%s-%s" % (name, sid))
+
+
+def seen(name, sid, mark=""):
     """(first time for this session, first time for this mark in it). One small file per session, no
     text in it: a hash of the mark."""
-    d = os.path.join(os.path.expanduser("~"), ".brain-in-a-box", "sessions")
+    p = session_file(name, sid)
+    d = os.path.dirname(p)
     os.makedirs(d, mode=0o700, exist_ok=True)
-    p = os.path.join(d, "%s-%s" % (agent, sid))
     new = hashlib.sha256(mark.encode("utf-8", "replace")).hexdigest()
     try:
         with open(p, encoding="ascii") as f:
@@ -112,14 +116,18 @@ def journal(agent, sid, prompt, cwd):
     said = recap.clean_item(prompt, 140)
     if said:
         lines.append("  - intent: " + said)
-    recap.upsert_session(Path(vault) / "Journal" / (time.strftime("%Y-%m-%d") + ".md"), sid, "\n".join(lines), agent)
+    with recap.one_writer():
+        recap.upsert_session(Path(vault) / "Journal" / (time.strftime("%Y-%m-%d") + ".md"), sid, "\n".join(lines), agent)
 
 
 def noted(agent, sid, prompt, cwd):
-    """The session in the journal, once; a failure there never costs the session its context."""
+    """The session in the journal, once: marked when it is written, so the next message tries again after a
+    failure, which never costs the session its context."""
+    name = "journal-" + agent
     try:
-        if prompt and SID.fullmatch(sid) and seen(agent, sid)[0]:
+        if prompt and SID.fullmatch(sid) and not os.path.exists(session_file(name, sid)):
             journal(agent, sid, prompt, cwd)
+            seen(name, sid)
     except Exception:
         pass
 
@@ -171,11 +179,7 @@ def antigravity(agent, d):
         return {}
     start, message = seen(agent, sid, prompt)
     text = joined(brain(cwd) if start else "", reminder(prompt, cwd) if message else "")
-    if start and prompt:
-        try:
-            journal(agent, sid, prompt, cwd)
-        except Exception:
-            pass
+    noted(agent, sid, prompt, cwd)
     return {"injectSteps": [{"systemMessage": {"systemMessage": text}}]} if text else {}
 
 

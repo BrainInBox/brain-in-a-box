@@ -41,7 +41,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _sans_secret as last_look  # noqa: E402
 from _headless_claude import which  # noqa: E402
 from _redact import redact  # noqa: E402
-from _vault_write import has_notes, write_atomic  # noqa: E402
+from _vault_write import has_notes, one_writer, write_atomic  # noqa: E402
 
 EXE = ".exe" if os.name == "nt" else ""
 STATE = "sauvegarde.json"
@@ -189,6 +189,7 @@ def only_here(git, theirs):
             if not THEIR_OWN.search(f) and os.path.lexists(os.path.join(git.cwd, f))]
 
 
+@one_writer()
 def join(git, theirs):
     """Merges what another machine sent. False when git cannot do it by itself, or would replace a file it does not
     keep here: the vault is then as it was."""

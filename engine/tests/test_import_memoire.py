@@ -506,6 +506,8 @@ class Reprise(Base):
         self.answer({"faits": [fait("identite", "Boulangère à Lyon.", ["m1"])], "suspect": False})
         r = self.resultat(self.lancer(plan, 1)[1])
         note = self.vault / r["note"]
+        lock = self.home / ".brain-in-a-box" / "vault.lock"
+        lock.unlink()  # the import took its turn to write in memory.md; its undo does too
         rc, ev = self.im("defaire", r["import"], "--essai")
         self.assertEqual(ev[0]["retire"], ["note", "memoire"])
         self.assertTrue(note.exists())
@@ -513,6 +515,7 @@ class Reprise(Base):
         self.assertEqual(rc, 0)
         self.assertFalse(note.exists())
         self.assertEqual(self.memory.read_bytes(), before)
+        self.assertTrue(lock.exists())
         self.assertEqual(im.historique(), [])
         # Changed by the person: left, said.
         plan = self.preparer(self.fichier(F.chatgpt_2025()))

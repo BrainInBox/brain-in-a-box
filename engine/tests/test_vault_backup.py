@@ -365,6 +365,8 @@ class TwoMachines(Bench):
             self.assertIn("from there", text, rel)
             self.assertNotIn("<<<<", text, rel)
         self.assertEqual(self.read(self.vault, "Profile/controle.md"), "# Report\n\nfrom there\n")
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "home", ".brain-in-a-box", "vault.lock")),
+                        "joined while the others may write")
 
     def test_a_note_changed_on_both_waits_for_the_person(self):
         for vault, text in ((self.vault, "# Plan, here\n"), (self.other, "# Plan, there\n")):

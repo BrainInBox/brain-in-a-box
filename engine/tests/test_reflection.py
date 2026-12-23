@@ -19,6 +19,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -701,6 +702,11 @@ class Guards(unittest.TestCase):
         self.saved = (dr.BRAIN, dr.QUIET)
         dr.BRAIN, dr.QUIET = self.dir, 0.3
         self.path = self.dir / "note.md"
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        env = mock.patch.dict(os.environ, HOME=home.name, USERPROFILE=home.name)
+        env.start()
+        self.addCleanup(env.stop)
 
     def tearDown(self):
         dr.BRAIN, dr.QUIET = self.saved
@@ -759,6 +765,26 @@ class Guards(unittest.TestCase):
             return n.lines + ["ours\n"]
         self.assertTrue(dr.update(self.path, once, None))
         self.assertEqual(self.path.read_text(encoding="utf-8"), "a\nuser\nours\n")
+
+    def test_what_another_program_is_writing_is_kept(self):
+        self.path.write_text("a\n", encoding="utf-8")
+        old = time.time() - 60
+        os.utime(self.path, (old, old))
+        reading = threading.Event()
+
+        def recap():
+            with dr.one_writer():
+                text = self.path.read_text(encoding="utf-8")
+                reading.set()
+                time.sleep(0.5)
+                self.path.write_text(text + "theirs\n", encoding="utf-8")
+                os.utime(self.path, (old, old))
+        other = threading.Thread(target=recap)
+        other.start()
+        self.assertTrue(reading.wait(10))
+        self.assertTrue(dr.update(self.path, self.append("ours\n"), None))
+        other.join()
+        self.assertEqual(self.path.read_text(encoding="utf-8"), "a\ntheirs\nours\n")
 
     def test_bom_crlf_and_mode_are_kept(self):
         self.path.write_bytes("\ufeff# T\r\n".encode("utf-8"))

@@ -140,6 +140,14 @@ class Sandbox(unittest.TestCase):
             commit_all(self.vault, days_ago=40)
         age_files(self.vault)
 
+    def took_its_turn(self):
+        """Whether the notes' lock was taken since this was last asked."""
+        try:
+            os.unlink(os.path.join(self.home, ".brain-in-a-box", "vault.lock"))
+            return True
+        except FileNotFoundError:
+            return False
+
     @contextmanager
     def in_process_home(self):
         saved = {k: os.environ.get(k) for k in ("HOME", "USERPROFILE", "BRAIN_DIR", "BRAIN_CONTROLE_DIR",
@@ -590,6 +598,7 @@ class Undo(Sandbox):
         write(self.vault, "Projects/cle.md", "# Clé\n\npassword: %s\n" % secret)
         age_files(self.vault)
         self.cli("nuit")
+        self.assertTrue(self.took_its_turn())
         base = self.git_out("log", "--format=%H", "-n", "1", "--grep=^nightly ").strip()
         touched = sorted({p for a in self.journal()["actions"] if a.get("commit") for p in a["chemins"]})
         self.assertNotIn(secret, read(self.vault, "Projects/cle.md"))
@@ -597,9 +606,11 @@ class Undo(Sandbox):
         self.assertIn("J'annulerais", out)
         self.assertNotIn(secret, out)
         out = self.cli("annuler", "derniere-nuit")
+        self.assertTrue(self.took_its_turn())
         self.assertEqual(git(self.vault, "diff", "--quiet", base, "HEAD", "--", *touched, check=False).returncode, 0)
         self.assertNotIn(secret, read(self.vault, "Projects/cle.md"), "a night's undo leaves secrets masked")
         self.cli("annuler", S1_ID.search(out).group(0), "--remettre-le-secret")
+        self.assertTrue(self.took_its_turn())
         self.assertIn(secret, read(self.vault, "Projects/cle.md"))
         self.assertIn("## Annulé le", read(self.vault, "Profile/controle.md"))
         head = self.night()

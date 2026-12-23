@@ -29,7 +29,7 @@ SID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 # the reflection. Without it (or _redact.py) nothing is written.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
-    from _vault_write import brain_dir, clean_item, write_atomic
+    from _vault_write import brain_dir, clean_item, one_writer, write_atomic
 except ImportError:
     brain_dir = clean_item = write_atomic = None
 
@@ -280,8 +280,8 @@ def _read(path):
 
 def upsert_session(journal, session_id, entry, agent="claude"):
     """Writes this session's block into the day's journal, in place of its earlier one. True if changed.
-    Atomically, and re-read just before: a write made meanwhile (another session's recap, the
-    reflection, which writes the same file) is merged, not lost."""
+    Atomically, and re-read just before: a write made meanwhile is merged, not lost. To be called under
+    one_writer(): another session's recap and the reflection write the same file."""
     if journal.is_symlink():
         raise RuntimeError(f"{journal.name} is a link: left as it is")  # as the reflection does
     # Match existing block: header line + nested "  - ..." continuation lines
@@ -363,7 +363,8 @@ def main():
 
     day = time.strftime("%Y-%m-%d")
     entry = render_entry(stats, sid, cwd, agent)
-    upsert_session(Path(brain) / "Journal" / f"{day}.md", sid, entry, agent)
+    with one_writer():
+        upsert_session(Path(brain) / "Journal" / f"{day}.md", sid, entry, agent)
     sys.exit(0)
 
 

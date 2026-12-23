@@ -66,7 +66,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     from _lecon_sure import INJECTION, held_back
     from _redact import redact
-    from _vault_write import brain_or_default, clean_item, profile_dir, write_atomic
+    from _vault_write import brain_or_default, clean_item, one_writer, profile_dir, write_atomic
 except ImportError:
     INJECTION = held_back = redact = clean_item = write_atomic = None
 try:
@@ -927,19 +927,18 @@ def update(path, merge, base):
     if path.is_symlink():
         raise Refused(f"{rel} is a link: left as it is")
     for attempt in (1, 2):
-        note = read_note(path)
-        lines = merge(note, base)
-        if lines is None:
-            return False
-        busy = note is not None and abs(time.time() - note.mtime) < QUIET
-        if busy or _sha(path) != (note.sha if note else None):
-            if attempt == 2:
-                raise Refused(f"{rel} is being edited: not written" if busy else f"{rel} kept changing: not written")
-            time.sleep(QUIET)
-            continue
-        write_atomic(path, lines, note)
-        return True
-    return False
+        with one_writer():
+            note = read_note(path)
+            lines = merge(note, base)
+            if lines is None:
+                return False
+            busy = note is not None and abs(time.time() - note.mtime) < QUIET
+            if not busy and _sha(path) == (note.sha if note else None):
+                write_atomic(path, lines, note)
+                return True
+        if attempt == 2:
+            raise Refused(f"{rel} is being edited: not written" if busy else f"{rel} kept changing: not written")
+        time.sleep(QUIET)
 
 
 # ── The run ─────────────────────────────────────────────────────────────────

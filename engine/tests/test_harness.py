@@ -16,6 +16,7 @@ from pathlib import Path
 
 ENGINE = Path(__file__).resolve().parent.parent
 BRIDGE = ENGINE / "hooks" / "agent-bridge.py"
+RECAP = ENGINE / "hooks" / "session-recap.py"
 WIRE = ENGINE / "harness" / "wire.py"
 VERIFY = ENGINE / "bin" / "brain-verify"
 MARK = "Brain: this person's notes are in"
@@ -193,6 +194,45 @@ class Bridge(Home):
             time.sleep(0.05)
         time.sleep(0.5)
         self.assertEqual(sent.read_text(), "sauvegarde", "once a night")
+
+    @staticmethod
+    def message(agent, sid, prompt):
+        """A message in a session, as each agent gives it."""
+        if agent == "antigravity":
+            return {"conversationId": sid, "lastUserInput": prompt, "cwd": "/srv/x"}
+        return {"hook_event_name": "BeforeAgent", "session_id": sid, "prompt": prompt, "cwd": "/srv/x"}
+
+    def test_twenty_sessions_at_once_are_all_in_the_journal(self):
+        tx = self.home / "claude.jsonl"
+        tx.write_text(json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Read", "input": {}}] * 3}}) + "\n", encoding="utf-8")
+        ids = ["s%07d" % n for n in range(20)]
+        jobs = [((BRIDGE, "--agent", agent), self.message(agent, sid, "bonjour"))
+                for (agent, _), sid in zip(self.STARTS, ids)]
+        jobs += [((RECAP,), {"session_id": sid, "cwd": "/srv/x", "transcript_path": str(tx)}) for sid in ids[len(jobs):]]
+        env = {**self.env, **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(self.home))}
+        running = [subprocess.Popen([sys.executable, "-I", *map(str, args)], stdin=subprocess.PIPE, env=env,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for args, _ in jobs]
+        time.sleep(1)  # all of them waiting for their input
+        for p, (_, payload) in zip(running, jobs):
+            self.addCleanup(p.kill)
+            p.stdin.write(json.dumps(payload).encode())
+            p.stdin.close()
+        self.assertEqual([p.wait(60) for p in running], [0] * 20)
+        text = "".join(p.read_text(encoding="utf-8") for p in (self.vault / "Journal").glob("*.md"))
+        self.assertEqual([sid for sid in ids if "sid:`%s`" % sid not in text], [])
+
+    def test_a_session_the_journal_missed_is_written_at_the_next_message(self):
+        folder = self.vault / "Journal"
+        for agent, _ in self.STARTS:
+            with self.subTest(agent):
+                shutil.rmtree(folder, True)
+                folder.write_text("", encoding="utf-8")  # a file in its place: nothing can be written
+                self.ask(agent, self.message(agent, "s1", "un"))
+                folder.unlink()
+                again = self.ask(agent, self.message(agent, "s1", "deux"))
+                self.assertIn("  - intent: deux\n", self.journal())
+                self.assertNotIn(MARK, json.dumps(again), "the brain is given once")
 
     def test_silent_without_a_person_and_on_anything_unexpected(self):
         whole = {"session_id": "s1", "prompt": WRONG, "cwd": "/srv/x", "start": True}
