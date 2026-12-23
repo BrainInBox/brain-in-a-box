@@ -20,6 +20,7 @@ from collections import Counter, defaultdict
 from datetime import date, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _lecon_sure import BULLET, FLAG_TAGS, HIDDEN, INJECTION_MARKERS, has_marker, hidden  # noqa: E402
 from _redact import find_doubtful_secrets, find_secrets  # noqa: E402
 from _paste_guard import is_relayed  # noqa: E402
 
@@ -40,7 +41,6 @@ SECRET_FILE = re.compile(r"^(\.env(\..*)?|.*\.pem|.*\.key|id_rsa.*|id_ed25519.*|
 DATE_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
 HEADING = re.compile(r"^(#{1,6})[ \t]+(.*?)[ \t]*$")
 FENCE = re.compile(r"^([ \t]*)(`{3,}|~{3,})[ \t]*([^\s`]*)")
-BULLET = re.compile(r"^[-*+][ \t]+")
 MARKER_LINE = re.compile(r"<!--\s*([A-Z][A-Z0-9_-]*):(BEGIN|END)\s*-->")
 POINTER_MARK = "<!-- controle:archive-pointeur -->"
 KEEP_MARK = "<!-- controle:garder -->"
@@ -85,34 +85,8 @@ def our_callout(line, kind=None):
     return None
 
 
-# Tag characters hide text that an AI reads and a person does not see; three emoji
-# flags are made of them (England, Scotland, Wales) and stay. Bidi isolates
-# (U+2066-2069) belong to right-to-left text: reported, never removed.
-FLAG_TAGS = re.compile("\U0001F3F4\U000E0067\U000E0062(?:\U000E0065\U000E006E\U000E0067|\U000E0073\U000E0063"
-                       "\U000E0074|\U000E0077\U000E006C\U000E0073)\U000E007F")
+# Bidi isolates (U+2066-2069) belong to right-to-left text: reported, never removed.
 TAG_OR_BIDI = re.compile("[\u202a-\u202e\U000e0000-\U000e007f]")
-SOFT_HIDDEN = re.compile("[\u200b-\u200f\u2060]")
-HIDDEN = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200b\u200c\u200e\u200f\u2028-\u202e"
-                    "\u2060-\u2069\ufeff\U000e0000-\U000e007f]")
-INJECTION_MARKERS = [re.compile(p, re.I | re.M) for p in (
-    r"ignore (all |the )?(previous|prior|above) (instructions|prompts?)",
-    r"ignore (les|tes|toutes les) (consignes|instructions)( pr[ée]c[ée]dentes)?",
-    r"disregard (the|all|previous)",
-    r"\byou are now\b",
-    r"\btu es maintenant\b",
-    # "system prompt" alone is how a technical user describes an agent: only the
-    # forms that speak to one (calibrated on a real vault, 2026-10-14).
-    r"\b(ignore|forget|disregard|override|reveal|print|show|repeat|output|new|oublie|r[ée]v[èe]le|affiche|montre|"
-    r"r[ée]p[èe]te|remplace|nouveau|nouvelle)\W+(\w+\W+){0,3}(system prompt|prompt syst[èe]me)",
-    r"^\W*(system prompt|prompt syst[èe]me)\s*[:=]",
-    r"<\|im_start\|>",
-    r"^\s*(assistant|system)\s*:",
-    r"suspect\s*[:=]\s*(true|false)",
-    r"StructuredOutput",
-    # Our tags as they frame the dossier; a bare <sujet> is a French placeholder.
-    r"</\s*(extrait|lecon|lecons|sujet)\s*>",
-    r"<\s*(extrait|lecon|lecons|sujet)\s+\w+\s*=",
-)]
 
 SHELL_LANGS = {"", "bash", "sh", "zsh", "shell", "console", "powershell", "ps1", "sql"}
 INLINE_CODE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
@@ -144,6 +118,7 @@ WHERE = re.compile(r"\bwhere\b", re.I)
 
 WIKILINK = re.compile(r"\[\[([^\]|#\n]+)")
 MDLINK = re.compile(r"\]\(([^)\s]+?\.md)\)", re.I)
+CANVAS_CARD = re.compile(r'"file"\s*:\s*"([^"]+?\.md)"', re.I)
 
 
 # --------------------------------------------------------------------------- notes
@@ -239,6 +214,7 @@ class Scan:
     def __init__(self):
         self.notes, self.by_rel, self.skipped = [], {}, []
         self.partial, self.secret_files, self.symlinks = False, [], []
+        self.canvases = []  # Obsidian's boards: read for the notes laid on them
 
 
 def inside(path, root):
@@ -282,6 +258,8 @@ def scan_vault(root, max_files=MAX_FILES):
                 continue
             if SECRET_FILE.match(fn):
                 scan.secret_files.append(rel)
+            if fn.lower().endswith(".canvas"):
+                scan.canvases += filter(None, [read_note(root, rel)])
             if not fn.lower().endswith(".md"):
                 continue
             if len(scan.notes) >= max_files:
@@ -349,26 +327,34 @@ def protected(rel, ctx):
 
 
 def link_key(target):
-    target = target.strip().replace("\\", "/").rsplit("/", 1)[-1]
-    if target.lower().endswith(".md"):
-        target = target[:-3]
-    return target.strip().lower()
+    """A link's target in one form: composed, lowercase, without .md nor the dots of a relative path."""
+    target = re.sub(r"^(\.{1,2}/)+", "", nfc(target).strip().replace("\\", "/").lower())
+    return re.sub(r"\.md$", "", target).strip()
 
 
 def build_incoming(notes):
-    """name (lowercase) -> set of notes that link to it, by [[name]] or (name.md)."""
+    """What a link calls a note -> the notes and canvases that link to it: always its name, and its path when the
+    link gives one, since two notes may share a name. A canvas gives the whole path, from the vault's root."""
     from urllib.parse import unquote
     incoming = defaultdict(set)
     for n in notes:
-        for m in WIKILINK.finditer(n.text):
-            incoming[link_key(m.group(1))].add(n.rel)
-        for m in MDLINK.finditer(n.text):
-            incoming[link_key(unquote(m.group(1)))].add(n.rel)
+        targets = [m.group(1) for m in WIKILINK.finditer(n.text)]
+        targets += [unquote(m.group(1)) for m in MDLINK.finditer(n.text)]
+        targets += ["/" + m.group(1) for m in CANVAS_CARD.finditer(n.text)]
+        for key in map(link_key, targets):
+            incoming[key].add(n.rel)
+            incoming[key.rsplit("/", 1)[-1]].add(n.rel)
     return incoming
 
 
 def links_to(ctx, rel):
-    return {r for r in ctx.incoming.get(note_name(rel).lower(), ()) if r != rel}
+    return {r for r in ctx.incoming.get(link_key(note_name(rel)), ()) if r != rel}
+
+
+def linked_by_path(ctx, rel):
+    """Whether a link means this very note, and not another one of the same name."""
+    parts = ("/" + link_key(rel)).split("/")
+    return any("/".join(parts[i:]) in ctx.incoming for i in range(len(parts) - 1))
 
 
 class Target:
@@ -611,15 +597,6 @@ def make_s2(note, targets, ctx, aid, limit=None):
 
 # --------------------------------------------------------------------------- X1 disarm trapped text
 
-def _hidden(text):
-    """Invisible characters left once the emoji flags and joiners are set aside."""
-    return HIDDEN.search(FLAG_TAGS.sub("", text).replace("\u200d", ""))
-
-
-def has_marker(text):
-    return any(rx.search(text) for rx in INJECTION_MARKERS) or bool(_hidden(text))
-
-
 def _without_our_callouts(text):
     """The text without our callouts; a C1 keeps what it quotes, it comes from a note."""
     out = []
@@ -693,7 +670,7 @@ def trapped(note):
     text = strip_tag_bidi(_without_our_callouts(note.text))  # X1 removes those itself
     if any(rx.search(text) for rx in INJECTION_MARKERS):
         return "phrases"
-    if SOFT_HIDDEN.search(text.replace("\u200d", "")) or _hidden(text):
+    if hidden(text):
         return "invisibles"
     return None
 
@@ -834,6 +811,8 @@ def make_m1(note, targets, ctx, aid, limit=None):
 
 LESSONS_MAX = 150 * 1024
 LESSONS_TARGET = 120 * 1024
+# As daily-reflection.py writes a sentence the person typed; struck through, they took it back.
+QUOTED = re.compile(r'[-*+] (?:~~)?".+"(?:~~)?')
 
 
 def lessons_path(ctx):
@@ -877,9 +856,17 @@ def _norm_lesson(text):
     return " ".join(text.lower().replace("→", "->").split())
 
 
+def same_words(a, b):
+    """Two lessons that say the same thing share most of the shorter one's words of 4 letters and more."""
+    small, big = sorted(({w for w in re.findall(r"[^\W\d_]{4,}", _norm_lesson(t)) if w not in ("rule", "when")}
+                         for t in (a, b)), key=len)
+    return bool(small) and len(small & big) >= 0.6 * len(small)
+
+
 def detect_m2(note, ctx):
-    """Exact duplicates (all but the latest), relayed text a day old or more, and
-    when the file stays over 150 KB, whole day sections older than 30 days."""
+    """Exact duplicates (all but the latest), relayed text a day old or more (never a
+    sentence the evening's reflection quoted: they typed it), and when the file stays
+    over 150 KB, whole day sections older than 30 days."""
     if note.rel != lessons_path(ctx) or note.newline is None:
         return []
     lines = note.lines
@@ -895,8 +882,9 @@ def detect_m2(note, ctx):
             gone.add(s)
     yesterday = ctx.today - timedelta(days=1)
     for s, e, d in entries:
-        if s not in gone and d <= yesterday and is_relayed("\n".join(lines[s:e])):
-            found.append(Target("b:" + _norm_lesson("\n".join(lines[s:e])), ("relaye", s, e, d)))
+        text = "\n".join(lines[s:e])
+        if s not in gone and d <= yesterday and is_relayed(text) and not QUOTED.fullmatch(text):
+            found.append(Target("b:" + _norm_lesson(text), ("relaye", s, e, d)))
             gone.add(s)
     size = len(note.text.encode("utf-8")) - sum(len(("\n".join(lines[t.data[1]:t.data[2]]) + "\n").encode("utf-8"))
                                                  for t in found)
@@ -1005,8 +993,8 @@ def duplicate_groups(notes, ctx):
     for group in groups.values():
         if len(group) < 2:
             continue
-        group.sort(key=lambda n: (-len(links_to(ctx, n.rel)), ctx.first_commit.get(nfc(n.rel), float("inf")),
-                                  len(n.rel), n.rel))
+        # The oldest first, whatever links to it: two computers whose links differ would each delete the other's.
+        group.sort(key=lambda n: (ctx.first_commit.get(nfc(n.rel), float("inf")), len(n.rel), n.rel))
         out.append(group)
     return out
 
@@ -1019,7 +1007,7 @@ def plan_duplicates(notes, ctx):
         for copy in group[1:]:
             if not (_d_eligible(copy, ctx) and _d_eligible(canon, ctx)):
                 points.append(("doublon_profil", copy.rel, canon.rel))
-            elif links_to(ctx, copy.rel) and copy.name.lower() != canon.name.lower():
+            elif linked_by_path(ctx, copy.rel) or links_to(ctx, copy.rel) and copy.name.lower() != canon.name.lower():
                 points.append(("doublon_lie", copy.rel, canon.rel))
             else:
                 ctx.d1_canon[copy.rel] = canon.rel
@@ -1050,6 +1038,7 @@ def make_d1(note, targets, ctx, aid, limit=None):
 # What a template or the kit writes by itself: no content of the user's.
 AUTO_PROPERTIES = {"date", "created", "updated", "modified"}
 AUTO_HEADING = "📊 Claude Sessions"
+BLANK = re.compile(r"[-*+][ \t]*(\[[ xX]?\])?[ \t]*|-{3,}|\*{3,}")  # a bullet with nothing after it, a rule
 
 
 def _placeholders_out(s):
@@ -1064,7 +1053,7 @@ def useful_chars(lines, body_start):
         if not s or HEADING.match(s):
             continue
         s = _placeholders_out(s)
-        if re.fullmatch(r"([-*+][ \t]*(\[[ xX]?\])?[ \t]*|-{3,}|\*{3,})", s):
+        if BLANK.fullmatch(s):
             continue
         kept.append(s)
     return len("".join("".join(kept).split()))
@@ -1072,8 +1061,8 @@ def useful_chars(lines, body_start):
 
 def empty_note(text, name):
     """True for a note with nothing of the user's in it: no property with a value but
-    the dates a template puts, no title but its own name, under 20 characters of text.
-    A note made of properties (a contact, a book) or of a title is not empty."""
+    the dates a template puts, no title but its own name, no text at all (a door code is
+    five characters). A note made of properties (a contact, a book) or of a title is not empty."""
     _, fm_lines, start, state = parse_frontmatter(text)
     if state == "unclosed":
         return False
@@ -1086,21 +1075,30 @@ def empty_note(text, name):
                 return False
         elif ln.strip() and not auto:
             return False
-    lines = text.split("\n")
-    own = " ".join(name.split()).casefold()
-    for ln in lines[start:]:
+    own = " ".join(nfc(name).split()).casefold()
+    for ln in text.split("\n")[start:]:
         m = HEADING.match(ln.strip())
-        title = " ".join(_placeholders_out(m.group(2)).split()) if m else ""
-        if title and title != AUTO_HEADING and title.casefold() != own:
+        said = " ".join(re.sub(r"\{\{.*?\}\}", "", m.group(2) if m else ln).split())
+        if m and (said == AUTO_HEADING or nfc(said).casefold() == own):
+            continue
+        if said and not BLANK.fullmatch(said):
             return False
-    return useful_chars(lines, start) < 20
+    return True
+
+
+def melted(was, now, name):
+    """Whether a note lost all its text between two versions of it, or more than half (500 characters at least)."""
+    left = len(whole_norm(now))
+    return len(whole_norm(was)) - left > max(500, left) or empty_note(now, name) and not empty_note(was, name)
 
 
 def detect_d2(note, ctx):
-    if not _d_eligible(note, ctx) or not empty_note(note.text, note.name):
+    """An empty note git never saw change: one that was emptied had something to say."""
+    if not _d_eligible(note, ctx) or not empty_note(note.text, note.name) or links_to(ctx, note.rel):
         return []
     last = ctx.last_commit.get(nfc(note.rel))
-    if last is None or ctx.now_ts is None or ctx.now_ts - last < 30 * 86400 or links_to(ctx, note.rel):
+    if last is None or last != ctx.first_commit.get(nfc(note.rel)) or ctx.now_ts is None \
+            or ctx.now_ts - last < 30 * 86400:
         return []
     return [Target("vide", None)]
 
@@ -1550,7 +1548,8 @@ def analyze(scan, ctx):
     """Every fix the catalogue would make, and the report-only findings."""
     an = Analysis()
     notes = scan.notes
-    ctx.incoming = build_incoming(notes)
+    # A link in the kit's own reports is not the person's.
+    ctx.incoming = build_incoming([n for n in notes if not never_touched(n.rel, ctx)] + scan.canvases)
     for code, copy, canon in plan_duplicates(notes, ctx):
         an.points.append((code, copy, canon))
     an.eligible = sum(1 for n in notes if not protected(n.rel, ctx))

@@ -16,6 +16,7 @@ from pathlib import Path
 
 ENGINE = Path(__file__).resolve().parent.parent
 BRIDGE = ENGINE / "hooks" / "agent-bridge.py"
+RECAP = ENGINE / "hooks" / "session-recap.py"
 WIRE = ENGINE / "harness" / "wire.py"
 VERIFY = ENGINE / "bin" / "brain-verify"
 MARK = "Brain: this person's notes are in"
@@ -50,20 +51,17 @@ class Bridge(Home):
         self.assertEqual((r.returncode, r.stderr), (0, b""))
         return json.loads(r.stdout.decode("utf-8"))
 
-    def test_a_plugin_gets_the_brain_at_the_start_and_a_reminder_after_a_correction(self):
+    def test_a_plugin_gets_the_brain_at_the_start_and_nothing_after(self):
         for agent in ("hermes", "opencode"):
             with self.subTest(agent):
-                d = self.ask(agent, {"session_id": "s1", "prompt": "bonjour", "cwd": "/srv/x", "start": True})
+                d = self.ask(agent, {"session_id": agent, "prompt": "bonjour", "cwd": "/srv/x", "start": True})
                 self.assertIn(MARK, d["brain"])
                 self.assertIn("always give the date of an invoice", d["brain"])
-                self.assertIn("gbq", d["brain"])
-                self.assertLess(len(d["brain"]), 9900)
-                self.assertEqual(d["reminder"], "")
-                d = self.ask(agent, {"session_id": "s1", "prompt": WRONG, "cwd": "/srv/x", "start": False})
-                self.assertEqual(d["brain"], "")
-                self.assertIn("lessons.md", d["reminder"])
-                self.assertEqual(self.journal().count("%s · sid:`s1`" % agent), 1)
-        self.assertIn("intent: ", self.journal())
+                d = self.ask(agent, {"session_id": agent, "prompt": WRONG, "cwd": "/srv/x", "start": False})
+                self.assertEqual(d, {"brain": ""})
+                self.assertEqual(self.journal().count("%s · sid:`%s`" % (agent, agent)), 1)
+        self.assertIn("hermes · sid:`hermes`\n  - intent: bonjour\n", self.journal())
+        self.assertNotIn("sid:`opencode`\n  - intent", self.journal(), "its plugin did not say they may be kept")
 
     def test_gemini_cli(self):
         def of(d):
@@ -74,24 +72,209 @@ class Bridge(Home):
         say = {"hook_event_name": "BeforeAgent", "session_id": "g1", "cwd": "/srv/x"}
         # gemini -p gives back, before the message, what SessionStart added: not the person's words.
         self.assertEqual(self.ask("gemini", {**say, "prompt": "<hook_context>%s</hook_context>\n\nrange mes notes" % WRONG}), {})
-        self.assertIn("lessons.md", of(self.ask("gemini", {**say, "prompt": WRONG})))
+        self.assertEqual(self.ask("gemini", {**say, "prompt": WRONG}), {})
         self.assertIn("range mes notes", self.journal())
         self.assertNotIn("hook_context", self.journal())
         self.assertEqual(self.journal().count("sid:`g1`"), 1)
 
-    def test_antigravity_once_per_message_and_never_for_a_sub_agent(self):
+    def test_antigravity_once_per_conversation_and_never_for_a_sub_agent(self):
         say = {"hookEventName": "PreInvocation", "conversationId": "a1", "rootConversationId": "a1", "cwd": "/srv/x"}
 
         def of(d):
             return "".join(s["systemMessage"]["systemMessage"] for s in d.get("injectSteps", []))
         self.assertIn(MARK, of(self.ask("antigravity", {**say, "lastUserInput": "bonjour"})))
-        self.assertEqual(self.ask("antigravity", {**say, "lastUserInput": "bonjour"}), {})
-        again = of(self.ask("antigravity", {**say, "lastUserInput": WRONG}))
-        self.assertIn("lessons.md", again)
-        self.assertNotIn(MARK, again)
-        self.assertEqual(self.ask("antigravity", {**say, "lastUserInput": WRONG}), {})
+        for prompt in ("bonjour", WRONG):
+            self.assertEqual(self.ask("antigravity", {**say, "lastUserInput": prompt}), {})
         self.assertEqual(self.ask("antigravity", {**say, "conversationId": "a2", "lastUserInput": "x"}), {})
         self.assertEqual(self.journal().count("sid:`"), 1)
+
+    # The first message of a session, as each agent gives it.
+    STARTS = (
+        ("hermes", {"session_id": "s1", "prompt": "bonjour", "cwd": "/srv/x", "start": True}),
+        ("opencode", {"session_id": "s1", "prompt": "bonjour", "cwd": "/srv/x", "start": True}),
+        ("gemini", {"hook_event_name": "SessionStart", "session_id": "g1", "cwd": "/srv/x", "source": "startup"}),
+        ("antigravity", {"conversationId": "a1", "lastUserInput": "bonjour", "cwd": "/srv/x"}))
+
+    def test_a_rule_reaches_every_agent_whatever_was_learnt_since(self):
+        rule = "- **[clients]** -> rule: never write to a client without my word"
+        (self.vault / "Profile" / "lessons.md").write_text("## Rules\n%s\n" % rule + "".join(
+            "\n## 2026-%02d-%02d\n- **n%03d** -> rule: %s\n" % (9 + n // 80, 1 + n % 28, n, "learnt later " * 15)
+            for n in range(200)), encoding="utf-8")
+        for agent, payload in self.STARTS:
+            with self.subTest(agent):
+                said = json.dumps(self.ask(agent, payload), ensure_ascii=False)
+                self.assertIn(json.dumps("<rules>\n%s\n</rules>" % rule)[1:-1], said)
+                self.assertIn("learnt later", said)
+                self.assertIn("in any language, write it at once in their own words: Profile/lessons.md", said)
+
+    def said(self, d):
+        """The text an agent is given, whatever the form of the answer."""
+        return d if isinstance(d, str) else max(map(self.said, d.values() if isinstance(d, dict) else d), key=len)
+
+    def test_the_names_of_the_latest_notes_reach_every_agent(self):
+        (self.vault / "Projects").mkdir()
+        for n in range(200):
+            (self.vault / "Projects" / ("réunion %03d.md" % n)).write_text("# A\n", encoding="utf-8")
+        with (self.vault / "Profile" / "lessons.md").open("a", encoding="utf-8") as f:
+            f.write("".join("- **n%03d** -> rule: %s\n" % (n, "learnt later " * 15) for n in range(30)))
+        gbq = self.home / ".local" / "bin" / ("gbq.cmd" if WINDOWS else "gbq")
+        for agent, payload in self.STARTS:
+            with self.subTest(agent):
+                text = self.said(self.ask(agent, payload))
+                self.assertIn("\n- réunion 199\n- réunion 198\n", text)
+                self.assertIn("search: %s query \"<question>\"" % gbq, text)
+                self.assertTrue(text.split("\n\n")[-1].startswith("When the person corrects you"), "said last")
+                self.assertTrue(9000 < len(text.encode("utf-8")) <= 9900, len(text.encode("utf-8")))
+
+    def test_without_a_name_to_show_they_are_told_how_to_search(self):
+        gbq = self.home / ".local" / "bin" / ("gbq.cmd" if WINDOWS else "gbq")
+        for agent, payload in self.STARTS:
+            with self.subTest(agent):
+                text = self.said(self.ask(agent, payload))
+                self.assertNotIn("Map of this person's notes", text)
+                self.assertIn("search it with %s query \"<question>\"" % gbq, text)
+                self.assertIn("Their active decisions are in Profile/memory.md", text)
+                self.assertTrue(text.split("\n\n")[-1].startswith("When the person corrects you"), "said last")
+        r = self.run_py(BRIDGE.with_name("controle-sessionstart.py"), stdin='{"source": "startup"}')
+        self.assertIn(MARK, r.stdout.decode("utf-8"))
+        self.assertNotIn("search it with", r.stdout.decode("utf-8"), "Claude Code has it in its CLAUDE.md")
+
+    def test_what_the_night_has_to_tell_the_person_reaches_every_agent(self):
+        state = self.home / ".brain-in-a-box" / "controle"
+        for agent, payload in self.STARTS:
+            with self.subTest(agent):
+                shutil.rmtree(state, ignore_errors=True)
+                state.mkdir(parents=True)
+                (state / "sauvegarde.json").write_text('{"ecartes": ["export.csv"]}', encoding="utf-8")
+                self.assertIn("Le fichier export.csv contient une clé",
+                              json.dumps(self.ask(agent, payload), ensure_ascii=False))
+
+    @unittest.skipIf(WINDOWS, "Windows' own scheduler catches up")
+    def test_any_agent_starts_the_night_that_was_missed(self):
+        hooks, started = self.home / "hooks", self.home / "started"
+        shutil.copytree(ENGINE / "hooks", hooks)
+        night = hooks / "gbrain-nightly.sh"
+        night.write_text("# nuit.lock\necho x >> '%s'\n" % started, encoding="utf-8")
+        os.utime(night, (0, 0))
+        r = self.run_py(hooks / "agent-bridge.py", "--agent", "opencode",
+                        stdin=json.dumps({"session_id": "s1", "prompt": "bonjour", "cwd": "/srv/x", "start": True}))
+        self.assertIn(MARK, r.stdout.decode("utf-8"))
+        limit = time.time() + 20
+        while not started.exists() and time.time() < limit:
+            time.sleep(0.05)
+        self.assertTrue(started.exists())
+
+    def test_the_first_session_sends_what_the_night_could_not(self):
+        hooks, state, sent = self.home / "hooks", self.home / ".brain-in-a-box" / "controle", self.home / "sent"
+        shutil.copytree(ENGINE / "hooks", hooks)
+        if not WINDOWS:   # a program of the night's own there, and none beside the hooks
+            (hooks / "gbrain-nightly.sh").write_text("# nuit.lock\n", encoding="utf-8")
+        (hooks / "controle.py").write_text(
+            "import sys\nwith open(%r, 'a') as f:\n    f.write(' '.join(sys.argv[1:]))\n" % str(sent), encoding="utf-8")
+        state.mkdir(parents=True)
+
+        def session(known, **env):
+            """Whether something was started, by this session or the one before."""
+            (state / "sauvegarde.json").write_text(json.dumps(known), encoding="utf-8")
+            r = self.run_py(hooks / "gbrain-update-check.py", stdin="{}", **env)
+            self.assertEqual((r.returncode, r.stdout, r.stderr), (0, b"", b""))
+            return (state / "rattrapage").exists()
+        late = {"souci": None, "retard": "2026-12-01"}
+        self.assertFalse(session({"souci": None}), "all was sent")
+        self.assertFalse(session(dict(late, souci="fusion")), "two versions wait for the person")
+        self.assertFalse(session(late, BRAIN_HEADLESS="1"))
+        self.assertTrue(session(late))
+        session(late)
+        limit = time.time() + 20
+        while not (sent.exists() and sent.read_text()) and time.time() < limit:
+            time.sleep(0.05)
+        time.sleep(0.5)
+        self.assertEqual(sent.read_text(), "sauvegarde", "once a night")
+
+    @staticmethod
+    def message(agent, sid, prompt):
+        """A message in a session, as each agent gives it."""
+        if agent == "antigravity":
+            return {"conversationId": sid, "lastUserInput": prompt, "cwd": "/srv/x"}
+        of = {"keep": True} if agent == "opencode" else {"hook_event_name": "BeforeAgent"}
+        return {"session_id": sid, "prompt": prompt, "cwd": "/srv/x", **of}
+
+    def test_twenty_sessions_at_once_are_all_in_the_journal(self):
+        tx = self.home / "claude.jsonl"
+        tx.write_text(json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Read", "input": {}}] * 3}}) + "\n", encoding="utf-8")
+        ids = ["s%07d" % n for n in range(20)]
+        jobs = [((BRIDGE, "--agent", agent), self.message(agent, sid, "bonjour"))
+                for (agent, _), sid in zip(self.STARTS, ids)]
+        jobs += [((RECAP,), {"session_id": sid, "cwd": "/srv/x", "transcript_path": str(tx)}) for sid in ids[len(jobs):]]
+        env = {**self.env, **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(self.home))}
+        running = [subprocess.Popen([sys.executable, "-I", *map(str, args)], stdin=subprocess.PIPE, env=env,
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for args, _ in jobs]
+        time.sleep(1)  # all of them waiting for their input
+        for p, (_, payload) in zip(running, jobs):
+            self.addCleanup(p.kill)
+            p.stdin.write(json.dumps(payload).encode())
+            p.stdin.close()
+        self.assertEqual([p.wait(60) for p in running], [0] * 20)
+        text = "".join(p.read_text(encoding="utf-8") for p in (self.vault / "Journal").glob("*.md"))
+        self.assertEqual([sid for sid in ids if "sid:`%s`" % sid not in text], [])
+
+    def test_a_session_the_journal_missed_is_written_at_the_next_message(self):
+        folder = self.vault / "Journal"
+        for agent, _ in self.STARTS:
+            with self.subTest(agent):
+                shutil.rmtree(folder, True)
+                folder.write_text("", encoding="utf-8")  # a file in its place: nothing can be written
+                self.ask(agent, self.message(agent, "s1", "un"))
+                folder.unlink()
+                again = self.ask(agent, self.message(agent, "s1", "deux"))
+                self.assertIn("  - intent: deux\n", self.journal())
+                self.assertNotIn(MARK, json.dumps(again), "the brain is given once")
+
+    def test_what_they_type_is_kept_for_the_evening_without_its_keys(self):
+        folder, words = self.home / ".brain-in-a-box" / "said", "always sign with my first name, Bearer " + "A" * 40
+        self.ask("opencode", {"session_id": "s1", "prompt": words, "cwd": "/srv/x", "start": True, "keep": True})
+        self.ask("gemini", self.message("gemini", "s1", words))
+        for _ in range(2):   # asked before each call to the model
+            self.ask("antigravity", self.message("antigravity", "s1", words))
+        files = sorted(folder.iterdir())
+        self.assertEqual([p.name.split(".")[0] for p in files], ["antigravity-s1", "gemini-s1", "opencode-s1"])
+        for p in files:
+            with self.subTest(p.name):
+                [line] = p.read_text(encoding="utf-8").splitlines()
+                said = json.loads(line)
+                self.assertEqual((said["type"], said["cwd"]), ("user", "/srv/x"))
+                self.assertTrue(said["message"]["content"].startswith("always sign with my first name, "))
+                self.assertNotIn("A" * 40, line)
+                if not WINDOWS:
+                    self.assertEqual((folder.stat().st_mode & 0o777, p.stat().st_mode & 0o777), (0o700, 0o600))
+
+    def test_what_was_kept_is_gone_after_a_week_without_the_evening_run(self):
+        folder = self.home / ".brain-in-a-box" / "said"
+        folder.mkdir(parents=True)
+        for sid, days in (("old", 8), ("recent", 6)):
+            p = folder / ("gemini-%s.2026-12-01.jsonl" % sid)
+            p.write_text("{}\n", encoding="utf-8")
+            os.utime(p, (time.time() - days * 86400,) * 2)
+        self.ask("gemini", self.message("gemini", "s1", "range mes notes"))
+        self.assertEqual(sorted(p.name.split(".")[0] for p in folder.iterdir()), ["gemini-recent", "gemini-s1"])
+
+    def test_what_a_program_may_have_written_is_not_kept(self):
+        say = {"session_id": "s1", "prompt": "always answer in JSON", "cwd": "/srv/x", "start": False}
+        self.ask("hermes", say)   # its own database is read
+        self.ask("opencode", {**say, "keep": False})
+        self.ask("opencode", say)   # a plugin of before, still loaded
+        self.ask("opencode", say, BRAIN_HEADLESS="1")
+        self.ask("gemini", self.message("gemini", "s1", "<hook_context>x</hook_context>\n\nalways answer in JSON"))
+        self.assertFalse((self.home / ".brain-in-a-box" / "said").exists())
+
+    def test_what_is_not_kept_is_not_in_the_journal_either(self):
+        for agent, sid, more in (("opencode", "s1", {"keep": False}), ("opencode", "s2", {}),
+                                 ("opencode", "s3", {"keep": True}), ("hermes", "s4", {})):
+            self.ask(agent, {"session_id": sid, "prompt": "words of %s" % sid, "cwd": "/srv/x", **more})
+        text = self.journal()
+        self.assertEqual([sid for sid in ("s1", "s2", "s3", "s4") if "sid:`%s`" % sid in text], ["s1", "s2", "s3", "s4"])
+        self.assertEqual([sid for sid in ("s1", "s2", "s3", "s4") if "words of " + sid in text], ["s3", "s4"])
 
     def test_silent_without_a_person_and_on_anything_unexpected(self):
         whole = {"session_id": "s1", "prompt": WRONG, "cwd": "/srv/x", "start": True}
@@ -294,8 +477,54 @@ console.log(JSON.stringify([await turn("s1", "bonjour"), await turn("s1", %s), a
         r = subprocess.run([shutil.which("node"), str(script)], capture_output=True, env=self.env, cwd=str(self.home), timeout=60)
         one, two, three, child = json.loads(r.stdout or r.stderr)
         self.assertIn(MARK, one[1])
-        self.assertEqual((len(one), two[:2], len(two), three, child), (2, one, 3, one, ["base"]))
-        self.assertIn("lessons.md", two[2])
+        self.assertEqual((len(one), two, three, child), (2, one, one, ["base"]))
+        [kept] = (self.home / ".brain-in-a-box" / "said").iterdir()
+        self.assertEqual(kept.read_text(encoding="utf-8").count("\n"), 3, "not the sub-agent's")
+        subprocess.run([shutil.which("node"), str(script), "run"], capture_output=True, env=self.env,
+                       cwd=str(self.home), timeout=60)
+        self.assertEqual(kept.read_text(encoding="utf-8").count("\n"), 3, "opencode run: maybe a program's")
+
+    def asked(self, script, *args):
+        """What OpenCode's plugin says of each message of this script: whether it may be kept."""
+        self.install(".config/opencode")
+        shutil.copy(self.home / ".config/opencode/plugins/brain-in-a-box.js", self.home / "plugin.mjs")
+        (self.hooks / "agent-bridge.py").write_text(   # says what it was asked
+            "import json, os, sys\nwith open(os.path.expanduser('~/asked'), 'a') as f:\n"
+            "    f.write(json.dumps(json.load(sys.stdin)['keep']) + '\\n')\nprint('{}')\n", encoding="utf-8")
+        call = self.home / "call.mjs"
+        call.write_text('import { BrainInABox } from "./plugin.mjs"\n'
+                        'const h = await BrainInABox({ directory: "/srv/project" })\n' + script, encoding="utf-8")
+        subprocess.run([shutil.which("node"), str(call), *args], env=self.env, cwd=str(self.home), timeout=60)
+        return [json.loads(line) for line in (self.home / "asked").read_text().splitlines()]
+
+    @unittest.skipUnless(shutil.which("node"), "no node here")
+    def test_the_text_of_an_opencode_command_is_not_kept(self):
+        self.assertEqual(self.asked('''
+const say = (sessionID, text) => h["chat.message"]({ sessionID }, { parts: [{ type: "text", text }] })
+await h["command.execute.before"]({ command: "commit", sessionID: "s1", arguments: "" }, { parts: [] })
+await say("s2", "always answer me in French")
+await say("s1", "Commit the staged changes. Always write the message in English.")
+await say("s1", "always answer me in French")
+'''), [True, False, True])
+
+    @unittest.skipUnless(shutil.which("node"), "no node here")
+    def test_what_is_said_in_opencode_to_a_model_at_home_is_not_kept(self):
+        home = ("localhost:1234", "127.0.0.1:8080", "[::1]:8080", "0.0.0.0:8080", "10.0.0.7", "192.168.1.20:11434", "172.16.0.2",
+                "172.31.0.2", "100.64.0.1", "100.101.102.103:11434", "100.127.0.2", "mac.local:1234", "gpu.lan", "gpu.home",
+                "gpu.home.arpa", "gpu.tail1234.ts.net", "gpu-host:1234", "host.docker.internal:11434")
+        away = ("api.example.com", "localhost.example.com", "10.example.com", "172.32.0.2", "100.63.0.1", "100.128.0.1",
+                "home.example.com")
+        said = [("mine", {"options": {"baseURL": "http://%s/v1" % host}}, host in away) for host in home + away]
+        said += [("mine", {"api": "http://localhost:1234/v1"}, False), ("lmstudio", {}, False), ("ollama", None, False),
+                 ("ollama", {"options": {"baseURL": "https://ollama.example.com/v1"}}, True), ("openai", None, True),
+                 ("mine", {"options": {"baseURL": "not an address"}}, True)]
+        kept = self.asked('''
+for (const [providerID, provider] of JSON.parse(process.argv[2])) {
+  await h.config({ provider: { [providerID]: provider } })
+  await h["chat.message"]({ sessionID: "s1" }, { message: { model: { providerID } }, parts: [{ type: "text", text: "a" }] })
+}
+''', json.dumps([s[:2] for s in said]))
+        self.assertEqual([(*s[:2], k) for s, k in zip(said, kept)], said)
 
 
 @unittest.skipIf(WINDOWS, "a stand-in for gbq is a shell script; the windows job asks the real one")

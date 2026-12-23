@@ -20,8 +20,8 @@ yourself. Ask them to type something only when it must stay out of the chat
   recent context in `Profile/memory.md`.
 - **Memory search**: `~/.local/bin/gbq query "<question>"` finds past notes,
   decisions and sessions. Search before asking the user to repeat themselves.
-- **Corrections stick**: when the user corrects you, a hook flags it and you
-  write the rule in `Profile/lessons.md`. You follow it from then on.
+- **Corrections stick**: when the user corrects you, you write it at once in
+  `Profile/lessons.md`. You follow it from then on.
 - **Images**: the user pastes a screenshot (Ctrl+V on macOS, Alt+V on
   Windows) or drags the file into the window. You can see it.
 - **PDFs**: open them with Read. For a long one, read a range of pages.

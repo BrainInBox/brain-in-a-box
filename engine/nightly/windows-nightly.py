@@ -3,7 +3,8 @@
 the counterpart of gbrain-nightly.sh on macOS:
 
   gbrain update (newest release at least 7 days old) -> night check of the vault
-  -> commit the vault -> gbrain sync -> gbrain embed --stale --max-usd 0.10
+  -> commit the vault, send it to origin if there is one (vault_backup.py)
+  -> gbrain sync -> gbrain embed --stale --max-usd 0.10
   -> rebuild the keyword index (brain_search) that gbq falls back to.
 
 The gbrain steps run only when install.ps1 set gbrain up; the night check only
@@ -83,24 +84,16 @@ def find_git():
     return None
 
 
-def commit_vault(git, vault):
-    if not git or not (vault / ".git").is_dir():
-        return
+def sweep_git_lock(vault):
+    """A crashed git leaves index.lock behind and every later commit fails silently (macOS field
+    case, 2026-06-28). A nightly at 04:00 is alone with the vault: an old lock is an orphan."""
     lock = vault / ".git" / "index.lock"
-    # A crashed git leaves index.lock behind and every later commit fails silently (macOS field
-    # case, 2026-06-28). A nightly at 04:00 is alone with the vault: an old lock is an orphan.
-    if lock.exists() and time.time() - lock.stat().st_mtime > 600:
-        lock.unlink()
-        log("[git] removed a stale .git/index.lock")
-    status = subprocess.run([git, "status", "--porcelain"], cwd=vault, capture_output=True,
-                            creationflags=NO_WINDOW)
-    if status.returncode or not status.stdout.strip():
-        return
-    run([git, "add", "-A"], cwd=vault)
-    rc = run([git, "-c", "user.email=brain@local", "-c", "user.name=brain", "commit", "-q",
-              "-m", f"nightly {time.strftime('%Y-%m-%d')}"], cwd=vault)
-    if rc == 0:
-        log("[git] vault committed")
+    try:
+        if time.time() - lock.stat().st_mtime > 600:
+            lock.unlink()
+            log("[git] removed a stale .git/index.lock")
+    except OSError:  # none, or a git still holds it
+        pass
 
 
 def step_env(env):
@@ -174,10 +167,12 @@ def main():
     # it halfway would leave gbrain broken, hence 90 min here.
     if engine == "gbrain" and gbrain.is_file():
         step("gbrain-update", HERE / "gbrain_update.py", ["--log", str(LOG)] + git_arg, 5400, py_env)
+    sweep_git_lock(vault)
     step("controle", HERE / "controle.py", ["nuit", "--brain", str(vault)] + git_arg, 1500, py_env)
 
-    # gbrain sync reads the vault through git: without a commit, today's notes are invisible.
-    commit_vault(args.git, vault)
+    # gbrain sync reads the vault through git: without a commit, today's notes are invisible. Sending it
+    # takes the person's own access: the whole environment.
+    step("backup", HERE / "vault_backup.py", [str(vault)] + git_arg, 10800, gb_env)
 
     if engine == "gbrain" and gbrain.is_file():
         rc = run([str(gbrain), "sync", "--source", "vault", "--no-pull", "--no-embed"], timeout=7200, env=gb_env)

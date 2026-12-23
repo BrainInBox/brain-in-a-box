@@ -10,18 +10,6 @@ The governing loop for all work: **gather context → take action → verify wor
 
 ---
 
-## 0. Rule #1 ABSOLUTE — Capture corrections (BLOCKING)
-
-Applies in EVERY repo, EVERY session. The `~/.claude/hooks/brain/correction-detector.py` hook (UserPromptSubmit) detects correction signals (negation, "actually", "instead", "avoid", reproach, preference) and injects a `⚠️ CORRECTION DETECTED` reminder.
-
-When you see it, BEFORE anything else:
-1. **Append** a line to the brain's `Profile/lessons.md` under today's header (`## YYYY-MM-DD`).
-   Format: `- **[short context]** → rule: [what to do] (when: [trigger])`
-2. **Confirm** visibly, in their language: `✓ noted in lessons.md` (French: `✓ noté dans lessons.md`)
-3. **Then** apply the correction and continue.
-
-Non-negotiable. If you can't write the file, say so explicitly.
-
 ## 0b. Before assuming a tool is missing
 Read the brain's `Profile/stack.md` — installed tools, GBrain memory (`gbq`), access. If it's listed, use it.
 

@@ -41,6 +41,7 @@ The maintainer is one person. Reasonable response targets:
 
 - A friend you added as collaborator can push code (that's collaboration, not a vuln — see the README discussion on trust models)
 - The brain content is readable to whoever has access to your machine (it's plaintext markdown, by design)
+- At the start of every conversation, the names of your latest notes go to your agent's provider, with your rules and latest lessons, never what is in them (`engine/hooks/_carte.py`; a note or a folder whose name starts with `_` or `.` is not named)
 - An attacker with shell access on your machine can read `~/.gbrain/config.json` (file is `0600`, but root or your own user can still read it — that's local-trust scope)
 
 ## Codex (built, not open on any system yet)

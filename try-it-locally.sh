@@ -65,8 +65,8 @@ cat <<EOF
    HOME=$TRYHOME claude
    # then: "Read $REPO/onboarding/ONBOARDING.md and run it to personalize me."
 
-3) See the hooks fire on a fake session:
-   echo '{"prompt":"no, actually do it differently"}' | HOME=$TRYHOME python3 $TRYHOME/.claude/hooks/brain/correction-detector.py
+3) See what every conversation starts with:
+   echo '{"source":"startup"}' | HOME=$TRYHOME python3 $TRYHOME/.claude/hooks/brain/controle-sessionstart.py
 
 4) Browse the vault in Obsidian:
    $OPEN_OBSIDIAN   # then "Open folder as vault" → $TRYHOME/Documents/Brain

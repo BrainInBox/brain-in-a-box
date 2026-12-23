@@ -391,7 +391,7 @@ def the_reflection_and_the_review_ask_codex_through_the_choice():
     dr.configure(logs=os.path.join(B.root, "logs"))
     chosen = (_agents.Choix(("codex",), "codex", B.home), "ok")
     day = {"what_i_did": ["Shipped the login page"], "key_decisions": [], "projects": ["app"], "todo": [],
-           "memory": ["Login page shipped"], "suspect": False}
+           "memory": ["Login page shipped"], "said": [], "suspect": False}
     review = {"suspect": False, "constats": [], "lecons": []}
     saved = B.mock.answer
     try:
@@ -478,7 +478,8 @@ def a_real_codex_session_is_read():
           "the global AGENTS.md: marked as Codex's, its text as Codex's: %s" % marks)
     B.mock.reset([reply])
     B.raw_exec(work, (dr.SENTINEL + "\nSELF-RUN-MARKER").encode("utf-8"), home=home, ephemeral=False)
-    found, packed = dr.codex_sessions(time.strftime("%Y-%m-%d"), home)
+    # From 23:00 on, what is said is the next day's.
+    found, packed = dr.codex_sessions(time.strftime("%Y-%m-%d", time.localtime(time.time() + 3600)), home)
     labels = [label for label, _, _ in found]
     check(labels == ["codex %s · exec · cwd=%s" % (thread, s.cwd)],
           "the reflection reads it, says it was a codex exec, the kit's own left out: %s" % labels)
@@ -581,15 +582,12 @@ def codex_runs_the_kits_hooks():
     print("facts: what each hook was given by Codex 0.162.1 in a codex exec run:", seen)
     check(len(seen) == 3 and all(r["file"] is True and r["source"] == "exec" for r in seen),
           "from the first hook (SessionStart), Codex has written the session file and it says exec")
-    check("CORRECTION DETECTED" not in dump and "Contrôle de cette nuit" not in dump,
-          "an exec run: no reminder, no night check's line reach the model")
+    check("Contrôle du cerveau" not in dump, "an exec run: no night check's line reaches the model")
     check(not os.path.exists(os.path.join(home, ".claude", "logs", "sessions.log")), "an exec run: nothing logged")
-    check(sorted(_agents.vus(home)) == ["controle-sessionstart", "correction-detector", "session-logger"],
-          "the sign that Codex runs each hook: %s" % _agents.vus(home))
+    check(sorted(_agents.vus(home)) == ["controle-sessionstart", "session-logger"],
+          "the sign that Codex runs the hooks: %s" % _agents.vus(home))
     seen, dump = session(typed)
-    check("CORRECTION DETECTED" in dump, "as if typed in the terminal: correction-detector's reminder reached "
-                                         "the model, Codex took its answer")
-    check("Contrôle de cette nuit : 2 corrections faites" in dump,
+    check("un mot de passe ou une clé était écrit en clair" in dump,
           "as if typed in the terminal: the night check's line reached the model, Codex took its answer, "
           "systemMessage included")
     B.mock.reset()
@@ -599,8 +597,8 @@ def codex_runs_the_kits_hooks():
           "the launcher's own call, with that hooks.json in its CODEX_HOME, runs none of them")
 
 
-HOOKS6 = ["controle-sessionstart", "correction-detector", "gbrain-update-check", "session-indexer", "session-logger",
-          "session-recap"]
+# The sign the kit's hooks leave when Codex runs them; correction-detector, the sixth, does nothing any more.
+SIGN = ["controle-sessionstart", "gbrain-update-check", "session-indexer", "session-logger", "session-recap"]
 
 
 def install_sh_wires_codex():
@@ -683,7 +681,7 @@ def install_sh_wires_codex():
 
     # Codex runs one event's hooks together: each keeps its line in the sign of life (_agents.vu), in one session.
     seen, dump = session()
-    check(seen == HOOKS6, "the real Codex ran the six hooks install.sh wired and approved, no trust bypassed: %s" % seen)
+    check(seen == SIGN, "the real Codex ran the hooks install.sh wired and approved, no trust bypassed: %s" % seen)
     check("Codex does not load `CLAUDE.md` files." in dump, "Codex read the kit's block in the global AGENTS.md")
     check("This brain's rules are in `CLAUDE.md`" in dump, "Codex read the vault's AGENTS.md (the vault is a git repository)")
     with open(os.path.join(repo, "skills", "brain-boost", "SKILL.md"), encoding="utf-8") as f:
@@ -812,8 +810,8 @@ def install_ps1_wires_codex():
         return sorted(_agents.vus(home)), json.dumps(B.mock.reqs, ensure_ascii=False)
 
     seen, dump = session()
-    check(seen == HOOKS6, "the real Codex ran the six hooks install.ps1 wired and approved, through PowerShell, no trust "
-                          "bypassed: %s" % seen)
+    check(seen == SIGN, "the real Codex ran the hooks install.ps1 wired and approved, through PowerShell, no trust "
+                        "bypassed: %s" % seen)
     check("Codex does not load `CLAUDE.md` files." in dump, "Codex read the kit's block in the global AGENTS.md")
     check("This brain's rules are in `CLAUDE.md`" in dump, "Codex read the vault's AGENTS.md (the vault is a git repository)")
     with open(os.path.join(repo, "skills", "brain-boost", "SKILL.md"), encoding="utf-8") as f:

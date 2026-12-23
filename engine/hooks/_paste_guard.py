@@ -1,12 +1,12 @@
-"""Is this prompt RELAYED content rather than something the user wrote?
+"""Is this text RELAYED content rather than something the user wrote?
 
 Agent output, task notifications, a scheduled job's prompt, pasted logs or a
-stack trace often contain "no", "don't" or "wrong" without being a correction
-of the assistant. Used by correction-detector.py.
+stack trace. The night check sets such a line of lessons.md aside, and
+importer-memoire does not read such a message.
 
-Conservative on purpose: a missed correction is lost from long-term memory,
-while a false alarm costs one line in lessons.md. So it only says "relayed"
-on unmistakable machine output, or when the user wrote almost nothing.
+Conservative on purpose: what is taken for relayed is lost from long-term
+memory. So it only says "relayed" on unmistakable machine output, or when the
+user wrote almost nothing.
 
 Not a hook: installed next to them, never registered in settings.json.
 """

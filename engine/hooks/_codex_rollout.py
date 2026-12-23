@@ -27,6 +27,8 @@ import stat
 from collections import namedtuple
 from datetime import datetime
 
+from _redact import redact
+
 # daily-reflection.py's own: its prompt starts with it (test_codex_rollout.py keeps both the same).
 SENTINEL = "<!-- brain-daily-reflection -->"
 # How the parts Codex adds to user messages start (lower case), and a message another agent sent.
@@ -141,9 +143,11 @@ def tool(name, raw):
         summary = ", ".join(files)
     elif isinstance(args, dict):
         key = next((k for k in ("pattern", "url", "query") if args.get(k)), None)
-        summary = str(args[key]) if key else json.dumps(args, ensure_ascii=False)[:200]
+        summary = str(args[key]) if key else json.dumps(args, ensure_ascii=False)
     else:
         summary = args if isinstance(args, str) else ""
+    if len(summary) > SUMMARY:
+        summary = redact(summary)[0]   # before cutting: a key cut short no longer matches its pattern
     return summary[:SUMMARY], command, files
 
 
@@ -159,10 +163,10 @@ def _open(path):
     return os.fdopen(fd, "r", encoding="utf-8", errors="replace")
 
 
-def read(path, day=None):
-    """The Session of one rollout, streamed, or None when it cannot be read. With `day`
-    (YYYY-MM-DD, local), only the items of that day are kept; its id, folder and model come from
-    the whole file. A session the kit asked comes back own=True, without items."""
+def read(path, during=None):
+    """The Session of one rollout, streamed, or None when it cannot be read. With `during`
+    ([start, end) in epoch seconds), only its items of that time are kept; its id, folder and model
+    come from the whole file. A session the kit asked comes back own=True, without items."""
     s = Session()
     try:
         with _open(path) as f:
@@ -199,7 +203,7 @@ def read(path, day=None):
                         continue
                     if item.kind == "user" and item.text.lstrip().startswith(SENTINEL):
                         return _own(s)
-                    if day is None or (when and when.strftime("%Y-%m-%d") == day):
+                    if during is None or (when and during[0] <= when.timestamp() < during[1]):
                         s.items.append(item)
     except OSError:
         return None

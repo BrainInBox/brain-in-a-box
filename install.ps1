@@ -1117,14 +1117,13 @@ if (-not $Git) {
 } else {
     Push-Location -LiteralPath $BrainDir
     try {
-        if (-not (Test-Path -LiteralPath ".gitignore")) { ".obsidian/`n.DS_Store`n" | Set-Content .gitignore -Encoding ascii }
+        if (-not (Test-Path -LiteralPath ".gitignore")) { Copy-Item -LiteralPath "$REPO\vault-skeleton\.gitignore" . }
         Invoke-Native {
             & $Git init -q
             # Git pour Windows reecrit les fins de ligne a chaque checkout (core.autocrlf=true) :
             # annuler un controle passerait des notes LF en CRLF. Le vault garde ses octets.
             & $Git config core.autocrlf false
-            & $Git -c core.safecrlf=false add -A   # sans ca : un avertissement LF/CRLF par fichier
-            & $Git -c user.email="brain@local" -c user.name="brain" commit -q --allow-empty -m "brain init"
+            & $Py -I "$REPO\engine\hooks\_sans_secret.py" . "brain init" $Git   # un fichier avec une cle dedans reste dehors
         }
         if ($LASTEXITCODE -eq 0) { Ok "repo git cree" } else { Warn "git : le premier commit a echoue (code $LASTEXITCODE)" }
     } finally { Pop-Location }
@@ -1264,8 +1263,7 @@ os.replace(p + ".tmp", p)
 
     # gbrain lit le vault a travers git : une note pas encore commitee est invisible.
     if ((Invoke-Logged $Git @("-C", $BrainDir, "status", "--porcelain")) -eq 0 -and $script:LastOut.Trim()) {
-        $null = Invoke-Logged $Git @("-C", $BrainDir, "-c", "core.safecrlf=false", "add", "-A")
-        $null = Invoke-Logged $Git @("-C", $BrainDir, "-c", "user.email=brain@local", "-c", "user.name=brain", "commit", "-q", "-m", "brain-in-a-box: notes avant indexation")
+        $null = Invoke-Logged $Py @("-I", "$REPO\engine\hooks\_sans_secret.py", $BrainDir, "brain-in-a-box: notes avant indexation", $Git)
     }
     # Le vault est une source a part : la source 'default' d'un cerveau neuf est un dossier de gbrain, pas ton vault.
     $null = Invoke-Logged $gb @("sources", "list")
@@ -1274,6 +1272,12 @@ os.replace(p + ".tmp", p)
     } elseif ((Invoke-Logged $gb @("sources", "add", "vault", "--path", $BrainDir, "--federated")) -eq 0) {
         Ok "vault enregistre comme source"
     } else { Warn "gbrain sources add a echoue (details : $LOG)"; return $false }
+    # gbrain lit les notes sans jamais y ecrire, et ne paie pas d'IA pour des avis que personne n'a demandes :
+    # voir gbrain-sync-vault.py.
+    foreach ($a in @("sources", "mirror-readonly", "vault"), @("config", "set", "cycle.lint_fix", "false"),
+                   @("config", "set", "cycle.propose_takes.enabled", "false")) {
+        $null = Invoke-Logged $gb $a
+    }
     Write-Host "  ... cerveau : indexation du vault"
     if ((Invoke-Logged $gb @("sync", "--source", "vault", "--no-pull", "--no-embed")) -ne 0) { Warn "gbrain sync a echoue (details : $LOG)"; return $false }
     Ok "vault indexe"

@@ -49,8 +49,7 @@ def pre_llm_call(session_id="", user_message="", conversation_history=None, is_f
                            timeout=TIMEOUT, input=json.dumps({
                                "session_id": session_id, "prompt": _text(user_message), "cwd": _cwd(),
                                "start": not _has_brain(conversation_history or [])}).encode())
-        d = json.loads(r.stdout.decode("utf-8"))
-        text = "\n\n".join(t for t in (d.get("brain"), d.get("reminder")) if t)
+        text = json.loads(r.stdout.decode("utf-8")).get("brain")
     except Exception:
         return None
     return {"context": text} if text else None

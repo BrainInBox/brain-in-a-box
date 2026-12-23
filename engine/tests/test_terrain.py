@@ -101,7 +101,8 @@ emit(result)
 '''
 REFLEXION = {"what_i_did": ["Préparé la tournée de jeudi, commande `rm -rf ~/tournee-tmp` notée <% tp.date.now() %>"],
              "key_decisions": ["Le meunier actuel reste jusqu'en janvier"], "projects": ["Boulangerie : tournée"],
-             "todo": ["Appeler le meunier lundi"], "memory": ["Tournée de jeudi prête"], "suspect": True}
+             "todo": ["Appeler le meunier lundi"], "memory": ["Tournée de jeudi prête"], "said": [],
+             "suspect": True}
 
 
 def constat(pair, kind):
@@ -734,8 +735,8 @@ class MergeGuard(unittest.TestCase):
         return p.returncode, p.stdout.decode() + p.stderr.decode()
 
     @unittest.skipIf(sys.platform == "win32", "the check runs on ubuntu-latest")
-    def test_a_fix_of_the_night_check_with_a_new_test_passes(self):
-        rc, said = self.garde([("engine/hooks/_controle_rules.py", "", 3), ("engine/tests/test_controle.py", "", 0),
+    def test_a_fix_of_a_hook_with_a_new_test_passes(self):
+        rc, said = self.garde([("engine/hooks/session-recap.py", "", 3), ("engine/tests/test_session_recap.py", "", 0),
                                ("engine/tests/test_nouveau.py", "", 0, "added"), ("docs/terrain-bugs.md", "", 0),
                                ("engine/tests/fake_claude.py", "", 0)])
         self.assertEqual(rc, 0, said)
@@ -754,6 +755,7 @@ class MergeGuard(unittest.TestCase):
     def test_the_maintainers_paths_or_a_weakened_test_go_red(self):
         for files in ([("install.ps1", "", 1)], [(".github/workflows/terrain.yml", "", 0)],
                       [("engine/nightly/gbrain-nightly.sh", "", 0)], [("engine/hooks/_redact.py", "", 2)],
+                      [("engine/hooks/controle.py", "", 1)], [("vault-skeleton/CLAUDE.md", "", 0)],
                       [("docs/terrain-agent.md", "", 1)], [("engine/hooks/x.py", "engine/hooks/_headless_claude.py", 0)],
                       [("engine/tests/test_controle.py", "", 1)], [("test-hooks.sh", "", 4)],
                       [("docs/%d.md" % i, "", 0) for i in range(300)]):
@@ -1132,14 +1134,15 @@ class UpgradeOnAMonday(unittest.TestCase):
     memory.md on its own. Fired between montee-avant's snapshot and montee, it is not the installer's doing
     (terrain 2026-11-16, macOS montee and Linux reinstallation); every other change still is."""
 
-    LINT = os.path.join(HERE, "..", "nightly", "gbrain-lint.sh")
-
     def setUp(self):
         self.home = Path(tempfile.mkdtemp(prefix="terrain-lundi-"))
         self.addCleanup(shutil.rmtree, self.home, True)
         h = self.home
-        (h / ".claude" / "hooks" / "brain").mkdir(parents=True)
-        (h / ".claude" / "hooks" / "brain" / "session-logger.py").write_text("# hook\n", encoding="utf-8")
+        hooks = h / ".claude" / "hooks" / "brain"
+        hooks.mkdir(parents=True)
+        for script in ("nightly/gbrain-lint.sh", "hooks/_vault_write.py", "hooks/_redact.py"):
+            shutil.copy(os.path.join(HERE, "..", script), str(hooks))
+        (hooks / "session-logger.py").write_text("# hook\n", encoding="utf-8")
         (h / ".claude" / "settings.json").write_text("{}", encoding="utf-8")
         (h / ".claude" / "CLAUDE.md").write_text("kit\n", encoding="utf-8")
         self.vault = h / "Documents" / "Brain"
@@ -1153,11 +1156,16 @@ class UpgradeOnAMonday(unittest.TestCase):
         self.opts = types.SimpleNamespace(home=h, vm=True, parcours="reinstallation")
         terrain.montee_avant(terrain.Etapes(), self.opts)
 
-    def lint(self):
+    def lint(self, profile="Profile"):
         env = {"HOME": str(self.home), "PATH": os.environ.get("PATH", "")}
-        p = subprocess.run(["bash", self.LINT], env=env, capture_output=True, timeout=60)
+        mem = self.vault / profile / "memory.md"
+        before = mem.stat().st_ino
+        p = subprocess.run(["bash", str(self.home / ".claude" / "hooks" / "brain" / "gbrain-lint.sh")], env=env,
+                           capture_output=True, timeout=60)
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("<!-- LINT:BEGIN -->", (self.vault / "Profile" / "memory.md").read_text(encoding="utf-8"))
+        self.assertIn("<!-- LINT:BEGIN -->", mem.read_text(encoding="utf-8"))
+        self.assertNotEqual(mem.stat().st_ino, before, "written over: cut short, the note would lose its end")
+        self.assertTrue((self.home / ".brain-in-a-box" / "vault.lock").exists(), "written without the notes' lock")
 
     def stopped_at(self):
         t = terrain.Etapes()
@@ -1172,6 +1180,13 @@ class UpgradeOnAMonday(unittest.TestCase):
         step, why, details = self.stopped_at()
         self.assertNotEqual(step, "coffre-intact", why)
         self.assertEqual(details.get("ecrit_par_le_lint"), ["Profile/memory.md"])
+
+    def test_it_writes_in_the_profile_folder_of_an_older_brain_wherever_it_is(self):
+        self.vault = self.vault.rename(self.home / "Brain")
+        (self.vault / "Profile").rename(self.vault / "Profil")
+        self.lint("Profil")
+        self.assertIn("doctor", (self.vault / "Profil" / "lint.md").read_text(encoding="utf-8"))
+        self.assertFalse((self.vault / "Profile").exists())
 
     def test_a_line_lost_on_the_same_monday_still_fails(self):
         self.lint()
