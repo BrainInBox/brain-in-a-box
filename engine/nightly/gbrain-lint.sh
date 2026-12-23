@@ -5,14 +5,16 @@
 # The nightly MAINTAINS the brain (sync/dream) but writes to a log nobody
 # reads — a silently-failing maintenance job looks exactly like a healthy one.
 # This job VERIFIES and surfaces the result where it gets read:
-#   - <vault>/Profile/lint.md  : full report (replaced every run)
-#   - <vault>/Profile/memory.md : one-line verdict between <!-- LINT --> markers
+#   - lint.md, in the vault's profile folder : full report (replaced every run)
+#   - memory.md, next to it : one-line verdict between <!-- LINT --> markers
 # No LLM pass — pure CLI, immune to transient API failures. Read-only on the
 # vault except those two files.
 
 export PATH="$HOME/.bun/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/local/bin"
 GBRAIN="$HOME/.bun/bin/gbrain"
-VAULT="$HOME/Documents/Brain"
+HERE="$(cd "$(dirname "$0")" >/dev/null && pwd -P)"
+VAULT="$(python3 "$HERE/_vault_write.py" 2>/dev/null)"   # where the hooks find it
+[ -n "$VAULT" ] || VAULT="$HOME/Documents/Brain"
 LOG="$HOME/.gbrain/lint.log"
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 
@@ -23,7 +25,7 @@ echo "===== $(date '+%F %T') lint start =====" >> "$LOG"
 
 # last week's report quotes raw issues → lint would recount them; remove it
 # before the pass (regenerated at the end of the run)
-rm -f "$VAULT/Profile/lint.md"
+rm -f "$VAULT/Profile/lint.md" "$VAULT/Profil/lint.md"
 
 "$GBRAIN" doctor --fast --json           > "$TMP/doctor.json"   2>>"$LOG"
 "$GBRAIN" lint "$VAULT"                  > "$TMP/lint.txt"      2>&1
@@ -33,12 +35,16 @@ rm -f "$VAULT/Profile/lint.md"
 "$GBRAIN" stats                          > "$TMP/stats.txt"     2>&1
 grep -E 'nightly (start|done)' "$HOME/.gbrain/nightly.log" 2>/dev/null | tail -6 > "$TMP/nightly.txt"
 
-python3 - "$TMP" "$VAULT" <<'PY' >> "$LOG" 2>&1
+python3 -I - "$TMP" "$VAULT" "$HERE" <<'PY' >> "$LOG" 2>&1
 import json, re, sys
 from datetime import datetime
 from pathlib import Path
 
+sys.path.insert(0, sys.argv[3])
+from _vault_write import one_writer, profile_dir, write_atomic
+
 tmp, vault = Path(sys.argv[1]), Path(sys.argv[2])
+profile = profile_dir(vault)
 today = datetime.now().strftime("%Y-%m-%d")
 
 def read(name):
@@ -110,7 +116,7 @@ if not backlinks_clean:
 
 summary = " · ".join(reasons)
 
-# --- full report -> Profile/lint.md ---
+# --- full report -> lint.md ---
 report = f"""---
 title: Weekly brain lint
 created: {today}
@@ -155,26 +161,27 @@ Bulk-fixable: `gbrain lint <vault> --fix`
 {nightly_txt.strip() or "(nightly log not found)"}
 ```
 """
-(vault / "Profile" / "lint.md").write_text(report)
+(vault / profile / "lint.md").write_text(report)
 
-# --- verdict block -> Profile/memory.md (between markers, idempotent) ---
-mem_path = vault / "Profile" / "memory.md"
+# --- verdict block -> memory.md (between markers, idempotent) ---
+mem_path = vault / profile / "memory.md"
 block = (
     "<!-- LINT:BEGIN -->\n"
-    f"> **🧹 Weekly lint {today} {verdict}** — {summary}. Detail: `Profile/lint.md`.\n"
+    f"> **🧹 Weekly lint {today} {verdict}** — {summary}. Detail: `{profile}/lint.md`.\n"
     "<!-- LINT:END -->"
 )
-mem = mem_path.read_text() if mem_path.exists() else "# Memory\n"
-if "<!-- LINT:BEGIN -->" in mem:
-    mem = re.sub(r"<!-- LINT:BEGIN -->.*?<!-- LINT:END -->", block, mem, flags=re.S)
-else:
-    # Frontmatter-aware insertion: NEVER inside the YAML block. A naive
-    # line-2 insert lands inside the frontmatter of any page that has one
-    # and corrupts it (found in the field on a dashboard page).
-    fm = re.match(r"^---\n.*?\n---\n", mem, re.S)
-    at = fm.end() if fm else 0
-    mem = mem[:at] + "\n" + block + "\n" + mem[at:]
-mem_path.write_text(mem)
+with one_writer():
+    mem = mem_path.read_text(encoding="utf-8") if mem_path.exists() else "# Memory\n"
+    if "<!-- LINT:BEGIN -->" in mem:
+        mem = re.sub(r"<!-- LINT:BEGIN -->.*?<!-- LINT:END -->", block, mem, flags=re.S)
+    else:
+        # Frontmatter-aware insertion: NEVER inside the YAML block. A naive
+        # line-2 insert lands inside the frontmatter of any page that has one
+        # and corrupts it (found in the field on a dashboard page).
+        fm = re.match(r"^---\n.*?\n---\n", mem, re.S)
+        at = fm.end() if fm else 0
+        mem = mem[:at] + "\n" + block + "\n" + mem[at:]
+    write_atomic(mem_path, [mem], None)
 
 print(f"lint {verdict} — {summary}")
 PY

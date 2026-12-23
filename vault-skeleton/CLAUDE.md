@@ -19,18 +19,6 @@ On open, read in this order BEFORE responding to anything:
 
 ---
 
-## Rule #1 ABSOLUTE — Capture corrections (blocking)
-
-The `correction-detector.py` hook (UserPromptSubmit) detects corrections. When it injects `⚠️ CORRECTION DETECTED`, BEFORE anything else:
-1. Apply the correction in the current response
-2. Append a line to `Profile/lessons.md` under today's header (`## YYYY-MM-DD`)
-3. Confirm visibly, in their language: `✓ noted in lessons.md` (French: `✓ noté dans lessons.md`)
-4. Only then continue
-
-Format: `- **[short context]** → rule: [what to do] (when: [trigger])`
-
----
-
 ## Memory recall — GBrain (`gbq`)
 
 Before answering about a past decision/context/person, **query instead of guessing**:
@@ -74,7 +62,7 @@ nobody links to is invisible to graph traversal. Few good links > many weak.
 ---
 
 ## Routing — where to write
-- Correction → `Profile/lessons.md` (Rule #1)
+- Correction → `Profile/lessons.md`, under `## Rules` if it holds for good
 - Meaningful decision worth answering "why X?" in 6 months → `Decisions/YYYY-MM-DD-<slug>.md`
 - New teammate (human) → `Team/<name>.md` · new agent → `Agents/<name>.md`
 - New procedure / skill → `Skills/<slug>.md` (gstack-compatible SKILL.md format). To make Claude Code run it on its own, also install it as `~/.claude/skills/<slug>/SKILL.md` (only place Claude Code loads skills from)

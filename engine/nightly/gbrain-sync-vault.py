@@ -89,6 +89,15 @@ def sources():
         return None
 
 
+def read_only(sid):
+    """gbrain reads the notes and never writes in them: what its dream cycle would merge, delete or
+    rewrite there stays in its own base, and it pays no AI for opinions nobody asked for. Each run,
+    because a base made anew forgets it. A gbrain too old to know one of these does without."""
+    gbrain(["sources", "mirror-readonly", sid], capture=True)
+    for key in ("cycle.lint_fix", "cycle.propose_takes.enabled"):
+        gbrain(["config", "set", key, "false"], capture=True)
+
+
 def sync(args):
     rc = gbrain(["sync"] + args + ["--no-pull", "--no-embed"], timeout=7200)[0]
     if rc != 0:
@@ -175,6 +184,7 @@ def main():
     default = next((r for r in rows if r["id"] == "default"), {})
     matching = [r["id"] for r in rows if r.get("local_path") and real(r["local_path"]) == real(vault)]
     if "default" in matching or (default and not default.get("local_path")):
+        read_only("default")
         return sync(["--repo", vault])  # the vault is the default source: as always
 
     if matching:
@@ -193,6 +203,7 @@ def main():
         say("vault registered as gbrain source '%s'" % SOURCE_ID)
         sid = SOURCE_ID
 
+    read_only(sid)
     rc = sync(["--source", sid])
     if rc == 0:
         make_default(sid)

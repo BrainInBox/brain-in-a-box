@@ -5,8 +5,9 @@ and Antigravity. Each has its own way to call a hook; this turns it into the kit
     agent-bridge.py --agent hermes|opencode|gemini|antigravity      (its JSON on stdin)
 
 What a session gets, from the same scripts as Claude Code's:
-- when it starts, where the brain is, how to search it, the language to speak and the latest lessons
-  (controle-sessionstart.py);
+- when it starts, where the brain is, the language to speak, the rules, the latest lessons, the names of the
+  latest notes, how to search them and what to write down (controle-sessionstart.py), and the night's work,
+  when it was missed (gbrain-update-check.py);
 - on a message that corrects the agent, the reminder to write the rule down (correction-detector.py).
 What the brain gets: one block per session in the day's journal (its first message, its folder).
 
@@ -28,6 +29,7 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 NAMES = {"hermes": "hermes", "opencode": "opencode", "gemini": "gemini", "antigravity": "antigravity"}
 HOOK_CONTEXT = re.compile(r"\A\s*<hook_context>.*?</hook_context>\s*", re.S)
 SID = re.compile(r"[A-Za-z0-9_-]{1,128}")
@@ -39,8 +41,6 @@ SEEN_DAYS = 30
 
 def load(name):
     """A hook of the kit's, as a module: their names have a dash."""
-    if HERE not in sys.path:
-        sys.path.insert(0, HERE)
     spec = importlib.util.spec_from_file_location(name.replace("-", "_"), os.path.join(HERE, name + ".py"))
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
@@ -61,25 +61,28 @@ def hook(name, payload, cwd):
 
 
 def brain(cwd, source="startup"):
-    text = hook("controle-sessionstart", {"source": source}, cwd)
-    if not text:
-        return ""
+    """What Claude Code is told, with the search by its full path: on Windows, their shell is not Git Bash."""
     gbq = os.path.join(os.path.expanduser("~"), ".local", "bin", "gbq.cmd" if os.name == "nt" else "gbq")
-    return text + ("\nThis is their memory: before you guess, or ask them again, search it with "
-                   "%s query \"<question>\". Their active decisions are in Profile/memory.md, their tools and "
-                   "access in Profile/stack.md." % gbq)
+    text = hook("controle-sessionstart", {"source": source, "gbq": gbq}, cwd)
+    if text:
+        hook("gbrain-update-check", {}, cwd)
+    return text
 
 
 def reminder(prompt, cwd):
     return hook("correction-detector", {"prompt": prompt, "cwd": cwd}, cwd) if prompt else ""
 
 
-def seen(agent, sid, mark=""):
+def session_file(name, sid):
+    return os.path.join(os.path.expanduser("~"), ".brain-in-a-box", "sessions", "%s-%s" % (name, sid))
+
+
+def seen(name, sid, mark=""):
     """(first time for this session, first time for this mark in it). One small file per session, no
     text in it: a hash of the mark."""
-    d = os.path.join(os.path.expanduser("~"), ".brain-in-a-box", "sessions")
+    p = session_file(name, sid)
+    d = os.path.dirname(p)
     os.makedirs(d, mode=0o700, exist_ok=True)
-    p = os.path.join(d, "%s-%s" % (agent, sid))
     new = hashlib.sha256(mark.encode("utf-8", "replace")).hexdigest()
     try:
         with open(p, encoding="ascii") as f:
@@ -103,24 +106,28 @@ def journal(agent, sid, prompt, cwd):
     temp = (tempfile.gettempdir(), os.path.realpath(tempfile.gettempdir()), "/tmp", "/private/tmp")
     if cwd and any(cwd == t or cwd.startswith(t + os.sep) for t in temp):
         return
-    vault = load("controle-sessionstart").vault_dir(os.path.expanduser("~"))
+    recap = load("session-recap")
+    vault = recap.brain_dir(os.path.expanduser("~"))
     if not vault:
         return
-    recap = load("session-recap")
     from pathlib import Path
     where = recap.clean_item(recap.short_cwd(cwd), 200).lstrip("=$ ") if cwd else ""
     lines = ["- **%s** `%s` %s · sid:`%s`" % (time.strftime("%H:%M"), where or "?", NAMES[agent], sid)]
     said = recap.clean_item(prompt, 140)
     if said:
         lines.append("  - intent: " + said)
-    recap.upsert_session(Path(vault) / "Journal" / (time.strftime("%Y-%m-%d") + ".md"), sid, "\n".join(lines), agent)
+    with recap.one_writer():
+        recap.upsert_session(Path(vault) / "Journal" / (time.strftime("%Y-%m-%d") + ".md"), sid, "\n".join(lines), agent)
 
 
 def noted(agent, sid, prompt, cwd):
-    """The session in the journal, once; a failure there never costs the session its context."""
+    """The session in the journal, once: marked when it is written, so the next message tries again after a
+    failure, which never costs the session its context."""
+    name = "journal-" + agent
     try:
-        if prompt and SID.fullmatch(sid) and seen(agent, sid)[0]:
+        if prompt and SID.fullmatch(sid) and not os.path.exists(session_file(name, sid)):
             journal(agent, sid, prompt, cwd)
+            seen(name, sid)
     except Exception:
         pass
 
@@ -136,8 +143,8 @@ def joined(*parts):
     """The parts that fit, the first ones first."""
     out = ""
     for p in parts:
-        if p and len(out) + len(p) + 2 <= TOTAL_MAX:
-            out += ("\n\n" if out else "") + p
+        both = out + "\n\n" + p if out and p else out or p
+        out = both if len(both) <= TOTAL_MAX else out
     return out
 
 
@@ -172,11 +179,7 @@ def antigravity(agent, d):
         return {}
     start, message = seen(agent, sid, prompt)
     text = joined(brain(cwd) if start else "", reminder(prompt, cwd) if message else "")
-    if start and prompt:
-        try:
-            journal(agent, sid, prompt, cwd)
-        except Exception:
-            pass
+    noted(agent, sid, prompt, cwd)
     return {"injectSteps": [{"systemMessage": {"systemMessage": text}}]} if text else {}
 
 

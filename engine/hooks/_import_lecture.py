@@ -35,7 +35,7 @@ from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from _paste_guard import is_relayed  # noqa: E402
-from _redact import MASK, find_secrets, redact  # noqa: E402
+from _redact import redact  # noqa: E402
 from _vault_write import clean_item  # noqa: E402
 
 FICHIER_MAX = 8 << 30          # an export, as a file
@@ -126,15 +126,6 @@ def propre(texte):
     return INVISIBLES.sub("", t), caches
 
 
-def masquer(texte):
-    """(text with its secrets masked, how many): the patterns of what is sent, then the vault's."""
-    t, n = redact(texte)
-    spans = find_secrets(t)
-    for s, e, _ in reversed(spans):
-        t = t[:s] + MASK + t[e:]
-    return t, n + len(spans)
-
-
 def _code(texte):
     lignes = [l for l in texte.split("\n") if l.strip()]
     return len(lignes) >= 4 and 2 * sum(1 for l in lignes if CODE.search(l)) > len(lignes)
@@ -156,7 +147,7 @@ def _couper(texte, cap):
 def titre(texte, cap=100, compte=None):
     """A title for a block header and a note: one line, plain, its secrets masked before it is cut
     (counted in compte["masques"]), no bracket, emphasis mark nor "<" (no tag of the prompt's)."""
-    t, n = masquer(_borne(texte, TITRE_MAX)) if isinstance(texte, str) else ("", 0)
+    t, n = redact(_borne(texte, TITRE_MAX)) if isinstance(texte, str) else ("", 0)
     if compte is not None:
         compte["masques"] += n
     return clean_item(re.sub(r"[\[\]*_|]", " ", t.replace("<", "‹")), cap) or "sans titre"
@@ -214,7 +205,7 @@ class Lecture:
     def _texte(self, texte, cap):
         """(text safe to keep, characters hidden in it); masked before it is cut."""
         t, caches = propre(_borne(texte, cap * 4))
-        t, n = masquer(t)
+        t, n = redact(t)
         self.compte["masques"] += n
         return _couper(t, cap), caches
 
@@ -225,7 +216,7 @@ class Lecture:
         if is_relayed(t) or _code(t):
             self.compte["ecartes"] += 1
             return None
-        t, n = masquer(t)
+        t, n = redact(t)
         self.compte["masques"] += n
         t = _couper(t, MESSAGE_MAX)
         return (t, caches) if t else None
@@ -920,7 +911,7 @@ def lire_collage(textes, connues=frozenset()):
     t = re.sub(r"(?m)^[ \t]*(?:`{3,}|~{3,})[^\n]*$", "", texte.replace("\r\n", "\n").replace("\r", "\n"))
     t, caches = propre(t)
     lecture = Lecture(connues)
-    t, n = masquer(t)
+    t, n = redact(t)
     lecture.compte["masques"] += n
     t = re.sub(r"[ \t]+\n", "\n", re.sub(r"\n{3,}", "\n\n", t)).strip()
     if not t:

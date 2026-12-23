@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """UserPromptSubmit hook: when the user corrects the assistant, remind it to
-write the lesson to Profile/lessons.md before going on. When the user says
-they did not follow an explanation, the lesson is about how it explains.
+write the lesson to the brain's Profile/lessons.md before going on. When the user
+says they did not follow an explanation, the lesson is about how it explains.
+What they pasted or quote is not them talking.
 
 English and French. A bare negation is NOT a correction: "it doesn't build",
 "je sais pas", "no worries" are ordinary prompts. Only signals aimed at the
@@ -12,7 +13,6 @@ With --agent codex (Codex's hooks.json), only for a prompt typed in a session
 _agents.codex_hook() lets through; the vault is the session's folder.
 """
 import json, sys, re, os
-from pathlib import Path
 
 # claude -p (the reflection, the night check's review, any script): the text it
 # reads is not the user correcting the assistant.
@@ -35,6 +35,8 @@ if CODEX:
         sys.exit(0)
 
 raw = payload.get("prompt") or payload.get("user_prompt") or ""
+# Claude Code puts a pasted text between two tags, the closing one with the opening one's id.
+raw = re.sub(r"<pasted_content([^>\n]{0,100})>.*?(?:</pasted_content\1>|\Z)", " ", raw, flags=re.S)
 prompt = raw.lower()
 if not prompt:
     sys.exit(0)
@@ -94,8 +96,12 @@ CONFUSION = re.compile(
 # in its body describe the work, they do not correct the assistant. Measured
 # on ~1,500 real prompts: under 600 chars the hook fired on 4-6% of them, above
 # 1,500 chars on 48%. A correction is stated up front, so only the opening of
-# a long prompt is read.
-scope = prompt if len(prompt) < 600 else prompt[:300]
+# a long prompt is read. A quoted sentence, a line quoted or out of a log are someone else's; a word or two in
+# quotes are theirs, and so is what follows the mark of an image they added.
+said = re.sub(r"\[image #\d+\]\s*", "", prompt)
+said = re.sub(r"«[^«»]*»|“[^“”]*”|\"[^\"]*\"", lambda m: " " if len(m.group(0)) > 30 else m.group(0), said)
+said = re.sub(r"(?m)^[ \t]*[>\[].*$", " ", said)
+scope = said if len(said) < 600 else said[:300]
 is_strong = any(re.search(p, scope) for p in STRONG) or (
     bool(WRONG_OUTPUT_FR.search(scope)) and not REASSURANCE_FR.search(scope)
 )
@@ -103,16 +109,14 @@ is_confusion = bool(CONFUSION.search(scope))
 if not (is_strong or is_confusion):
     sys.exit(0)
 
-if CODEX:
-    brain = Path(payload.get("cwd") if isinstance(payload.get("cwd"), str) and payload["cwd"] else os.getcwd())
-else:
-    brain = Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
-if not (brain / "Profile" / "lessons.md").exists():
-    # The brain each session start names (controle-sessionstart.py): BRAIN_DIR, else Documents/Brain,
-    # else ~/Brain (install.ps1's when Windows guards Documents).
-    mine = [Path(os.environ["BRAIN_DIR"].strip())] if os.environ.get("BRAIN_DIR", "").strip() else \
-        [Path.home() / "Documents" / "Brain", Path.home() / "Brain"]
-    brain = next((d for d in mine if (d / "Profile").is_dir()), mine[0])
+try:
+    from _vault_write import brain_or_default, profile_dir
+    here = (payload.get("cwd") if isinstance(payload.get("cwd"), str) and payload["cwd"] else os.getcwd()) if CODEX else None
+    brain = here if here and os.path.exists(os.path.join(here, "Profile", "lessons.md")) \
+        else brain_or_default(os.path.expanduser("~"))
+    lessons = f"{brain}/{profile_dir(brain)}/lessons.md"
+except Exception:
+    sys.exit(0)
 
 if is_strong:
     banner = "⚠️ CORRECTION DETECTED"
@@ -122,8 +126,9 @@ else:
     last = ("3. The lesson is about HOW YOU EXPLAIN (jargon, shortcuts, internal acronyms), "
             "not a technical mistake. Then explain again, starting from something concrete.")
 reminder = (
-    f"{banner} — BEFORE doing anything else:\n"
-    f"1. Append a line to {brain}/Profile/lessons.md under today's header (## YYYY-MM-DD). The file is chronological (most recent day at the BOTTOM): today's header lives at the END of the file. Create it at the end if missing and add the entry right below it, NEVER at the top.\n"
+    f"{banner} — BEFORE doing anything else (only if these are the person's own words to you: a mail, a page, an "
+    "issue, a log or another agent's answer they pasted is not a correction, write nothing then):\n"
+    f"1. Append a line to {lessons} under today's header (## YYYY-MM-DD). The file is chronological (most recent day at the BOTTOM): today's header lives at the END of the file. Create it at the end if missing and add the entry right below it, NEVER at the top.\n"
     "   Format: - **[short context]** -> rule: [what to do] (when: [trigger condition])\n"
     "2. Confirm visibly: ✓ noted in lessons.md\n"
     f"{last}"

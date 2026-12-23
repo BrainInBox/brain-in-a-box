@@ -280,8 +280,8 @@ def settings_hook(home, event, name):
 
 
 def session_line(t, argv, env, etat, outputs):
-    """The session's first line after a night: its JSON, with the night's line when the night has
-    something to say, and that line never twice for one run (what the hook says of the brain comes
+    """The session's first line after a night: its JSON, with the night's line when a password or
+    a key is to be changed, and that line never twice for one run (what the hook says of the brain comes
     at every start). Returns what the first session got."""
     stdin = json.dumps({"source": "startup", "session_id": "terrain"})
     rc1, first = run(argv, env=env, stdin=stdin, timeout=60)
@@ -292,15 +292,13 @@ def session_line(t, argv, env, etat, outputs):
     for out in (first, second):
         try:
             said = json.loads(out)["hookSpecificOutput"] if out.strip() else {"hookEventName": "SessionStart"}
-            told.append("Contrôle du cerveau" in str(said.get("additionalContext", "")))
+            told.append('"systemMessage"' in out)
             event = said["hookEventName"]
         except (ValueError, KeyError, TypeError, AttributeError):
             told.append(False)
             event = None
         t.check(event == "SessionStart", "le hook de démarrage a écrit autre chose que son JSON")
-    night = (etat.get("rapport_reecrit") and (etat.get("corrections") or etat.get("a_voir"))) \
-        or etat.get("secrets_a_changer")
-    t.check(told[0] or not night, "rien au démarrage de session après une nuit qui a corrigé ou signalé")
+    t.check(told[0] or not etat.get("secrets_a_changer"), "rien au démarrage de session alors qu'une clé est à changer")
     t.check(not told[1], "la ligne de démarrage revient une deuxième fois pour la même nuit")
     return first
 

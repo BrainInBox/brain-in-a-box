@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """
-Stop hook: extracts lightweight stats from a Claude session and appends them to
-~/Documents/Brain/Journal/YYYY-MM-DD.md under the "📊 Claude Sessions" section.
+Stop hook: extracts lightweight stats from a Claude session and appends them to the
+brain's Journal/YYYY-MM-DD.md under the "📊 Claude Sessions" section (_vault_write.brain_dir;
+no brain, nothing written).
 
 Idempotent (replaces the session's earlier block). No LLM call.
 
@@ -16,8 +17,6 @@ from pathlib import Path
 from collections import Counter
 from datetime import datetime
 
-BRAIN = Path.home() / "Documents" / "Brain"
-JOURNAL_DIR = BRAIN / "Journal"
 LOCK_DIR = Path(tempfile.gettempdir()) / "claude-session-locks"
 SECTION = "## 📊 Claude Sessions"
 # Claude Code's session ids are UUIDs. The id names the lock file and goes in the journal:
@@ -30,9 +29,9 @@ SID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 # the reflection. Without it (or _redact.py) nothing is written.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
-    from _vault_write import clean_item, write_atomic
+    from _vault_write import brain_dir, clean_item, one_writer, write_atomic
 except ImportError:
-    clean_item = write_atomic = None
+    brain_dir = clean_item = write_atomic = None
 
 
 def own_folder(d):
@@ -281,8 +280,8 @@ def _read(path):
 
 def upsert_session(journal, session_id, entry, agent="claude"):
     """Writes this session's block into the day's journal, in place of its earlier one. True if changed.
-    Atomically, and re-read just before: a write made meanwhile (another session's recap, the
-    reflection, which writes the same file) is merged, not lost."""
+    Atomically, and re-read just before: a write made meanwhile is merged, not lost. To be called under
+    one_writer(): another session's recap and the reflection write the same file."""
     if journal.is_symlink():
         raise RuntimeError(f"{journal.name} is a link: left as it is")  # as the reflection does
     # Match existing block: header line + nested "  - ..." continuation lines
@@ -331,6 +330,9 @@ def main():
         raise ValueError("session_id is not a plain id: nothing written")
     cwd = payload.get("cwd") or os.getcwd()
     transcript_path = payload.get("transcript_path")
+    brain = brain_dir(os.path.expanduser("~"))
+    if brain is None:
+        sys.exit(0)
 
     # Debounce: skip if the last recap for this sid was < DEBOUNCE_SECS ago.
     # A shared /tmp: never follow a link someone left under that name.
@@ -361,7 +363,8 @@ def main():
 
     day = time.strftime("%Y-%m-%d")
     entry = render_entry(stats, sid, cwd, agent)
-    upsert_session(JOURNAL_DIR / f"{day}.md", sid, entry, agent)
+    with one_writer():
+        upsert_session(Path(brain) / "Journal" / f"{day}.md", sid, entry, agent)
     sys.exit(0)
 
 

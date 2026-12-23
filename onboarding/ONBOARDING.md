@@ -74,7 +74,7 @@ Each of these folders ships a `README.md` (purpose) + `_template.md` (schema). C
 2. **Verify**: no `{{` left in `Profile/` (Path B: nor in your global instructions, `~/.claude/CLAUDE.md`; Codex: the `AGENTS.md` above). Read or search the files with your own tools, not a shell command: reading asks nothing.
 3. **Save + re-index** — Path A: skip this step and show no command; the night saves and indexes the notes. Path B, with the brain's full path for `<brain>`:
    ```bash
-   git -C "<brain>" add -A && git -C "<brain>" commit -q -m "onboarding: profile filled"
+   python3 -I ~/.claude/hooks/brain/_sans_secret.py "<brain>" "onboarding: profile filled"   # commit, but the files with a key in them (Windows: python)
    ~/.local/bin/gbq sync --repo "<brain>" --no-pull --no-embed   # import the profile
    ~/.local/bin/gbq embed --stale --max-usd 0.10         # embed it (kept separate, like the nightly; paid runs need a cap)
    ~/.local/bin/gbq query "who am I"                     # check recall
