@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""SessionStart: one line about the night check and gbrain's updates, at most, then the brain.
+"""SessionStart: one line about the night check and gbrain's updates, at most, a newer version of the
+kit when there is one (_kit.py: a fixed sentence too), then the brain.
 
 The night check's line. Reads two state files: etat.json, written by controle.py in
 ~/.brain-in-a-box/controle (or $BRAIN_CONTROLE_DIR), and last-update.json,
@@ -334,6 +335,12 @@ def check_part(home):
     return said, text if any(k != "run" for k, _ in parts) else None
 
 
+def kit_part(home):
+    sys.path.insert(0, HERE)
+    import _kit
+    return _kit.notice(home)
+
+
 def quietly(part, *args):
     """A part's answer, or None on any error: one part failing never silences the other."""
     try:
@@ -354,13 +361,16 @@ def main():
     source = payload.get("source") if isinstance(payload, dict) else None
     home = os.path.expanduser("~")
     check = quietly(check_part, home) if source == "startup" else None
+    kit = quietly(kit_part, home) if source == "startup" else None
+    said = [t for t in (check and check[0], kit) if t]
     # A resumed session has them already; a cleared or compacted one lost them.
-    room = CONTEXT_MAX - (units(check[0]) + 2 if check else 0)
+    room = CONTEXT_MAX - sum(units(t) + 2 for t in said)
     brain = quietly(brain_context, home, room) if source in ("startup", "clear", "compact") else None
-    if not (check or brain):
+    if brain:
+        said.append(brain)
+    if not said:
         return
-    out = {"hookSpecificOutput": {"hookEventName": "SessionStart",
-                                  "additionalContext": "\n\n".join(t for t in (check and check[0], brain) if t)}}
+    out = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "\n\n".join(said)}}
     if check and check[1]:
         out["systemMessage"] = check[1]
     sys.stdout.write(json.dumps(out) + "\n")

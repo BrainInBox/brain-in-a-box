@@ -81,7 +81,7 @@ jobs:
             if [ "$sh" = python3 ]; then echo "py_compile $f" && python3 -m py_compile "$f" || exit 1; continue; fi
             echo "$sh -n $f" && "$sh" -n "$f"
           done
-          shellcheck -S warning install.sh engine/nightly/*.sh engine/bin/gbq engine/bin/controle engine/bin/importer-memoire .github/ci/*.sh try-it-locally.sh setup-company.sh
+          shellcheck -S warning install.sh engine/nightly/*.sh engine/bin/gbq engine/bin/controle engine/bin/importer-memoire engine/bin/brain-update .github/ci/*.sh try-it-locally.sh setup-company.sh
           # test-hooks.sh sets variables that functions taken from install.sh read.
           shellcheck -S warning -e SC2034 test-hooks.sh
           systemd-analyze verify engine/nightly/systemd/*.service engine/nightly/systemd/*.timer
@@ -151,10 +151,13 @@ jobs:
           for f in gbrain-nightly.sh gbrain-lint.sh gbrain-selfupdate.sh gbrain-sync-vault.py; do cmp "engine/nightly/$f" "$H/.claude/hooks/brain/$f"; done
           test -x "$H/.local/bin/gbq"
           test -x "$H/.local/bin/controle"
+          test -x "$H/.local/bin/brain-update"
           test -x "$H/.local/bin/claude"
           head -1 "$H/.local/bin/gbq" | grep -qx '#!/usr/bin/env bash'
           [ "$(grep -c '<!-- brain-in-a-box -->' "$H/.claude/CLAUDE.md")" = 1 ]
           [ "$(tail -1 "$H/.claude/CLAUDE.md")" = '<!-- /brain-in-a-box -->' ]
+          # Which version is here, from which copy: what a newer one is compared with, and brain-update's start.
+          python3 -c 'import json, os; d = json.load(open(os.path.expanduser("~/.brain-in-a-box/kit.json"))); assert (d["version"], d["source"]) == (open("VERSION").read().strip(), os.getcwd()), d'
           for sk in skills/*/; do test -f "$H/.claude/skills/$(basename "$sk")/SKILL.md"; done
           test -d "$H/Documents/Brain/Profile"
           test -d "$H/Documents/Brain/.git"
@@ -320,6 +323,11 @@ jobs:
           echo "$out" | grep -q 'cision : '
           [ "$(git -C ~/DEV/gbrain rev-parse HEAD)" = "$head" ]
           [ "$(snap)" = "$before" ]
+
+      - name: The daily look for a newer kit, against the real GitHub (its tags read, three numbers kept)
+        run: |
+          ~/.local/bin/brain-update --check
+          python3 -c 'import json, os, re; d = json.load(open(os.path.expanduser("~/.brain-in-a-box/kit-newest.json"))); assert list(d) == ["version"] and re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", d["version"]), d'
 
   # What the slower jobs test (codex-mock, windows-winget-casse): they run when it changes, and on every
   # push to master. A skipped job counts as passed.
@@ -587,9 +595,12 @@ jobs:
           # Nothing chosen: Claude alone, as before there was a choice, and no file says so.
           if (Test-Path "$H\.brain-in-a-box\agents.json") { throw 'nothing was chosen, yet agents.json was written' }
           if ((Get-Content "$env:RUNNER_TEMP\install-1.txt" -Raw) -match 'agents IA') { throw 'a line about agents with nothing chosen' }
-          foreach ($f in 'importer-memoire.cmd', 'importer-memoire') {
+          foreach ($f in 'importer-memoire.cmd', 'importer-memoire', 'brain-verify.cmd', 'brain-verify', 'brain-update.cmd', 'brain-update') {
             if (-not (Test-Path "$H\.local\bin\$f")) { throw "$f not installed in ~\.local\bin" }
           }
+          # Which version is here, and from which copy: what a newer one is compared with.
+          $k = Get-Content "$H\.brain-in-a-box\kit.json" -Raw | ConvertFrom-Json
+          if ($k.version -cne (Get-Content VERSION -Raw).Trim() -or $k.source -ne $PWD.Path) { throw "kit.json: $($k | ConvertTo-Json -Compress)" }
 
       # What a terminal user runs (importer-memoire.cmd), on synthetic exports: an export read and its
       # plan announced, no AI asked. Git Bash's launcher, the skill's, in the step after the next ones.
@@ -695,6 +706,7 @@ jobs:
         shell: bash
         run: |
           out=$(~/.local/bin/gbq query "captured corrections") && echo "$out" && echo "$out" | grep -qi 'profile/lessons'
+          ~/.local/bin/brain-verify
           ~/.local/bin/gbq sync --repo ~/Documents/Brain --no-pull --no-embed
           ~/.local/bin/gbq embed --stale --max-usd 0.10
           # What the /controle skill runs; statut only reads the state, the check itself runs below.
@@ -727,6 +739,18 @@ jobs:
           if ((git -C "$H\DEV\gbrain" rev-parse HEAD).Trim() -ne $head) { throw 'a dry run moved gbrain' }
           $after = (& $snap) -join "`n"
           if ($after -ne $before) { throw "a dry run wrote in ~/.gbrain:`n$before`n->`n$after" }
+
+      # From PowerShell as from Git Bash: the two launchers install.ps1 writes.
+      - name: The daily look for a newer kit, against the real GitHub (its tags read, three numbers kept)
+        run: |
+          $H = $env:USERPROFILE; $f = "$H\.brain-in-a-box\kit-newest.json"
+          foreach ($how in 'cmd', 'bash') {
+            Remove-Item $f -ErrorAction SilentlyContinue
+            if ($how -eq 'cmd') { & "$H\.local\bin\brain-update.cmd" --check } else { & "$env:ProgramFiles\Git\bin\bash.exe" -lc '~/.local/bin/brain-update --check' }
+            if ($LASTEXITCODE) { throw "brain-update --check ($how) exited $LASTEXITCODE" }
+            $v = (Get-Content $f -Raw | ConvertFrom-Json).version
+            if ($v -cnotmatch '^\d+\.\d+\.\d+$') { throw "kit-newest.json ($how): $v" }
+          }
 
       - name: The nightly task commits the day's notes and indexes them (S4U, as registered)
         run: |
@@ -828,9 +852,13 @@ jobs:
           $j.hooks.UserPromptSubmit[0].hooks[0].command = 'C:\Python-that-was\python.exe'
           [IO.File]::WriteAllText($sp, ($j | ConvertTo-Json -Depth 20))
           $note = [IO.File]::ReadAllText("$H\Documents\Brain\Journal\lighthouse.md")
+          [IO.File]::WriteAllText("$H\.brain-in-a-box\kit.json", '{"version": "9999.0.0"}')
           Unregister-ScheduledTask -TaskName BrainReflection -Confirm:$false
           powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 *>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\install-2.txt"
           if ($LASTEXITCODE) { exit 1 }
+          if ((Get-Content "$env:RUNNER_TEMP\install-2.txt" -Raw) -notmatch 'plus ancienne que la 9999\.0\.0 d.avant') { throw 'an older version came back without a word' }
+          & "$H\.local\bin\brain-verify.cmd"   # as the person asks it from a terminal
+          if ($LASTEXITCODE) { throw "brain-verify.cmd: exit $LASTEXITCODE" }
           $bak = @(Get-ChildItem "$H\.brain-in-a-box\backups\*\brain\session-logger.py")
           if ($bak.Count -ne 1 -or -not (Select-String -Path $bak[0].FullName -SimpleMatch 'adapted on this PC' -Quiet)) { throw 'the adapted hook was not backed up' }
           if ((Get-FileHash "$H\.claude\hooks\brain\session-logger.py").Hash -ne (Get-FileHash engine\hooks\session-logger.py).Hash) { throw 'the hook was not updated' }

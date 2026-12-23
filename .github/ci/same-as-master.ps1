@@ -22,13 +22,14 @@ if (-not (Test-Path -LiteralPath "$T\master\install.ps1")) {
     [IO.Compression.ZipFile]::ExtractToDirectory("$T\master.zip", "$T\master")
 }
 $Log = "$H\.brain-in-a-box\install.log"
+$Kit = "$H\.brain-in-a-box\kit.json"   # names the copy that ran last
 # What the kit installs, apart from gbrain's own state and the search index, which every run rebuilds.
 function Snap {
     $m = [ordered]@{}
     foreach ($r in "$H\.claude", "$H\.brain-in-a-box", "$H\.local\bin", "$H\.codex", "$H\.agents", "$H\Documents\Brain") {
         if (-not (Test-Path -LiteralPath $r)) { continue }
         Get-ChildItem -LiteralPath $r -Recurse -File -Force | Where-Object {
-            $_.FullName -notlike "$H\.brain-in-a-box\backups\*" -and $_.FullName -ne $Log -and $_.FullName -notlike "$H\Documents\Brain\.git\*"
+            $_.FullName -notlike "$H\.brain-in-a-box\backups\*" -and $_.FullName -ne $Log -and $_.FullName -ne $Kit -and $_.FullName -notlike "$H\Documents\Brain\.git\*"
         } | Sort-Object FullName | ForEach-Object { $m[$_.FullName] = (Get-FileHash -LiteralPath $_.FullName).Hash }
     }
     foreach ($f in Get-ChildItem -LiteralPath "$H\.brain-search" -File -Filter *.py) { $m[$f.FullName] = (Get-FileHash -LiteralPath $f.FullName).Hash }

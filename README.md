@@ -15,7 +15,7 @@ Everyone gets the **same engine**, with **their own data** — everything stays 
 | **Nightly** (launchd 04:00; Linux: a systemd user timer, else cron) | update GBrain → night check → commit vault → sync → dream cycle (dedup, facts, consolidation). Windows (Task Scheduler 04:00, catches up when the PC wakes): update GBrain → night check → commit vault → sync → embed |
 | **GBrain updates** (in the nightly) | the newest release this machine has known for at least 7 days: never master, never lower, with the exact Bun gbrain's release uses (checksum verified). Code, Bun, config and brain are snapshotted first; if `gbrain doctor` fails after the switch, all of it is restored. A new install starts at the release CI tests (`engine/gbrain-pin.json`) |
 | **Night check** (in the nightly, `/controle`) | Fixes what is safe by itself, one git commit per fix: masks passwords and keys written in clear (the value stays in a local quarantine, outside the vault, never pushed, 30 days or as long as its mask is in a note), puts a warning above commands that erase things, removes hidden characters, moves `memory.md` entries older than 15 days to `Profile/Archive/`, sets aside duplicate or pasted lessons, deletes exact copies (frontmatter included) and empty notes (no text, title or property of yours), repairs broken frontmatter. With Claude Code logged in, Claude (no tools, masked excerpts) also points out contradictions and replaced decisions; the script checks its quotes and writes the warnings. The rest is listed in `Profile/controle.md`. A vault without git, or in the middle of a merge or rebase, is left untouched |
-| **Session start** (SessionStart) | one line on what the night check did, or on a job that stopped (no check for 48 h, no update check for 72 h). Then, in every session wherever it starts (again after `/clear` and a compaction): where the brain is, the language to speak (a fixed name: `soul.md`'s, else the computer's) and your latest lessons from `lessons.md`, each one cleaned, framed as notes not orders, under 9,000 characters in all. If no GBrain update check succeeded for 36 h (machine off at 04:00), one starts in the background |
+| **Session start** (SessionStart) | one line on what the night check did, or on a job that stopped (no check for 48 h, no update check for 72 h), and a sentence when a new version of the kit is out. Then, in every session wherever it starts (again after `/clear` and a compaction): where the brain is, the language to speak (a fixed name: `soul.md`'s, else the computer's) and your latest lessons from `lessons.md`, each one cleaned, framed as notes not orders, under 9,000 characters in all. If no GBrain update check succeeded for 36 h (machine off at 04:00), one starts in the background |
 | **Reflection** (launchd or systemd/cron 12:00 + 23:00) | LLM summary of the day's sessions and your git commits → `Journal/` + the day's entry in `memory.md` (the night check archives entries older than 15 days). Claude answers with no tool; the script writes. Secrets masked before sending; a failing run pins a warning in `memory.md`. On Sonnet (a Pro plan's limits); the evenings missed (computer off at 23:00) are caught up at the next run, 3 days back at most; the journal in your language. An older day: `daily-reflection.py --day YYYY-MM-DD` (`--dry-run` to preview) |
 | **Weekly lint** (launchd or systemd/cron Monday 08:00) | Verifies the whole pipeline (doctor, lint, orphans, nightly freshness) → 🟢/🟠/🔴 verdict pinned in `memory.md` + report in `Profile/lint.md` |
 
@@ -180,12 +180,17 @@ PRs welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow (the `mast
 
 ## Updating & undo
 
-Update: on Windows, run the install line again; a hook, `gbq` or search script that differs from the new version (one you adapted) is copied to `~\.brain-in-a-box\backups\<date>\` before being replaced, `settings.json` to `settings.json.bak-<date>`, and the installer lists them. On macOS and Linux (a file you changed, a timer or cron line included, is kept; the new version waits in `~/.brain-in-a-box/pending`):
+When a new version is out, your agent says so in one sentence and offers to install it. Say yes, or run it yourself, on any system:
 ```bash
-cd brain-in-a-box && git pull && ./install.sh   # idempotent, re-applies without breaking
+~/.local/bin/brain-update   # Windows: brain-update
 ```
+It installs that version with the usual installer (a few minutes), asks your memory a real question and says how it went in one line. If it fails, it says so, and what was there still works.
 
-What you took out stays out: a hook in `settings.json`, a skill, the block in `CLAUDE.md`. `./install.sh --agents claude` puts them back.
+- **Never without your yes.** Once a day at most, the kit reads the version tags of this repository on GitHub; nothing is downloaded before you agree.
+- **What you changed is kept.** macOS and Linux: a file you changed, a timer or cron line included, stays, and the new version waits in `~/.brain-in-a-box/pending`. Windows: it is copied to `~\.brain-in-a-box\backups\<date>\` before being replaced. Either way the installer lists them.
+- **What you took out stays out**: a hook in `settings.json`, a skill, the block in `CLAUDE.md`, a job of the night. The installer names each one, with the command that puts it back. With none of the kit's hooks left, it takes itself for a first install, and puts everything back.
+
+Installed before 0.3? Update once by hand, the next ones are offered: `cd brain-in-a-box && git pull && ./install.sh`; on Windows, the install line again.
 
 Undo any part. Your vault (`Documents/Brain`) is never touched by these:
 
@@ -194,7 +199,7 @@ Undo any part. Your vault (`Documents/Brain`) is never touched by these:
 | The other agents | `hermes plugins disable brain-in-a-box`; `rm ~/.config/opencode/plugins/brain-in-a-box.js`; the `brain-in-a-box` entries in `~/.gemini/settings.json` and `~/.gemini/config/hooks.json`. The installer does not put back what you removed | the same files, under your profile |
 | Hooks | `rm -rf ~/.claude/hooks/brain`, then remove their entries in `~/.claude/settings.json` | `Remove-Item -Recurse ~\.claude\hooks\brain`, same for `settings.json` |
 | One skill | `rm -rf ~/.claude/skills/<name>` | `Remove-Item -Recurse ~\.claude\skills\<name>` |
-| Scheduled jobs | `launchctl bootout gui/$(id -u)/com.$USER.gbrain-nightly` (same for `brain-reflection`, `gbrain-lint`). Linux: `systemctl --user disable --now gbrain-nightly.timer brain-reflection.timer gbrain-lint.timer`, or `crontab -e` and delete the `brain-in-a-box` block | `Unregister-ScheduledTask BrainNightly, BrainReflection -Confirm:$false` |
+| Scheduled jobs | `launchctl bootout gui/$(id -u)/com.$USER.gbrain-nightly; rm ~/Library/LaunchAgents/com.$USER.gbrain-nightly.plist` (same for `brain-reflection`, `gbrain-lint`). Linux: `systemctl --user disable --now gbrain-nightly.timer brain-reflection.timer gbrain-lint.timer`, or `crontab -e` and a `#` before each line of the `brain-in-a-box` block (deleted, it is written again by the next install) | `Unregister-ScheduledTask BrainNightly, BrainReflection -Confirm:$false` |
 | GBrain and its index | `rm -rf ~/DEV/gbrain ~/.gbrain` | `Remove-Item -Recurse ~\DEV\gbrain, ~\.gbrain, ~\.brain-search`; Bun: Settings → Apps → Bun |
 | Global directives | in `~/.claude/CLAUDE.md`, delete the block from `<!-- brain-in-a-box -->` to `<!-- /brain-in-a-box -->` | same file |
 

@@ -15,7 +15,6 @@ session _agents.codex_hook() lets through.
 import datetime as dt
 import json
 import os
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -49,8 +48,8 @@ def main():
         raw = sys.stdin.read()
     except Exception:
         raw = ""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     if sys.argv[1:] == ["--agent", "codex"]:
-        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import _agents
         try:
             payload = json.loads(raw)
@@ -76,21 +75,10 @@ def main():
             return
     except OSError:
         pass
+    import _kit
     data.mkdir(parents=True, exist_ok=True)
     stamp.write_text(now.strftime("%Y-%m-%dT%H:%M:%SZ") + "\n", encoding="utf-8")
-    kw = {"cwd": str(home), "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
-          "stderr": subprocess.DEVNULL}
-    cmd = [sys.executable, "-I", str(script)]
-    if os.name == "nt":
-        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
-        try:  # out of the session's job object: closing Claude Code must not kill an update halfway
-            subprocess.Popen(cmd, creationflags=flags | 0x01000000, **kw)  # CREATE_BREAKAWAY_FROM_JOB
-            return
-        except OSError:  # a job that forbids breaking away; gbrain_update.py rolls back a cut run
-            kw["creationflags"] = flags
-    else:
-        kw["start_new_session"] = True
-    subprocess.Popen(cmd, **kw)
+    _kit.detached([sys.executable, "-I", str(script)], str(home))
 
 
 if __name__ == "__main__":
