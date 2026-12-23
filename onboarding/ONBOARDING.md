@@ -80,7 +80,7 @@ Each of these folders ships a `README.md` (purpose) + `_template.md` (schema). C
    ```
    One that fails is said in one sentence, then you go on: the notes are written, and the night indexes them.
 4. **Confirm**, in their language:
-   - Path A, in a few plain sentences, for example: « C'est fait : je te connais maintenant. Ce que je sais de toi est dans tes notes, dossier Profile : Bibo les ouvre dans Obsidian. Commence par la note « Commence ici ». Quand je me trompe, corrige-moi : je note la leçon et j'évite de refaire l'erreur. Chaque jour où on se parle, je résume nos conversations dans ton journal (à midi et le soir, si ton ordinateur est allumé). Et Bibo peut te guider pas à pas dans un logiciel. »
+   - Path A, in a few plain sentences, for example: « C'est fait : je te connais maintenant. Ce que je sais de toi est dans tes notes, dossier Profile : Obsidian les ouvre. Commence par la note « Commence ici ». Quand je me trompe, corrige-moi : je note la leçon et j'évite de refaire l'erreur. Chaque jour où on se parle, je résume nos conversations dans ton journal (à midi et le soir, si ton ordinateur est allumé). Et si un logiciel te résiste, dis-moi « guide-moi » : je t'aide pas à pas. »
    - Path B: profile filled, memory active, next step = just live (the hooks capture corrections + sessions, the nightly consolidates at 4am).
 
 ## Rules

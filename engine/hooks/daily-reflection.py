@@ -1162,8 +1162,10 @@ def what_to_do(reason):
     kind = _kind(reason)
     codex = str(reason).startswith("codex: ")
     if kind == "auth":
-        return ("ouvre Bibo et reconnecte Codex à ton compte ChatGPT." if codex
-                else "ouvre Bibo et reconnecte ton compte Claude.")
+        account, command = (("Codex à ton compte ChatGPT", "codex login") if codex
+                            else ("ton compte Claude", "claude auth login"))
+        return (f"reconnecte {account} : dans l'application Bibo si tu l'as, sinon en tapant `{command}` "
+                f"dans un terminal.")
     if kind == "quota":
         return (f"rien, ta limite d'usage de {'Codex' if codex else 'Claude'} est atteinte : le prochain résumé "
                 f"rattrapera.")

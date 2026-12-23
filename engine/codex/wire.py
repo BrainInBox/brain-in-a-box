@@ -21,6 +21,9 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hooks"))
+import _kit  # noqa: E402
+
 PS1 = sys.argv[1:2] == ["--ps1"]
 PY = sys.argv[2] if PS1 else None
 op, home, arg = sys.argv[3:6] if PS1 else sys.argv[1:4]
@@ -349,7 +352,7 @@ def global_block():
                             "brain `~/Documents/BrainCo`, a project set up for Claude Code), read its `CLAUDE.md` before anything "
                             "else and follow it.\n")
     with open(target, "ab") as f:
-        f.write(("\n" + MARK + "\n" + block).encode("utf-8"))
+        f.write(("\n" + MARK + "\n" + _kit.typed(block, PS1)).encode("utf-8"))
     out(t("appended") % (shown(target), t("override") if target == over else ""))
 
 

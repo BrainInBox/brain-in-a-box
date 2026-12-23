@@ -15,17 +15,28 @@ Exit code 1 only when the source folder is missing.
 import argparse, hashlib, json, os, shutil, sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "hooks"))
+import _kit  # noqa: E402
+
 
 JUNK = {".DS_Store", "Thumbs.db", "desktop.ini", "__pycache__"}  # dropped by the OS, not an edit
 
 
-def tree_hash(root):
+def placed(path):
+    """The bytes of a skill's file once in place: its commands as this system's shells run them."""
+    data = path.read_bytes()
+    if path.suffix != ".md":
+        return data
+    return _kit.typed(data.decode("utf-8", "surrogateescape")).encode("utf-8", "surrogateescape")
+
+
+def tree_hash(root, content=Path.read_bytes):
     """Content hash of a folder: relative paths + bytes, independent of mtimes."""
     h = hashlib.sha256()
     files = (p for p in Path(root).rglob("*") if p.is_file() and not JUNK & set(p.relative_to(root).parts))
     for path in sorted(files):
         h.update(path.relative_to(root).as_posix().encode("utf-8") + b"\0")
-        h.update(path.read_bytes() + b"\0")
+        h.update(content(path) + b"\0")
     return h.hexdigest()
 
 
@@ -43,11 +54,16 @@ def save_manifest(path, data):
     os.replace(str(tmp), str(path))
 
 
+def copy_file(src, dst):
+    Path(dst).write_bytes(placed(Path(src)))
+    shutil.copystat(src, dst)
+
+
 def copy_skill(src, dst):
     tmp = dst.with_name("." + dst.name + ".installing")
     if tmp.exists():
         shutil.rmtree(str(tmp))
-    shutil.copytree(str(src), str(tmp))
+    shutil.copytree(str(src), str(tmp), copy_function=copy_file)
     if dst.exists():
         shutil.rmtree(str(dst))
     os.replace(str(tmp), str(dst))
@@ -71,7 +87,7 @@ def main():
     leave = args.leave_removed and any(os.path.lexists(str(dest / name)) for name in manifest)
 
     for skill in sorted(p for p in src.iterdir() if (p / "SKILL.md").is_file()):
-        name, new = skill.name, tree_hash(skill)
+        name, new = skill.name, tree_hash(skill, placed)
         dst = dest / name
         mine = manifest.get(name)
         try:

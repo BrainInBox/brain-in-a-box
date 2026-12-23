@@ -1129,7 +1129,8 @@ class Language(Run):
         self.fresh_day("Français par défaut.")
         self.state = self.root / "logs" / "daily-reflection.state.json"
         self.state.parent.mkdir(exist_ok=True)
-        cases = {"not-logged-in": "ouvre Bibo et reconnecte ton compte Claude.",
+        cases = {"not-logged-in": "reconnecte ton compte Claude : dans l'application Bibo si tu l'as, sinon en tapant "
+                                  "`claude auth login` dans un terminal.",
                  "quota": "rien, ta limite d'usage de Claude est atteinte : le prochain résumé rattrapera.",
                  "budget-exceeded": "dis à Claude « le résumé de ma journée échoue, regarde pourquoi »."}
         for scenario, todo in cases.items():
@@ -1139,6 +1140,7 @@ class Language(Run):
                 self.assertIn("(dernier réussi : 13/10, soir). Que faire : %s " % todo, self.status())
                 self.assertTrue(self.status().endswith("Détail : %s\n" % st["last_error"]))
                 self.assertNotIn("evening", self.status().replace(st["last_error"], ""))
+        self.assertIn("en tapant `codex login` dans", dr.what_to_do("codex: auth: not logged in"))
 
     def test_the_mac_notification_speaks_their_language_once_per_failure(self):
         self.fresh_day("Français par défaut.")
@@ -1149,7 +1151,8 @@ class Language(Run):
             self.run_reflection(scenario="quota")
         title = "Ton cerveau : le résumé de ta journée a échoué"
         self.assertEqual(notify.call_args_list, [
-            mock.call("Ouvre Bibo et reconnecte ton compte Claude.", title),
+            mock.call("Reconnecte ton compte Claude : dans l'application Bibo si tu l'as, sinon en tapant "
+                      "`claude auth login` dans un terminal.", title),
             mock.call("Rien, ta limite d'usage de Claude est atteinte : le prochain résumé rattrapera.", title)],
             "once when it starts failing, again after a success")
         os.environ.pop("BRAIN_NO_NOTIFY")

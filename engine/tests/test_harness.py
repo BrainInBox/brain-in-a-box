@@ -332,6 +332,13 @@ class Wire(Home):
         self.wire("gemini")
         self.assertEqual(gemini.read_text(encoding="utf-8"), text)
 
+    def test_on_windows_the_instructions_name_gbq_without_its_folder(self):
+        self.has_gemini()
+        self.wire(ps1=True)
+        text = (self.home / ".gemini/GEMINI.md").read_text(encoding="utf-8")
+        self.assertIn('`gbq query "<question>"`', text)
+        self.assertNotIn("~/.local/bin/", text)
+
     def test_orca_needs_nothing(self):
         self.has(".orca")
         before = self.files()

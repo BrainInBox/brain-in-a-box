@@ -2,11 +2,11 @@
 
 ## Reporting a vulnerability
 
-**Do NOT open a public GitHub Issue for security bugs.**
+**Never describe a security bug in a public GitHub Issue.**
 
-Use one of these instead:
-1. **GitHub Security Advisories** (preferred): https://github.com/BrainInBox/brain-in-a-box/security/advisories/new
-2. **Direct contact** via the maintainer's profile: https://github.com/Chad-Mufasax
+Report it with **GitHub Security Advisories**, which only the maintainer reads (it takes a GitHub account): https://github.com/BrainInBox/brain-in-a-box/security/advisories/new
+
+If GitHub does not let you write there, open an Issue that says only that you have a security report, without any detail: the maintainer answers with a private way to send it.
 
 Include in the report:
 - Steps to reproduce

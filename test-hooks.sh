@@ -333,7 +333,7 @@ assert a[a.index("--tools") + 1] == "" and a[a.index("--permission-mode") + 1] =
 assert all(f in a for f in ("--restricted", "--safe-mode", "--strict-mcp-config", "--disable-slash-commands")), a
 assert a[a.index("--model") + 1] == "sonnet" and "acceptEdits" not in a, a
 assert not any(v.startswith("canary-") for v in env.values()), sorted(env)
-assert set(env) - {"__CF_USER_TEXT_ENCODING"} <= {"HOME", "PATH", "LANG", "USER", "LOGNAME", "TMPDIR",
+assert set(env) - {"__CF_USER_TEXT_ENCODING", "LC_CTYPE"} <= {"HOME", "PATH", "LANG", "USER", "LOGNAME", "TMPDIR",   # Python adds the second where LANG is not installed
     "DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_ADVISOR_TOOL", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY",
     "https_proxy", "http_proxy", "all_proxy", "no_proxy", "NODE_EXTRA_CA_CERTS"}, sorted(env)
 assert cwd["mode"] == "0o700" and not os.path.exists(cwd["cwd"]), cwd
@@ -710,7 +710,7 @@ grep -q "still unresolvable" "$NLOG" && grep -q "push SKIPPED — no network" "$
   && ok "$NSH: no network: waits, then says why the push was skipped" || no "$NSH: no network: cause not logged"
 rm -rf "$NH"
 nightly_run 0 "/nonexistent/remote.git"
-[ "$(grep -c '^fatal:' "$NLOG")" -ge 3 ] && grep -q "push FAILED after 3 attempts" "$NLOG" \
+[ "$(grep -c '^fatal' "$NLOG")" -ge 3 ] && grep -q "push FAILED after 3 attempts" "$NLOG" \
   && ok "$NSH: push error: retried 3 times, then reported" || no "$NSH: push error: not retried or not reported"
 rm -rf "$NH"
 done
@@ -1122,7 +1122,7 @@ d = json.load(open(sys.argv[1], encoding="utf-8"))
 cmds = lambda e: [h["command"] for g in d["hooks"][e] for h in g["hooks"]]
 b = sys.argv[2] + "/.claude/hooks/brain/"
 assert d["model"] == "opus"
-assert cmds("Stop") == ["/x/mine.sh", b + "session-logger.py", b + "session-indexer.py", b + "session-recap.py"]
+assert cmds("Stop") == ["/x/mine.sh", b + "session-recap.py"]
 assert cmds("UserPromptSubmit") == [b + "correction-detector.py"]
 assert cmds("SessionStart") == [b + "gbrain-update-check.py", b + "controle-sessionstart.py"]
 PY
@@ -1622,7 +1622,8 @@ install_e2e(){   # the section's body: an unisolated harness stops it with retur
 # The whole install.sh, from a copy of the kit whose test-hooks.sh only records how install.sh
 # runs it (last, and without this section), in a home of its own, with an environment and a PATH of their own. What would
 # download, schedule or reach the user's own jobs is a stand-in that records its calls; a proxy
-# that refuses everything catches any other way out. gbrain is already cloned there: no clone.
+# that refuses everything catches any other way out. gbrain is already there, but where its download
+# is the question.
 IX="$H/install-e2e"; IB="$IX/bin"; KIT="$IX/kit"
 mkdir -p "$IB" "$IX/sys" "$KIT"
 for t in bash sh env mkdir chmod cat cp rm mv date tail sed grep mktemp touch ln dirname basename rmdir id whoami \
@@ -1650,6 +1651,8 @@ printf '#!/bin/sh\necho "codex \$*" >> "$IX/calls"\ncase "\$1" in --version) ech
 chmod +x "\$HOME/.local/bin/codex"
 STUB
 printf '#!/bin/sh\necho "$(basename "$0") $*" >> "%s/calls"\n' "$IX" > "$IX/stub"
+# Obsidian is closed there, whatever this machine runs.
+printf '#!/bin/sh\ncase "$*" in "-x Obsidian"|"-x obsidian") exit 1;; esac\nexec "%s/sys/pgrep" "$@"\n' "$IX" > "$IB/pgrep"
 chmod +x "$IB"/* "$IX/stub"
 cp -R "$REPO/install.sh" "$REPO/VERSION" "$REPO/engine" "$REPO/skills" "$REPO/vault-skeleton" "$REPO/onboarding" "$KIT/"
 printf '#!/bin/sh\necho "test-hooks.sh BIAB_FROM_INSTALL=${BIAB_FROM_INSTALL:-}" >> "%s/calls"\n' "$IX" > "$KIT/test-hooks.sh"
@@ -1675,11 +1678,12 @@ ixrun(){ local kit="$1"; shift   # ixrun <kit> [install.sh's options]: in the cu
     http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9 \
     GIT_TERMINAL_PROMPT=0 ${IXENV[@]+"${IXENV[@]}"} "$IX/sys/bash" "$kit/install.sh" "$@" < /dev/null > "$IX/out" 2>&1; }
 ix(){ ixhome; ixrun "$@"; }
-# What the home holds (path, mode, sha256), the vault's git objects and the install log aside (dates).
+# What the home holds (path, mode, sha256), the vault's git objects, the install log and Obsidian's list aside (dates).
 ixtree(){ python3 - "$IX/home" <<'PY'
 import hashlib, os, stat, sys
 root = sys.argv[1]
-skip = {os.path.join(root, "Documents", "Brain", ".git"), os.path.join(root, ".brain-in-a-box", "install.log")}
+skip = {os.path.join(root, *p.split("/")) for p in ("Documents/Brain/.git", ".brain-in-a-box/install.log",
+        "Library/Application Support/obsidian/obsidian.json", ".config/obsidian/obsidian.json")}
 lines = []
 for d, dirs, files in os.walk(root):
     dirs[:] = [x for x in dirs if os.path.join(d, x) not in skip]
@@ -1728,17 +1732,51 @@ grep -q "cd $IX/home/Documents/Brain && claude" "$IX/out-default" \
   && ok "e2e: install.sh runs test-hooks.sh once, last, telling it to leave this section out" \
   || no "e2e: install.sh runs test-hooks.sh with this section: $(grep '^test-hooks.sh ' "$IX/calls-default")"
 
+# Obsidian's own list of vaults: it opens on the brain.
+OBS="$IX/home/Library/Application Support/obsidian/obsidian.json"; [ "$(uname -s)" != Linux ] || OBS="$IX/home/.config/obsidian/obsidian.json"
+grep -qF 'install-e2e/home/Documents/Brain"' "$OBS" 2>/dev/null && [ -f "$IX/home/Documents/Brain/.obsidian/workspace.json" ] \
+  && ok "e2e: a new Obsidian opens on the brain, at its first page" || no "e2e: Obsidian does not know the brain: $(cat "$OBS" 2>&1)"
+# gbrain is a stand-in there: it finds nothing.
+grep -q "^⚠ brain-in-a-box installed, but the memory does not answer yet: " "$IX/out-default" && ! grep -q "✅" "$IX/out-default" \
+  && ok "e2e: a memory that does not answer: the end says so, not that all is well" || no "e2e: all is well said over a memory that does not answer"
+
 # What brain-update runs: the same installer, without the apps.
 IXENV=(BIAB_UPDATE=1); ix "$KIT"; rc=$?; IXENV=()
 [ "$rc" = 0 ] && ! ixcalls | grep -qiE '^brew |claude\.ai/install|obsidian' && ! ixout | grep -q "to browse your brain)" \
-  && [ "$(ixtree | grep '^\.claude/')" = "$(grep '^\.claude/' "$IX/tree-default")" ] \
+  && [ "$(ixtree | grep '^\.claude/')" = "$(grep '^\.claude/' "$IX/tree-default")" ] && [ ! -e "$OBS" ] \
   && ok "e2e: an update brings the kit, never an app (Obsidian, Claude Code)" || no "e2e: an update installs apps or not the kit (rc $rc): $(ixcalls | grep -iE 'brew|obsidian|claude' | head -3)"
 
-# A brain that is in ~/Brain, where the hooks look too: linked, never a second and empty one beside it.
-ixhome; mkdir -p "$IX/home/Brain/Profile"; printf 'Mine.\n' > "$IX/home/Brain/Profile/lessons.md"; ixrun "$KIT"; rc=$?
-[ "$rc" = 0 ] && [ "$(readlink "$IX/home/Documents/Brain")" = "$IX/home/Brain" ] && [ "$(ls "$IX/home/Brain" "$IX/home/Brain/Profile" | tr '\n' ' ')" = "$IX/home/Brain: Profile  $IX/home/Brain/Profile: lessons.md " ] \
-  && [ "$(cat "$IX/home/Brain/Profile/lessons.md")" = "Mine." ] && ixout | grep -qF "your brain is in $IX/home/Brain: linked here, nothing copied" \
-  && ok "e2e: a brain in ~/Brain is linked to ~/Documents/Brain, nothing copied into it" || no "e2e: a brain in ~/Brain got a second one (rc $rc): $(ls -la "$IX/home/Documents" "$IX/home/Brain" 2>&1 | head -12)"
+# A brain that is in ~/Brain (its profile's folder named in French too) or in the person's BRAIN_DIR, the "~"
+# left as they wrote it: linked, never a second and empty one beside it.
+bad=""
+for profile in Brain/Profile Brain/Profil "my notes/Profile"; do
+  own="$IX/home/${profile%/*}"
+  ixhome; mkdir -p "$IX/home/$profile"; printf 'Mine.\n' > "$IX/home/$profile/lessons.md"
+  [ "$own" = "$IX/home/Brain" ] || IXENV=("BRAIN_DIR=~/${profile%/*}")
+  ixrun "$KIT"; rc=$?; IXENV=()
+  [ "$rc" = 0 ] && [ "$(readlink "$IX/home/Documents/Brain")" = "$own" ] \
+    && [ "$(cd "$own" && printf '%s ' * */*)" = "${profile##*/} ${profile##*/}/lessons.md " ] \
+    && [ "$(cat "$IX/home/$profile/lessons.md")" = "Mine." ] && ixout | grep -qF "your brain is in $own: linked here, nothing copied" \
+    || bad="$bad [$profile (rc $rc): $(ls -la "$IX/home/Documents" "$own" 2>&1 | head -12)]"
+done
+[ -z "$bad" ] && ok "e2e: a brain in ~/Brain or in BRAIN_DIR is linked to ~/Documents/Brain, nothing copied into it" || no "e2e: a brain that was there got a second one:$bad"
+
+# GBrain is not there yet: the pinned version comes, without those before it (a repository of two stands in
+# for GitHub's). The memory answers this time.
+GB="$IX/gbrain-src"; git init -q "$GB"
+for n in 1 2; do git -C "$GB" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m "v$n"; done
+cp -R "$KIT" "$IX/kit-pin"; printf '{"tag": "v0.0.2", "sha": "%s"}\n' "$(git -C "$GB" rev-parse HEAD)" > "$IX/kit-pin/engine/gbrain-pin.json"
+printf '#!/bin/sh\necho "brain-verify: ok, one page"\n' > "$IX/kit-pin/engine/bin/brain-verify"
+ixhome; rm -rf "$IX/home/DEV"; git config -f "$IX/home/.gitconfig" "url.file://$GB.insteadOf" https://github.com/garrytan/gbrain.git
+ixrun "$IX/kit-pin"; rc=$?
+[ "$rc" = 0 ] && [ "$(git -C "$IX/home/DEV/gbrain" rev-list HEAD)" = "$(git -C "$GB" rev-parse HEAD)" ] && [ "$(ls -A "$IX/home/DEV")" = gbrain ] \
+  && ixout | grep -qF "downloading GBrain v0.0.2: 44 MB, about a minute" \
+  && ok "e2e: GBrain: the pinned version alone, how long it takes said first" || no "e2e: GBrain not downloaded as pinned (rc $rc): $(tail -5 "$IX/out")"
+ixout | grep -qx "✅ brain-in-a-box installed." && ! ixout | grep -q "does not answer yet" \
+  && ok "e2e: a memory that answers: installed, without a reserve" || no "e2e: a memory that answers, and the end does not say it: $(ixout | grep "brain-in-a-box installed")"
+ixhome; rm -rf "$IX/home/DEV"; ixrun "$KIT"; rc=$?
+[ "$rc" != 0 ] && ixout | grep -qE '^✗ could not download GBrain v[0-9.]+: check your connection, then run ./install.sh again$' && [ -z "$(ls -A "$IX/home/DEV")" ] \
+  && ok "e2e: no network for GBrain: the install stops, says why, and leaves nothing half done" || no "e2e: no network for GBrain (rc $rc): $(tail -5 "$IX/out")"
 
 # Claude chosen, on the command line or through the app's variable: the same install, one file
 # and one line more.
@@ -1778,9 +1816,19 @@ cp "$IX/home/.claude/CLAUDE.md" "$IX/ref"; ixrun "$IX/home/.brain-in-a-box/src";
   && ok "e2e: run by the app: hooks added to settings.json and nothing else, an older kit's block left as it is" \
   || no "e2e: run by the app, settings.json or CLAUDE.md is not as it accepts them (rc $rc): $(tail -3 "$IX/out")"
 
-# Refused before anything is installed: Codex (closed on every system), an unknown name, a
-# preferred agent not chosen, an agents.json the kit cannot read. The option wins over the variable.
+# Asked what it does, or which version it is, install.sh installs nothing.
 ixhome; ixtree > "$IX/tree-empty"
+bad=""
+for o in --help -h --version; do
+  ixhome; ixrun "$KIT" "$o"; rc=$?
+  case "$o" in --version) want="brain-in-a-box $(cat "$KIT/VERSION")" ;; *) want="  --harness <list> " ;; esac
+  { [ "$rc" = 0 ] && grep -qF -- "$want" "$IX/out" && ixtree | cmp -s - "$IX/tree-empty" && [ -z "$(ixcalls)" ]; } || bad="$bad $o(rc $rc)"
+done
+[ -z "$bad" ] && ok "e2e: --help and --version answer, and install nothing" || no "e2e: a question to install.sh installs, or has no answer:$bad"
+
+# Refused before anything is installed: Codex (closed on every system), an unknown name, a
+# preferred agent not chosen, an option it does not know or without its value, an agents.json the
+# kit cannot read. The option wins over the variable.
 bad=""
 while IFS='|' read -r envs args want; do
   ixhome; read -r -a IXENV <<< "$envs"; read -r -a a <<< "$args"
@@ -1796,8 +1844,11 @@ BIAB_AGENTS=claude,codex BIAB_PREFERE=codex||Codex is coming soon on this system
 BIAB_AGENTS=claude|--agents codex|Codex is coming soon on this system
 |--agents gemini|--agents takes claude, codex or claude,codex
 |--prefere codex|names an agent that is not chosen
+|--uninstall|--uninstall is not an option of ./install.sh: nothing was installed
+|--agents|--agents needs a value: nothing was installed
+|--harness --with-gstack|--harness needs a value: nothing was installed
 CASES
-[ -z "$bad" ] && ok "e2e: Codex (option or BIAB_AGENTS), an unknown name, a preferred agent not chosen: refused, said, nothing installed" \
+[ -z "$bad" ] && ok "e2e: Codex (option or BIAB_AGENTS), an unknown name or option, a value left out, a preferred agent not chosen: refused, said, nothing installed" \
   || no "e2e: a refused choice went on or changed the home:$bad"
 ixhome; mkdir -p "$IX/home/.brain-in-a-box"; printf '{"agents": ' > "$IX/home/.brain-in-a-box/agents.json"
 ixtree > "$IX/tree-broken"; ixrun "$KIT"; rc=$?
@@ -1965,20 +2016,17 @@ if git -C "$REPO" rev-parse -q --verify origin/master >/dev/null 2>&1 \
     printf '^  ✓ %s( → .*)?$\n' "$(smesc "$n")" >> "$IX/sm-added"
   done
   for n in $added_skills; do printf '^  (installed|up to date) +%s$\n' "$(smesc "$n")" >> "$IX/sm-added"; done
-  # The proof's lines, until master has them.
-  if ! grep -q 'bin/brain-verify' "$MK/install.sh"; then
-    printf '^▶ Proof — the memory answers a question$\n' >> "$IX/sm-added"
-    printf '^  (✓ the memory answers:|⚠ (the search |no page |no vault |gbq )).*$\n' >> "$IX/sm-added"
-    printf '^⚠ But the memory does not answer yet: .*$\n^  [^ ]*/brain-verify ".*"$\n^  Why: .*$\n' >> "$IX/sm-added"
-  fi
   # The night's copies, and the user's Codex seen but not wired, until master says them.
   grep -q 'HOOKS/harness' "$MK/install.sh" || printf '^  ✓ (harness/.*|CLAUDE\\.global\\.template\\.md)$\n' >> "$IX/sm-added"
   grep -q PAS_ENCORE "$MK/engine/hooks/_agents.py" || sed 's/^/^/; s/$/$/' "$IX/codex-seen" >> "$IX/sm-added"
   # What Claude Code may read without asking, until master gives it.
   grep -qs '"reads"' "$MK/engine/claude/wire.py" || printf '^  ✓ Claude Code reads and searches your notes without asking.*$\n' >> "$IX/sm-added"
   smmine(){ if [ -s "$IX/sm-added" ]; then grep -Ev -f "$IX/sm-added" "$1"; else cat "$1"; fi; }
-  # The kits' folders, and mktemp's names (install.sh hands crontab a file of its own).
-  smnorm(){ sed -E -e "s#$MK#<kit>#g" -e "s#$KIT#<kit>#g" -e 's#/tmp\.[A-Za-z0-9]{6,}/#/tmp.<x>/#g' -e 's#\.bak-[0-9]{8}-[0-9]{6}#.bak-<date>#g'; }
+  # The kits' folders, and mktemp's names (install.sh hands crontab a file of its own). Then the end over a
+  # memory that does not answer, and how to open Obsidian: said otherwise, until master says them so.
+  smnorm(){ sed -E -e "s#$MK#<kit>#g" -e "s#$KIT#<kit>#g" -e 's#/tmp\.[A-Za-z0-9]{6,}/#/tmp.<x>/#g' -e 's#\.bak-[0-9]{8}-[0-9]{6}#.bak-<date>#g' \
+    -e '/^✅ brain-in-a-box installed\.$/d' -e 's/^⚠ (But|brain-in-a-box installed, but) the memory/⚠ the memory/' \
+    -e 's/^  open it( →|: your brain is there\. If not:) "Open/  open it: "Open/'; }
   # Until master knows its hooks in a group with a matcher, its run between the two adds them again, and each keeps the file it found.
   smtree(){ if grep -qs shlex "$MK/engine/claude/wire.py"; then cat "$1"; else grep -v '^\.claude/settings\.json\.bak-' "$1"; fi; }
   smrun(){ local name="$1" kit="$2" log="$IX/home/.brain-in-a-box/install.log" from; shift 2
