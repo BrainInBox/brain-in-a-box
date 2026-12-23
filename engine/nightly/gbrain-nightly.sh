@@ -6,7 +6,8 @@
 # Missed (computer off): the next session starts it (gbrain-update-check.py).
 #
 # Steps: stale-lock recovery → self-update GBrain → night check of the vault
-# (controle.py) → commit + push personal vault (vault_backup.py) → sync personal
+# (controle.py), after the brain given to an agent that came since (harness/wire.py)
+# → commit + push personal vault (vault_backup.py) → sync personal
 # (gbrain-sync-vault.py) → [if company vault present: git pull + sync 'company'
 # source] → embed → links between the notes → proof that the search answers (brain-verify).
 
@@ -102,6 +103,12 @@ fi
 # flag (see install.sh — without it every skeleton dir is outside gbrain's
 # entity-dir whitelist and wikilinks are silently dropped: empty graph).
 "$GBRAIN" config set link_resolution.global_basename true >> "$LOG" 2>&1
+
+# An agent installed after the kit gets the brain too, unless the person left it out. Before the
+# night check, which says so in the morning.
+if [ -f "$HERE/harness/wire.py" ]; then
+    python3 -I "$HERE/harness/wire.py" "$HERE" new >> "$LOG" 2>&1
+fi
 
 # 0quater. Night check of the vault: commits the day's notes, fixes what is safe
 # (one commit per fix, each one undoable) and writes Profile/controle.md; the

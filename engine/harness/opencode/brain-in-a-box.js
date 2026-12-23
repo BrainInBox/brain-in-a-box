@@ -1,6 +1,6 @@
-// brain-in-a-box for OpenCode: agent-bridge.py says what a session is told of the brain, and this adds
-// it to the system prompt, the same text at each turn. Nothing for a sub-agent's session. Any error adds
-// nothing: the session goes on as without the plugin.
+// brain-in-a-box for OpenCode, 1 and 2: agent-bridge.py says what a session is told of the brain, and
+// this adds it to the system prompt, the same text at each turn. Nothing for a sub-agent's session. Any
+// error adds nothing: the session goes on as without the plugin.
 import { spawn } from "node:child_process"
 
 const PYTHON = "@PYTHON@"
@@ -28,8 +28,10 @@ function ask(payload) {
   })
 }
 
-function atHome(id, provider) {
-  const url = provider?.options?.baseURL || provider?.api
+// An error in OpenCode 2's "prompt" hook would lose the person's message.
+const quietly = (hook) => async (...args) => { try { await hook(...args) } catch {} }
+
+function atHome(id, url) {
   if (!url) return ON_THIS_COMPUTER.includes(id)
   try {
     const host = new URL(url).hostname
@@ -37,35 +39,75 @@ function atHome(id, provider) {
   } catch { return false }
 }
 
-export const BrainInABox = async ({ directory }) => {
-  let settings = {}
+// What each session of this folder was told.
+function memory(cwd) {
   const sessions = new Map()
-  const children = new Set()
-  const commands = new Set()
   return {
-    config: async (config) => { settings = config || {} },
-    event: async ({ event }) => {
-      const info = event?.properties?.info
-      if (event?.type === "session.created" && info?.parentID) children.add(info.id)
-      if (event?.type === "session.deleted" && info) for (const s of [sessions, children, commands]) s.delete(info.id)
-    },
-    // The session's next message is that command's text, from a file: not what the person typed.
-    "command.execute.before": async (input) => { commands.add(input.sessionID) },
-    "chat.message": async (input, output) => {
-      const id = input.sessionID
-      if (!id || children.has(id)) return
-      const typed = !commands.delete(id)
-      const prompt = (output.parts || []).filter((p) => p.type === "text" && !p.synthetic).map((p) => p.text).join("\n")
+    async message(id, prompt, keep) {
       const known = sessions.get(id)
-      const from = output.message?.model?.providerID || input.model?.providerID
-      // "opencode run": a program may have written the message.
-      const keep = typed && !process.argv.includes("run") && !atHome(from, settings.provider?.[from])
-      const d = await ask({ session_id: id, prompt, cwd: directory, start: !known, keep })
+      const d = await ask({ session_id: id, prompt, cwd, start: !known, keep })
       sessions.set(id, known || d.brain || "")
     },
-    "experimental.chat.system.transform": async (input, output) => {
-      const known = sessions.get(input.sessionID)
-      if (known) output.system.push(known)
-    },
+    text: (id) => sessions.get(id),
+    forget: (id) => sessions.delete(id),
   }
+}
+
+export default {
+  id: "brain-in-a-box",
+
+  async setup(ctx) {   // OpenCode 2
+    const told = memory(ctx.location?.directory)
+    const unread = new Map()   // each session's messages, until the model that answers them is known
+    // "journal": here a message that "opencode run" sends, maybe a program's, looks like one that was typed.
+    const keep = async ({ providerID, id }) => {
+      const model = (await ctx.model.list()).data.find((m) => m.providerID === providerID && m.id === id)
+      return model && !atHome(providerID, model.settings?.baseURL) ? "journal" : false
+    }
+    await ctx.session.hook("prompt", quietly(async ({ sessionID, prompt }) => {
+      if ((await ctx.session.get({ sessionID }))?.parentID) return
+      unread.set(sessionID, [...(unread.get(sessionID) || []), prompt?.text || ""])
+    }))
+    await ctx.session.hook("context", quietly(async ({ sessionID, model, system }) => {
+      const messages = unread.get(sessionID) || []
+      unread.delete(sessionID)
+      for (const text of messages) await told.message(sessionID, text, await keep(model).catch(() => false))
+      const text = told.text(sessionID)
+      if (text) system.push({ type: "text", text })
+    }))
+  },
+
+  async server({ directory }) {   // OpenCode 1
+    const told = memory(directory)
+    const children = new Set()
+    const commands = new Set()
+    let settings = {}
+    return {
+      config: quietly((config) => { settings = config || {} }),
+      event: quietly(({ event }) => {
+        const info = event.properties?.info
+        if (event.type === "session.created" && info?.parentID) children.add(info.id)
+        if (event.type === "session.deleted" && info) {
+          told.forget(info.id)
+          for (const s of [children, commands]) s.delete(info.id)
+        }
+      }),
+      // The session's next message is that command's text, from a file: not what the person typed.
+      "command.execute.before": quietly((input) => { commands.add(input.sessionID) }),
+      "chat.message": quietly(async (input, output) => {
+        if (!input.sessionID || children.has(input.sessionID)) return
+        const typed = !commands.delete(input.sessionID)
+        const said = output.parts.filter((p) => p.type === "text" && !p.synthetic).map((p) => p.text)
+        const from = output.message?.model?.providerID || input.model?.providerID
+        const provider = settings.provider?.[from]
+        // "opencode run": a program may have written the message.
+        const away = !atHome(from, provider?.options?.baseURL || provider?.api)
+        await told.message(input.sessionID, said.join("\n"), typed && away && !process.argv.includes("run"))
+      }),
+      "experimental.chat.system.transform": quietly((input, output) => {
+        const text = told.text(input.sessionID)
+        if (text) output.system.push(text)
+      }),
+    }
+  },
 }

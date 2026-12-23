@@ -79,10 +79,14 @@ Write-Host "the kit's copies this change touches: $($touched -join ', '); adds: 
 $proofLines = @(if (-not (Get-Content -Raw "$T\master\install.ps1").Contains("engine\bin\brain-verify")) {
     '^=== Preuve : la memoire repond ===$', '^\s*\[OK\] la memoire repond : '
 })
+# The user's own Codex, seen and not wired: two lines, until master has them.
+$seenLines = @(if (-not (Get-Content -Raw "$T\master\engine\hooks\_agents.py").Contains("PAS_ENCORE")) {
+    '^=== Ton cerveau dans les autres agents trouves ici ===$', '^\s*\[!\]\s+.*\bCodex\b.* : vu ici, pas branche : le kit ne sait pas encore le faire$'
+})
 $skillLines = @(foreach ($n in $newSkills) { '^\s*(installed|up to date) +' + [regex]::Escape($n) + '\s*$' })
 $addedLines = @(foreach ($n in @($added | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) } | Where-Object { -not $_.StartsWith("_") -and (Test-Path -LiteralPath "$H\.local\bin\$_.cmd") })) {
     '^\s*\[OK\] ' + [regex]::Escape($n) + ' installe \('
-}) + $skillLines + $proofLines
+}) + $skillLines + $proofLines + $seenLines
 # Say puts a blank line before a title. Master backs up every file it replaces and says so ; this change, only
 # those the person had adapted: none here. What brain_search says of its own index is not the installer's, nor
 # whether test.yml's stand-in for Voyage still runs.

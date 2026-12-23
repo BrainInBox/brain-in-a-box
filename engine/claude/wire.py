@@ -18,11 +18,14 @@ two files. The app puts back one where more did, and calls the install failed.
 import json
 import os
 import re
+import shlex
 import sys
 
 ENGINE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ENGINE, "hooks"))
+import _agents  # noqa: E402
 import _files  # noqa: E402
+import _kit  # noqa: E402
 
 H = os.path.expanduser("~")
 SETTINGS = os.path.join(H, ".claude", "settings.json")
@@ -43,17 +46,16 @@ TEXT = {
     "there": ("settings.json: hooks already registered", "hooks UserPromptSubmit/Stop/SessionStart cables"),
     "wired": ("settings.json: hooks registered", "hooks UserPromptSubmit/Stop/SessionStart cables"),
     "backup": (" (previous version: %s)", " (version d'avant : %s)"),
-    "out": ("settings.json: you took out %s, left so (to put back: ./install.sh --agents claude)",
-            "settings.json : tu as retire %s, laisse ainsi (pour remettre : BIAB_AGENTS=claude)"),
+    "out": ("settings.json: you took out %s, left so (to put back: %s)", "settings.json : tu as retire %s, laisse ainsi (pour remettre : %s)"),
+    "elsewhere": ("CLAUDE_CONFIG_DIR is %s: the kit writes in ~/.claude, a Claude Code that uses that other folder does not get the brain",
+                  "CLAUDE_CONFIG_DIR vaut %s : le kit ecrit dans .claude, un Claude Code qui utilise cet autre dossier n'a pas le cerveau"),
     "added": ("appended (your existing content preserved)", "ajoute (ton contenu existant preserve)"),
     "unchanged": ("already present (skip)", "deja present (skip)"),
     "updated": ("the kit's block brought up to date, the rest of the file as it was", "bloc du kit mis a jour, le reste du fichier intact"),
     "kept": ("the kit's block was changed on this machine, kept as is; the new version is in ~/.brain-in-a-box/pending/CLAUDE.md",
              "tu as modifie le bloc du kit, garde tel quel ; la nouvelle version est dans .brain-in-a-box\\pending\\CLAUDE.md"),
-    "removed": ("you took the kit's block out, left so (to put it back: ./install.sh --agents claude)",
-                "tu as retire le bloc du kit, laisse ainsi (pour le remettre : BIAB_AGENTS=claude)"),
-    "stop": ("%s %s. It was left untouched: fix it, then re-run ./install.sh",
-             "%s %s. Laisse tel quel, hooks NON cables : corrige-le puis relance."),
+    "removed": ("you took the kit's block out, left so (to put it back: %s)", "tu as retire le bloc du kit, laisse ainsi (pour le remettre : %s)"),
+    "stop": ("%s %s. It was left untouched: fix it, then run %s", "%s %s. Laisse tel quel, hooks NON cables : corrige-le, puis lance %s"),
     "utf8": ("is not UTF-8 text (line %d)", "n'est pas du texte UTF-8 (ligne %d)"),
     "json": ("is not valid JSON (line %d, column %d: %s)", "n'est pas du JSON valide (ligne %d, colonne %d : %s)"),
     "object": ('is JSON, but not a settings object with a "hooks" object', "n'est pas un objet de reglages avec un objet \"hooks\""),
@@ -88,7 +90,7 @@ def load():
 def ours(hook):
     """The name of the kit's hook this one runs (a path in its command, or in its args), else None."""
     line = " ".join([str(hook.get("command", ""))] + [str(a) for a in hook.get("args") or []])
-    m = OURS.search(line.replace("\\", "/"))
+    m = OURS.search(line.replace("'\"'\"'", "'").replace("\\", "/"))   # an apostrophe as shlex.quote writes it
     return m.group(1) if m else None
 
 
@@ -117,29 +119,38 @@ def settings(had, python):
         path = os.path.join(HOOKS_DIR, name)
         # Windows, exec form: Claude Code starts python.exe itself. The shell form needs Git Bash; without
         # it Claude falls back to PowerShell, which cannot run '"python.exe" "hook.py"'.
-        return {"type": "command", "command": python, "args": [path]} if python else {"type": "command", "command": path}
+        if python:
+            return {"type": "command", "command": python, "args": [path]}
+        return {"type": "command", "command": shlex.quote(path)}   # sh runs it: a space in the home folder
 
     for event, names in HOOKS.items():
         for name in names:
             groups = d.get("hooks", {}).get(event, [])
             mine = [(g, h) for g in groups for h in g.get("hooks", []) if ours(h) == name]
-            if mine and python:   # the shell form of an older install, another Python: one entry, today's Python
-                first, h = mine[0]
-                h.pop("shell", None)
+            seen = []
+            for g, h in mine:
+                if python:   # the shell form of an older install, another Python: today's Python
+                    h.pop("shell", None)
+                elif h.get("command") not in (os.path.join(HOOKS_DIR, name), entry(name)["command"]):
+                    continue   # adapted by the person
                 h.update(entry(name))
-                for g, extra in mine[1:]:
-                    g["hooks"].remove(extra)
-                    if not g["hooks"] and g is not first:
+                if g.get("matcher", "") in seen:   # an older kit, run since, adds its own beside
+                    g["hooks"].remove(h)
+                    if not g["hooks"]:
                         groups.remove(g)
-            elif not mine and name in had:
+                seen.append(g.get("matcher", ""))
+            if not mine and name in had:
                 out.append(name)
             elif not mine:
                 groups = d.setdefault("hooks", {}).setdefault(event, [])
                 group = next((g for g in groups if g.get("matcher", "") == ""), None)
                 if group is None:
-                    group = {"matcher": "", "hooks": []} if python else {"hooks": []}
+                    group = {"matcher": "", "hooks": []}
                     groups.append(group)
                 group.setdefault("hooks", []).append(entry(name))
+        for g in d.get("hooks", {}).get(event, []):
+            if g.get("hooks") and all(ours(h) for h in g["hooks"]):
+                g.setdefault("matcher", "")   # Cursor skips a settings.json where no group has one
     said = [("ok", "there")]
     if json.dumps(d, sort_keys=True) != old:
         bak = _files.keep(SETTINGS, raw) if raw is not None else None
@@ -147,6 +158,10 @@ def settings(had, python):
         said = [("ok", "wired")] + ([("", "backup", bak)] if bak else [])
     _files.record(H, {"%s#%s" % (SETTINGS, n): _files.sha(json.dumps(entry(n), sort_keys=True).encode("utf-8"))
                       for names in HOOKS.values() for n in names})
+    own, orca = os.environ.get("CLAUDE_CONFIG_DIR", ""), os.environ.get("ORCA_CLAUDE_CONFIG_DIR", "")
+    # Orca points it at a folder per account, and copies these hooks there itself.
+    if own and own != orca and os.path.realpath(os.path.expanduser(own)) != os.path.realpath(os.path.dirname(SETTINGS)):
+        said.append(("warn", "elsewhere", own))
     return said + ([("ok", "out", ", ".join(out))] if out else [])
 
 
@@ -167,6 +182,9 @@ def main(argv):
         text = TEXT[key][1 if python else 0]
         return text % args if args else text
 
+    def again(*choice):
+        return _kit.again(os.path.dirname(ENGINE), python, *choice)
+
     try:
         if argv[0] == "before":
             print(",".join(before()))
@@ -174,10 +192,12 @@ def main(argv):
         had = argv[1].split(",") if len(argv) > 1 else []
         said = settings(had, python) if argv[0] == "settings" else block(had)
     except Stop as e:
-        print(("warn " if python else "") + t("stop", SETTINGS, t(*e.args)))
+        print(("warn " if python else "") + t("stop", SETTINGS, t(*e.args), again()))
         return 1
     lines = []
     for how, *what in said:
+        if what[0] in ("out", "removed"):
+            what.append(again("agents", ",".join(_agents.lire(H)[0].agents)))
         if how:
             lines.append("%s %s" % (how, t(*what)))
         else:

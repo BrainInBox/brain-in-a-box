@@ -735,7 +735,7 @@ class Said(unittest.TestCase):
                             ("opencode ses_1 · cwd=/w", mine), ("claude 01a14053 · sdk-cli · cwd=/w", []),
                             ("claude 01a14053 · ? · cwd=/w", []), ("codex 01a14053-0452 · exec · cwd=/w", []),
                             # Nothing there tells a command's text from what they typed.
-                            ("gemini g1 · cwd=/w", []), ("antigravity a1 · cwd=/w", []),
+                            ("gemini g1 · cwd=/w", []), ("antigravity a1 · cwd=/w", []), ("opencode2 ses_1 · cwd=/w", []),
                             ("hermes h1 · telegram · a title", [])):
             with self.subTest(label):
                 self.assertEqual(dr.typed_messages([(label, text)]), kept)
