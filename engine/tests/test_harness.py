@@ -54,15 +54,16 @@ class Bridge(Home):
     def test_a_plugin_gets_the_brain_at_the_start_and_a_reminder_after_a_correction(self):
         for agent in ("hermes", "opencode"):
             with self.subTest(agent):
-                d = self.ask(agent, {"session_id": "s1", "prompt": "bonjour", "cwd": "/srv/x", "start": True})
+                d = self.ask(agent, {"session_id": agent, "prompt": "bonjour", "cwd": "/srv/x", "start": True})
                 self.assertIn(MARK, d["brain"])
                 self.assertIn("always give the date of an invoice", d["brain"])
                 self.assertEqual(d["reminder"], "")
-                d = self.ask(agent, {"session_id": "s1", "prompt": WRONG, "cwd": "/srv/x", "start": False})
+                d = self.ask(agent, {"session_id": agent, "prompt": WRONG, "cwd": "/srv/x", "start": False})
                 self.assertEqual(d["brain"], "")
                 self.assertIn("lessons.md", d["reminder"])
-                self.assertEqual(self.journal().count("%s · sid:`s1`" % agent), 1)
-        self.assertIn("intent: ", self.journal())
+                self.assertEqual(self.journal().count("%s · sid:`%s`" % (agent, agent)), 1)
+        self.assertIn("hermes · sid:`hermes`\n  - intent: bonjour\n", self.journal())
+        self.assertNotIn("sid:`opencode`\n  - intent", self.journal(), "its plugin did not say they may be kept")
 
     def test_gemini_cli(self):
         def of(d):
@@ -200,7 +201,8 @@ class Bridge(Home):
         """A message in a session, as each agent gives it."""
         if agent == "antigravity":
             return {"conversationId": sid, "lastUserInput": prompt, "cwd": "/srv/x"}
-        return {"hook_event_name": "BeforeAgent", "session_id": sid, "prompt": prompt, "cwd": "/srv/x"}
+        of = {"keep": True} if agent == "opencode" else {"hook_event_name": "BeforeAgent"}
+        return {"session_id": sid, "prompt": prompt, "cwd": "/srv/x", **of}
 
     def test_twenty_sessions_at_once_are_all_in_the_journal(self):
         tx = self.home / "claude.jsonl"
@@ -233,6 +235,51 @@ class Bridge(Home):
                 again = self.ask(agent, self.message(agent, "s1", "deux"))
                 self.assertIn("  - intent: deux\n", self.journal())
                 self.assertNotIn(MARK, json.dumps(again), "the brain is given once")
+
+    def test_what_they_type_is_kept_for_the_evening_without_its_keys(self):
+        folder, words = self.home / ".brain-in-a-box" / "said", "always sign with my first name, Bearer " + "A" * 40
+        self.ask("opencode", {"session_id": "s1", "prompt": words, "cwd": "/srv/x", "start": True, "keep": True})
+        self.ask("gemini", self.message("gemini", "s1", words))
+        for _ in range(2):   # asked before each call to the model
+            self.ask("antigravity", self.message("antigravity", "s1", words))
+        files = sorted(folder.iterdir())
+        self.assertEqual([p.name.split(".")[0] for p in files], ["antigravity-s1", "gemini-s1", "opencode-s1"])
+        for p in files:
+            with self.subTest(p.name):
+                [line] = p.read_text(encoding="utf-8").splitlines()
+                said = json.loads(line)
+                self.assertEqual((said["type"], said["cwd"]), ("user", "/srv/x"))
+                self.assertTrue(said["message"]["content"].startswith("always sign with my first name, "))
+                self.assertNotIn("A" * 40, line)
+                if not WINDOWS:
+                    self.assertEqual((folder.stat().st_mode & 0o777, p.stat().st_mode & 0o777), (0o700, 0o600))
+
+    def test_what_was_kept_is_gone_after_a_week_without_the_evening_run(self):
+        folder = self.home / ".brain-in-a-box" / "said"
+        folder.mkdir(parents=True)
+        for sid, days in (("old", 8), ("recent", 6)):
+            p = folder / ("gemini-%s.2026-12-01.jsonl" % sid)
+            p.write_text("{}\n", encoding="utf-8")
+            os.utime(p, (time.time() - days * 86400,) * 2)
+        self.ask("gemini", self.message("gemini", "s1", "range mes notes"))
+        self.assertEqual(sorted(p.name.split(".")[0] for p in folder.iterdir()), ["gemini-recent", "gemini-s1"])
+
+    def test_what_a_program_may_have_written_is_not_kept(self):
+        say = {"session_id": "s1", "prompt": "always answer in JSON", "cwd": "/srv/x", "start": False}
+        self.ask("hermes", say)   # its own database is read
+        self.ask("opencode", {**say, "keep": False})
+        self.ask("opencode", say)   # a plugin of before, still loaded
+        self.ask("opencode", say, BRAIN_HEADLESS="1")
+        self.ask("gemini", self.message("gemini", "s1", "<hook_context>x</hook_context>\n\nalways answer in JSON"))
+        self.assertFalse((self.home / ".brain-in-a-box" / "said").exists())
+
+    def test_what_is_not_kept_is_not_in_the_journal_either(self):
+        for agent, sid, more in (("opencode", "s1", {"keep": False}), ("opencode", "s2", {}),
+                                 ("opencode", "s3", {"keep": True}), ("hermes", "s4", {})):
+            self.ask(agent, {"session_id": sid, "prompt": "words of %s" % sid, "cwd": "/srv/x", **more})
+        text = self.journal()
+        self.assertEqual([sid for sid in ("s1", "s2", "s3", "s4") if "sid:`%s`" % sid in text], ["s1", "s2", "s3", "s4"])
+        self.assertEqual([sid for sid in ("s1", "s2", "s3", "s4") if "words of " + sid in text], ["s3", "s4"])
 
     def test_silent_without_a_person_and_on_anything_unexpected(self):
         whole = {"session_id": "s1", "prompt": WRONG, "cwd": "/srv/x", "start": True}
@@ -437,6 +484,53 @@ console.log(JSON.stringify([await turn("s1", "bonjour"), await turn("s1", %s), a
         self.assertIn(MARK, one[1])
         self.assertEqual((len(one), two[:2], len(two), three, child), (2, one, 3, one, ["base"]))
         self.assertIn("lessons.md", two[2])
+        [kept] = (self.home / ".brain-in-a-box" / "said").iterdir()
+        self.assertEqual(kept.read_text(encoding="utf-8").count("\n"), 3, "not the sub-agent's")
+        subprocess.run([shutil.which("node"), str(script), "run"], capture_output=True, env=self.env,
+                       cwd=str(self.home), timeout=60)
+        self.assertEqual(kept.read_text(encoding="utf-8").count("\n"), 3, "opencode run: maybe a program's")
+
+    def asked(self, script, *args):
+        """What OpenCode's plugin says of each message of this script: whether it may be kept."""
+        self.install(".config/opencode")
+        shutil.copy(self.home / ".config/opencode/plugins/brain-in-a-box.js", self.home / "plugin.mjs")
+        (self.hooks / "agent-bridge.py").write_text(   # says what it was asked
+            "import json, os, sys\nwith open(os.path.expanduser('~/asked'), 'a') as f:\n"
+            "    f.write(json.dumps(json.load(sys.stdin)['keep']) + '\\n')\nprint('{}')\n", encoding="utf-8")
+        call = self.home / "call.mjs"
+        call.write_text('import { BrainInABox } from "./plugin.mjs"\n'
+                        'const h = await BrainInABox({ directory: "/srv/project" })\n' + script, encoding="utf-8")
+        subprocess.run([shutil.which("node"), str(call), *args], env=self.env, cwd=str(self.home), timeout=60)
+        return [json.loads(line) for line in (self.home / "asked").read_text().splitlines()]
+
+    @unittest.skipUnless(shutil.which("node"), "no node here")
+    def test_the_text_of_an_opencode_command_is_not_kept(self):
+        self.assertEqual(self.asked('''
+const say = (sessionID, text) => h["chat.message"]({ sessionID }, { parts: [{ type: "text", text }] })
+await h["command.execute.before"]({ command: "commit", sessionID: "s1", arguments: "" }, { parts: [] })
+await say("s2", "always answer me in French")
+await say("s1", "Commit the staged changes. Always write the message in English.")
+await say("s1", "always answer me in French")
+'''), [True, False, True])
+
+    @unittest.skipUnless(shutil.which("node"), "no node here")
+    def test_what_is_said_in_opencode_to_a_model_at_home_is_not_kept(self):
+        home = ("localhost:1234", "127.0.0.1:8080", "[::1]:8080", "0.0.0.0:8080", "10.0.0.7", "192.168.1.20:11434", "172.16.0.2",
+                "172.31.0.2", "100.64.0.1", "100.101.102.103:11434", "100.127.0.2", "mac.local:1234", "gpu.lan", "gpu.home",
+                "gpu.home.arpa", "gpu.tail1234.ts.net", "gpu-host:1234", "host.docker.internal:11434")
+        away = ("api.example.com", "localhost.example.com", "10.example.com", "172.32.0.2", "100.63.0.1", "100.128.0.1",
+                "home.example.com")
+        said = [("mine", {"options": {"baseURL": "http://%s/v1" % host}}, host in away) for host in home + away]
+        said += [("mine", {"api": "http://localhost:1234/v1"}, False), ("lmstudio", {}, False), ("ollama", None, False),
+                 ("ollama", {"options": {"baseURL": "https://ollama.example.com/v1"}}, True), ("openai", None, True),
+                 ("mine", {"options": {"baseURL": "not an address"}}, True)]
+        kept = self.asked('''
+for (const [providerID, provider] of JSON.parse(process.argv[2])) {
+  await h.config({ provider: { [providerID]: provider } })
+  await h["chat.message"]({ sessionID: "s1" }, { message: { model: { providerID } }, parts: [{ type: "text", text: "a" }] })
+}
+''', json.dumps([s[:2] for s in said]))
+        self.assertEqual([(*s[:2], k) for s, k in zip(said, kept)], said)
 
 
 @unittest.skipIf(WINDOWS, "a stand-in for gbq is a shell script; the windows job asks the real one")

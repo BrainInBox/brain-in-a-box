@@ -842,6 +842,12 @@ class Lessons(unittest.TestCase):
                      "نوشته\u200cها را کوتاه کن", "أجب بالعربية\u200f.", "תמיד בעברית\u200e.", "शक्\u200dति"):
             self.assertFalse(held_back("- **[x]** -> rule: %s (when: always)" % text, "2026-10-01"), text)
 
+    def test_a_sentence_the_evening_quoted_is_never_set_aside_as_a_pasted_text(self):
+        said, ctx = "ne touche plus jamais à node_modules/ sans me le dire", rules.Context(date(2026, 10, 14))
+        for line, found in (("- " + said, 1), ('- "%s"' % said, 0), ('- ~~"%s"~~' % said, 0)):
+            note = rules.Note("Profile/lessons.md", "/l", ("# Lessons\n\n## 2026-10-12\n%s\n" % line).encode(), 0)
+            self.assertEqual(len(rules.detect_m2(note, ctx)), found, line)
+
     def test_two_lessons_are_the_same_only_if_their_words_are(self):
         first = "- **[deploy]** -> rule: run the tests before every push (when: a push to main)"
         self.assertTrue(rules.same_words(first, "- **[push]** -> rule: before every push, run all the tests"))
@@ -873,6 +879,23 @@ class SecretShapes(unittest.TestCase):
 
     def test_redact_unchanged(self):
         self.assertEqual(_redact.redact("password: hunter2-ci-x")[0], "password: [REDACTED]")
+
+    def test_a_long_key_or_name_is_masked_whole(self):
+        value = "Corail" + "7" + "Lisbonne"
+        jwt = ".".join(("ey" + "J" + "a" * 12, "b" * 12, "c-d_" * 4))
+        discord = ".".join(("M" + "T" + "a" * 25 + "1", "b" * 6, "c" * 27))   # its only digit comes last
+        name = "KEY_" * 60 + "TOKEN="
+        for before, key in (("", jwt), ("a-b_-", jwt), ("", discord), ("", "tv" + "ly-" + "dev-" + "aB3-dE5" * 8),
+                            (name, value)):
+            with self.subTest(before + key):
+                self.assertEqual(_redact.redact("x %s%s y" % (before, key))[0], "x %s[REDACTED] y" % before)
+
+    def test_a_long_text_is_masked_in_the_time_its_length_asks(self):
+        for piece, end in (("MT-", ""), ("tvly-", "_"), ("eyJ-", "")):
+            with self.subTest(piece):
+                start = time.perf_counter()
+                _redact.redact(piece * (100_000 // len(piece)) + end)
+                self.assertLess(time.perf_counter() - start, 3)
 
     # Calibrated on a real vault (2026-10-14): 55 of the 59 values masked there were
     # names, references or code, and three real secrets were missed.
@@ -1699,6 +1722,36 @@ class SessionStart(unittest.TestCase):
         for broken in ('{"failing_since": "20', "[]", {"failing_since": 3}, {"failing_since": "yesterday"}):
             self.assertEqual(morning(broken), "Tes dernières notes ne sont pas toutes sauvegardées. Dis-moi “répare la "
                                               "sauvegarde”.", broken)
+
+    def test_what_the_evening_kept_of_their_words_is_told_once(self):
+        today, yesterday, before, old = ((date.today() - timedelta(n)).isoformat() for n in (0, 1, 3, 9))
+        lessons_md = os.path.join(self.vault('## %s\n- "only show me the lines you changed."\n- **mail** -> rule: sign '
+                                             '"Ana"\n\n## %s\n- "said this morning"\n' % (yesterday, today)),
+                                  "Profile", "lessons.md")
+        self.etat(secrets_a_changer=1)
+        out = self.hook()
+        night, kept, brain = out["hookSpecificOutput"]["additionalContext"].split("\n\n", 2)
+        self.assertTrue(night.startswith("Check of this person's brain. "))
+        self.assertIn('\n- [%s] "only show me the lines you changed."\nStart your first answer by telling them so in '
+                      'one sentence, in their language' % yesterday, kept)
+        for other in ("Ana", "said this morning"):
+            self.assertNotIn(other, kept)
+        self.assertTrue(brain.startswith("Brain: "))
+        self.assertEqual(out["systemMessage"], self.line(out) + ' · lessons.md + "only show me the lines you changed."')
+        out = self.hook()
+        self.assertTrue(out["hookSpecificOutput"]["additionalContext"].startswith("Brain: "), "once")
+        self.assertNotIn("systemMessage", out)
+        os.unlink(os.path.join(self.state, "shown.json"))
+        self.etat()
+        long = "never “paste” " + "the whole file, " * 16 + "again"
+        with open(lessons_md, "w", encoding="utf-8") as f:
+            f.write('## %s\n- "too old"\n\n## %s\n- "%s"\n- "réponds en français"\n\n## %s\n- "c"\n- "d"\n'
+                    % (old, before, long, yesterday))
+        out = self.hook()
+        kept = out["hookSpecificOutput"]["additionalContext"].split("\n\n")[0]
+        self.assertIn('now on:\n- [%s] "%s"\n- [%s] "réponds en français"\n- and 2 more in that file\nStart your first '
+                      'answer' % (before, long, before), kept)
+        self.assertEqual(out["systemMessage"], 'lessons.md + "%s" · "réponds en français" · +2' % long)
 
     def test_a_brain_whose_profile_folder_is_profil(self):
         vault = self.vault("## 2026-10-01\n- **one** -> rule: x\n", soul="français")

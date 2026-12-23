@@ -9,11 +9,14 @@ What a session gets, from the same scripts as Claude Code's:
   latest notes, how to search them and what to write down (controle-sessionstart.py), and the night's work,
   when it was missed (gbrain-update-check.py);
 - on a message that corrects the agent, the reminder to write the rule down (correction-detector.py).
-What the brain gets: one block per session in the day's journal (its first message, its folder).
+What the brain gets: one block per session in the day's journal (its first message, its folder), and, from
+OpenCode, Gemini CLI and Antigravity, the person's messages, kept a week for the evening's reflection. Gemini
+CLI and Antigravity send a command's text as if it had been typed: theirs are for the journal only.
 
 Hermes and OpenCode are called by the kit's own plugins (engine/harness/), with
-{"session_id", "prompt", "cwd", "start"}, and get {"brain", "reminder"}. Gemini CLI and Antigravity
-call it themselves (wired by engine/harness/wire.py) and get the answer their documentation asks for.
+{"session_id", "prompt", "cwd", "start"}, and get {"brain", "reminder"}. OpenCode's adds "keep": whether
+this message may be kept, in the journal too. Gemini CLI and Antigravity call it themselves (wired by
+engine/harness/wire.py) and get the answer their documentation asks for.
 
 Never blocks an agent: any error is silence, exit code 0. Nothing in a run without a person
 (BRAIN_HEADLESS=1, claude -p) nor for a sub-agent.
@@ -36,7 +39,8 @@ SID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 HOOK_TIMEOUT = 6
 # Hermes writes a longer answer to a file and shows the agent its beginning only.
 TOTAL_MAX = 9_900
-SEEN_DAYS = 30
+SEEN_DAYS, KEPT_DAYS = 30, 7
+KEPT_MAX = 4_000   # characters of a message: a longer one is a paste
 
 
 def load(name):
@@ -77,6 +81,17 @@ def session_file(name, sid):
     return os.path.join(os.path.expanduser("~"), ".brain-in-a-box", "sessions", "%s-%s" % (name, sid))
 
 
+def forget(d, days):
+    """Erases the files of this folder of ours that nothing touched for so many days."""
+    limit = time.time() - days * 86400
+    for e in os.scandir(d):
+        try:
+            if e.is_file(follow_symlinks=False) and e.stat(follow_symlinks=False).st_mtime < limit:
+                os.unlink(e.path)
+        except OSError:
+            pass   # another session erased it first
+
+
 def seen(name, sid, mark=""):
     """(first time for this session, first time for this mark in it). One small file per session, no
     text in it: a hash of the mark."""
@@ -89,10 +104,7 @@ def seen(name, sid, mark=""):
             old = f.read()
     except FileNotFoundError:
         old = None
-        limit = time.time() - SEEN_DAYS * 86400
-        for e in os.scandir(d):
-            if e.is_file(follow_symlinks=False) and e.stat(follow_symlinks=False).st_mtime < limit:
-                os.unlink(e.path)
+        forget(d, SEEN_DAYS)
     if old != new:
         fd, tmp = tempfile.mkstemp(dir=d, prefix=".")
         with os.fdopen(fd, "w", encoding="ascii") as f:
@@ -120,14 +132,36 @@ def journal(agent, sid, prompt, cwd):
         recap.upsert_session(Path(vault) / "Journal" / (time.strftime("%Y-%m-%d") + ".md"), sid, "\n".join(lines), agent)
 
 
-def noted(agent, sid, prompt, cwd):
+def noted(agent, sid, prompt, cwd, said=True):
     """The session in the journal, once: marked when it is written, so the next message tries again after a
-    failure, which never costs the session its context."""
+    failure, which never costs the session its context. said: with the first words of this message."""
     name = "journal-" + agent
     try:
         if prompt and SID.fullmatch(sid) and not os.path.exists(session_file(name, sid)):
-            journal(agent, sid, prompt, cwd)
+            journal(agent, sid, prompt if said else "", cwd)
             seen(name, sid)
+    except Exception:
+        pass
+
+
+def kept(agent, sid, prompt, cwd):
+    """This message of the person's, for the evening's reflection (daily-reflection.py), which cannot read these
+    agents' own files: outside the vault, keys masked, for the person's eyes only, in the form of Claude Code's
+    transcripts. A week at most, with or without that reflection: a new file erases the old ones."""
+    try:
+        if not prompt.strip() or not SID.fullmatch(sid):
+            return
+        from _redact import redact
+        d = os.path.join(os.path.expanduser("~"), ".brain-in-a-box", "said")
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        line = json.dumps({"type": "user", "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "cwd": cwd,
+                           "message": {"content": redact(prompt)[0][:KEPT_MAX]}})
+        p = os.path.join(d, "%s-%s.%s.jsonl" % (agent, sid, time.strftime("%Y-%m-%d")))
+        if not os.path.exists(p):
+            forget(d, KEPT_DAYS)
+        fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(line.encode() + b"\n")
     except Exception:
         pass
 
@@ -152,7 +186,10 @@ def plugin(agent, d):
     sid, prompt, cwd = text_of(d, "session_id"), text_of(d, "prompt"), text_of(d, "cwd")
     b = brain(cwd) if d.get("start") is True else ""
     r = reminder(prompt, cwd)
-    noted(agent, sid, prompt, cwd)
+    keep = agent == "opencode" and d.get("keep") is True   # Hermes's own database is read
+    noted(agent, sid, prompt, cwd, said=keep or agent == "hermes")
+    if keep:
+        kept(agent, sid, prompt, cwd)
     return {"brain": b, "reminder": r if len(b) + len(r) + 2 <= TOTAL_MAX else ""}
 
 
@@ -163,9 +200,12 @@ def gemini(agent, d):
         text = brain(cwd, d["source"]) if d.get("source") in ("startup", "clear") else ""
     elif event == "BeforeAgent":
         # Without a terminal (gemini -p), what SessionStart added comes back in front of the message.
-        prompt = HOOK_CONTEXT.sub("", text_of(d, "prompt"))
+        sid, sent = text_of(d, "session_id"), text_of(d, "prompt")
+        prompt = HOOK_CONTEXT.sub("", sent)
         text = reminder(prompt, cwd)
-        noted(agent, text_of(d, "session_id"), prompt, cwd)
+        noted(agent, sid, prompt, cwd)
+        if prompt == sent:   # typed in a terminal
+            kept(agent, sid, prompt, cwd)
     else:
         text = ""
     return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}} if text else {}
@@ -180,6 +220,8 @@ def antigravity(agent, d):
     start, message = seen(agent, sid, prompt)
     text = joined(brain(cwd) if start else "", reminder(prompt, cwd) if message else "")
     noted(agent, sid, prompt, cwd)
+    if message:
+        kept(agent, sid, prompt, cwd)
     return {"injectSteps": [{"systemMessage": {"systemMessage": text}}]} if text else {}
 
 

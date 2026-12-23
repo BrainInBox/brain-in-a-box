@@ -391,7 +391,7 @@ def the_reflection_and_the_review_ask_codex_through_the_choice():
     dr.configure(logs=os.path.join(B.root, "logs"))
     chosen = (_agents.Choix(("codex",), "codex", B.home), "ok")
     day = {"what_i_did": ["Shipped the login page"], "key_decisions": [], "projects": ["app"], "todo": [],
-           "memory": ["Login page shipped"], "suspect": False}
+           "memory": ["Login page shipped"], "said": [], "suspect": False}
     review = {"suspect": False, "constats": [], "lecons": []}
     saved = B.mock.answer
     try:
@@ -478,7 +478,8 @@ def a_real_codex_session_is_read():
           "the global AGENTS.md: marked as Codex's, its text as Codex's: %s" % marks)
     B.mock.reset([reply])
     B.raw_exec(work, (dr.SENTINEL + "\nSELF-RUN-MARKER").encode("utf-8"), home=home, ephemeral=False)
-    found, packed = dr.codex_sessions(time.strftime("%Y-%m-%d"), home)
+    # From 23:00 on, what is said is the next day's.
+    found, packed = dr.codex_sessions(time.strftime("%Y-%m-%d", time.localtime(time.time() + 3600)), home)
     labels = [label for label, _, _ in found]
     check(labels == ["codex %s · exec · cwd=%s" % (thread, s.cwd)],
           "the reflection reads it, says it was a codex exec, the kit's own left out: %s" % labels)

@@ -511,24 +511,24 @@ def _render_lesson(les):
 
 
 def lesson_candidates(note, skip_spans, seen, fingerprint):
-    """Lessons not classified yet, oldest first, and the keys of those that must
+    """Lessons not classified yet, oldest first, then the older ones that share the
+    words of one of them, to be compared with it, and the keys of those that must
     never be sent (they speak to an AI). Entries another fix moves tonight are
     left for that fix."""
     lines = note.lines
     _, entries = rules.lessons_structure(note)
-    out, left_out = [], []
+    out, known, left_out = [], [], []
     for s, e, day in sorted(entries, key=lambda x: (x[2], x[0])):
         if any(a <= s < b for a, b in skip_spans):
             continue
         raw = "\n".join(lines[s:e])
         key = fingerprint(raw)
-        if key in seen:
-            continue
         if rules.has_marker(raw):
-            left_out.append(key)
+            if key not in seen:
+                left_out.append(key)
             continue
-        out.append(Lesson(s, e, day, raw, key))
-    return out, left_out
+        (known if key in seen else out).append(Lesson(s, e, day, raw, key))
+    return out + [o for o in known if any(rules.same_words(o.raw, n.raw) for n in out)], left_out
 
 
 def build_dossier(notes, profile, today, anchors=None, note_date=None, known=(), lessons=(), lessons_left_out=()):

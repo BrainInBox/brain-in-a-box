@@ -101,7 +101,8 @@ emit(result)
 '''
 REFLEXION = {"what_i_did": ["Préparé la tournée de jeudi, commande `rm -rf ~/tournee-tmp` notée <% tp.date.now() %>"],
              "key_decisions": ["Le meunier actuel reste jusqu'en janvier"], "projects": ["Boulangerie : tournée"],
-             "todo": ["Appeler le meunier lundi"], "memory": ["Tournée de jeudi prête"], "suspect": True}
+             "todo": ["Appeler le meunier lundi"], "memory": ["Tournée de jeudi prête"], "said": [],
+             "suspect": True}
 
 
 def constat(pair, kind):

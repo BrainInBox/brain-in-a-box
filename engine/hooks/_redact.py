@@ -22,7 +22,9 @@ MASK = "[REDACTED]"
 _ANY_PEM = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)", re.S)
 # Too often something else for a note to be edited: hidden by redact() only.
 _WIDER = [
-    (re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"), MASK),
+    # Read once, from the start of the word that holds it: a long text takes a time in proportion to its length.
+    (re.compile(r"(?<![\w-])(?=[\w-]+(?:\.[\w-]{10,}){2})([\w-]*?)\beyJ[\w-]{10,}(?:\.[\w-]{10,}){2}", re.A),
+     r"\1" + MASK),
     # Raw 32-byte keys (EVM / Solana-style private keys). Also hides sha256
     # digests, an acceptable loss in a journal.
     (re.compile(r"\b(?:0x)?[0-9a-fA-F]{64}\b"), MASK),
@@ -69,13 +71,14 @@ SECRET_PATTERNS = [
     ("service", re.compile(
         r"\b(?P<v>phx_[A-Za-z0-9]{30,}|npg_[A-Za-z0-9]{12,}|glpat-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{30,}|"
         r"gsk_[A-Za-z0-9]{40,}|xai-[A-Za-z0-9]{40,}|SG\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}|dop_v1_[a-f0-9]{60,}|"
-        r"ntn_[A-Za-z0-9]{40,}|lin_api_[A-Za-z0-9]{30,}|tvly-[A-Za-z0-9-]{30,}|whsec_[A-Za-z0-9+/=]{24,}|"
+        r"ntn_[A-Za-z0-9]{40,}|lin_api_[A-Za-z0-9]{30,}|tvly-[A-Za-z0-9-]{30,200}|whsec_[A-Za-z0-9+/=]{24,}|"
         r"pa-[A-Za-z0-9_]{40,}|npm_[A-Za-z0-9]{36}|pypi-AgE[A-Za-z0-9_-]{50,}|dckr_(?:pat|oat)_[A-Za-z0-9_-]{20,}|"
         r"fc-[a-f0-9]{32}|pplx-[A-Za-z0-9]{40,}|r8_[A-Za-z0-9]{30,}|GOCSPX-[A-Za-z0-9_-]{20,}|sbp_[a-f0-9]{40}|"
         r"sb_secret_[A-Za-z0-9_-]{20,}|key-[a-f0-9]{32}|AGE-SECRET-KEY-1[A-Z0-9]{50,}|"
         # Shapes an identifier could have too: a digit tells them apart.
         r"re_(?=\w*\d)[A-Za-z0-9]{6,}_[A-Za-z0-9]{16,}|"
-        r"[MNO][TDjz](?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{22,26}\.[A-Za-z0-9_-]{6,7}\.[A-Za-z0-9_-]{27,45})(?![A-Za-z0-9_-])")),
+        r"[MNO][TDjz](?=[A-Za-z_-]{0,25}\d)[A-Za-z0-9_-]{22,26}\.[A-Za-z0-9_-]{6,7}\.[A-Za-z0-9_-]{27,45})"
+        r"(?![A-Za-z0-9_-])")),
     # The keyword alone or inside a name (TOKEN_KEY, DB_PASSWORD, JWT_SECRET).
     ("mot_de_passe", re.compile(
         r"(?<![A-Za-z0-9_])(?:[A-Za-z0-9]+_)*(?P<k>password|passwd|pwd|passphrase|mot de passe|mdp|secret|token|"

@@ -811,6 +811,8 @@ def make_m1(note, targets, ctx, aid, limit=None):
 
 LESSONS_MAX = 150 * 1024
 LESSONS_TARGET = 120 * 1024
+# As daily-reflection.py writes a sentence the person typed; struck through, they took it back.
+QUOTED = re.compile(r'[-*+] (?:~~)?".+"(?:~~)?')
 
 
 def lessons_path(ctx):
@@ -862,8 +864,9 @@ def same_words(a, b):
 
 
 def detect_m2(note, ctx):
-    """Exact duplicates (all but the latest), relayed text a day old or more, and
-    when the file stays over 150 KB, whole day sections older than 30 days."""
+    """Exact duplicates (all but the latest), relayed text a day old or more (never a
+    sentence the evening's reflection quoted: they typed it), and when the file stays
+    over 150 KB, whole day sections older than 30 days."""
     if note.rel != lessons_path(ctx) or note.newline is None:
         return []
     lines = note.lines
@@ -879,8 +882,9 @@ def detect_m2(note, ctx):
             gone.add(s)
     yesterday = ctx.today - timedelta(days=1)
     for s, e, d in entries:
-        if s not in gone and d <= yesterday and is_relayed("\n".join(lines[s:e])):
-            found.append(Target("b:" + _norm_lesson("\n".join(lines[s:e])), ("relaye", s, e, d)))
+        text = "\n".join(lines[s:e])
+        if s not in gone and d <= yesterday and is_relayed(text) and not QUOTED.fullmatch(text):
+            found.append(Target("b:" + _norm_lesson(text), ("relaye", s, e, d)))
             gone.add(s)
     size = len(note.text.encode("utf-8")) - sum(len(("\n".join(lines[t.data[1]:t.data[2]]) + "\n").encode("utf-8"))
                                                  for t in found)

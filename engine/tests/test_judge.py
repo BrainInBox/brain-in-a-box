@@ -946,6 +946,45 @@ class GoodNight(Night):
         self.assertNotIn("controle:C1", read(self.vault, "Projects/agent.md"))
 
 
+class NewLesson(Night):
+    def test_a_new_lesson_is_compared_with_the_older_ones_that_share_its_words(self):
+        today = date.today()
+        old = ("# Lessons\n\n## %s\n- **[mails]** -> règle : signer avec le prénom seulement (quand : à un client)\n"
+               "- est-ce que le bouton bleu marche aussi sur mobile ?\n"
+               "- **[tests]** -> règle : lancer la suite avant chaque envoi\n" % (today - timedelta(days=40)))
+        new = ('\n## %s\n- "toujours signer les mails avec le prénom seulement"\n'
+               '- "le bouton bleu marche aussi sur mobile"\n' % (today - timedelta(days=1)))
+        write(self.vault, "Profile/lessons.md", old)
+        age_files(self.vault)
+        self.night()
+        self.assertEqual(self.records()[0]["stdin"].count("<lecon id="), 3)
+        write(self.vault, "Profile/lessons.md", old + new)
+        age_files(self.vault)
+        self.night({"suspect": False, "constats": [], "lecons": [
+            {"id": "@L:à un client", "verdict": "doublon", "doublon_de": "@L:toujours signer", "confiance": "haute"},
+            {"id": "@L:est-ce que", "verdict": "bruit", "doublon_de": "aucun", "confiance": "haute"}]})
+        sent = self.records()[1]
+        self.assertEqual((sent["missing"], sent["stdin"].count("<lecon id=")), ([], 4), "not the one about the tests")
+        text = read(self.vault, "Profile/lessons.md")
+        self.assertNotIn("à un client", text, "said again since: the older one is set aside")
+        self.assertIn("à un client", read(self.vault, "Profile/Archive/lessons-ecartees.md"))
+        self.assertIn(new, text)
+        self.assertIn("est-ce que le bouton bleu", text, "an earlier review kept it")
+
+    def test_what_the_evening_quoted_is_never_noise(self):
+        said = '- "le bouton bleu en haut, plus jamais en bas"\n'
+        write(self.vault, "Profile/lessons.md", "# Lessons\n\n## %s\n%s- est-ce que le bouton rouge marche ?\n"
+              % (date.today() - timedelta(days=9), said))
+        age_files(self.vault)
+        self.night({"suspect": False, "constats": [], "lecons": [
+            {"id": "@L:bouton bleu", "verdict": "bruit", "doublon_de": "aucun", "confiance": "haute"},
+            {"id": "@L:bouton rouge", "verdict": "bruit", "doublon_de": "aucun", "confiance": "haute"}]})
+        self.assertEqual(self.records()[0]["missing"], [])
+        text = read(self.vault, "Profile/lessons.md")
+        self.assertIn(said, text)
+        self.assertNotIn("bouton rouge", text)
+
+
 class ReportOnlyNights(Night):
     def test_older_side_as_current_is_only_reported(self):
         base = self.head()

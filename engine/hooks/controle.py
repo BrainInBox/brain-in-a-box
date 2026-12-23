@@ -997,12 +997,16 @@ class Run:
         self.judge_point(f)
 
     def plan_lessons(self, verdicts):
-        rel = rules.lessons_path(self.ctx)
+        rel, classified = rules.lessons_path(self.ctx), self.state.load("lecons-vues.json", {})
         for v in verdicts:
             if v.confidence != "haute":
                 continue
             text = rules._norm_lesson(v.lesson.raw)
             if v.verdict == "bruit":
+                if v.lesson.key in classified:
+                    continue  # an older one, sent to be compared: an earlier review kept it
+                if rules.QUOTED.fullmatch(v.lesson.raw):
+                    continue  # the evening's reflection quoted it: the person typed it, and was told
                 if (self.today - v.lesson.day).days < 7:
                     self.lessons_kept_open.add(v.lesson.key)
                     continue

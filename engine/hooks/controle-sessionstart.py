@@ -34,6 +34,9 @@ out first; the rules that do not fit are counted). A line that is no correction 
 SEARCH for the agents of the bridge), and what to write down, and where (WRITE_DOWN). Again after /clear and a
 compaction, which lose them; not in a resumed session, which has them.
 
+Between the night's line and the brain, once: what the evening's reflection kept of the person's own words since
+the last time (kept_part). The agent tells them, in their language, and they can say no.
+
 Silent in a headless run (claude -p), and a part that fails says nothing. With --agent codex
 (Codex's hooks.json), only in a session _agents.codex_hook() lets through; Codex takes the
 same answer (its schema: additionalContext, systemMessage).
@@ -43,7 +46,7 @@ import os
 import re
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 CHECK_DEAD_H = 48
 UPDATE_DEAD_H = 72
@@ -83,6 +86,13 @@ WRITE_DOWN = ("When the person corrects you, states a lasting preference or make
 SEARCH = ("This is their memory: before you guess, or ask them again, search it with %s query \"<question>\" followed "
           "by 10 to 15 words the note would use: synonyms, names, the other language. Their active decisions are in "
           "%s/memory.md, their tools and access in %s/stack.md.")
+
+# The agent says it: a ready-made sentence would be in one language only.
+KEPT = ("In the evening, these words of this person's were kept in their lessons.md, as what they want from now on:\n"
+        "%s\n"
+        "Start your first answer by telling them so in one sentence, in their language, with each quote exactly as it "
+        "is, never translated nor reworded, and that they only have to say so if they do not want it. Then answer "
+        "their request.")
 
 
 def read_json(path):
@@ -429,6 +439,28 @@ def check_part(home, held):
     return said, text
 
 
+def kept_part(home, given):
+    """(what the agent is to tell the person, what they are shown) of the sentences of theirs that the evening's
+    reflection (daily-reflection.py) added to lessons.md, or None: its lines that are a quote and nothing else.
+    Once (shown.json), two at most, the others counted. Never today's: its evening is still to come."""
+    state = os.environ.get("BRAIN_CONTROLE_DIR") or os.path.join(home, ".brain-in-a-box", "controle")
+    shown_path = os.path.join(state, "shown.json")
+    shown = read_json(shown_path) or {}
+    today, week = ((datetime.now() - timedelta(days=n)).strftime("%Y-%m-%d") for n in (0, 7))
+    told = shown["retenu"] if isinstance(shown.get("retenu"), str) else week
+    kept = [(day, text) for day, text in given if told < day < today and re.fullmatch('".+"', text)]
+    if not kept:
+        return None
+    shown["retenu"] = kept[-1][0]
+    quietly(write_shown, shown_path, shown)
+    kept, more = kept[:2], len(kept) - 2
+    lines, quotes = ["- [%s] %s" % lesson for lesson in kept], [text for _, text in kept]
+    if more > 0:
+        lines.append("- and %d more in that file" % more)
+        quotes.append("+%d" % more)
+    return KEPT % "\n".join(lines), "lessons.md + " + " · ".join(quotes)
+
+
 def quietly(part, *args):
     """A part's answer, or None on any error: one part failing never silences the other."""
     try:
@@ -451,15 +483,19 @@ def main():
         return
     home = os.path.expanduser("~")
     given, held = quietly(recent_lessons, home) or ([], 0)
-    check = quietly(check_part, home, held) if source == "startup" else None
-    room = CONTEXT_MAX - (units(check[0]) + 2 if check else 0)
+    parts = [quietly(check_part, home, held), quietly(kept_part, home, given)] if source == "startup" else []
+    parts = [part for part in parts if part]
+    said = [part[0] for part in parts]
+    room = CONTEXT_MAX - sum(units(t) + 2 for t in said)
     brain = quietly(brain_context, home, given, held, room, payload.get("gbq"))
-    if not (check or brain):
+    if brain:
+        said.append(brain)
+    if not said:
         return
-    out = {"hookSpecificOutput": {"hookEventName": "SessionStart",
-                                  "additionalContext": "\n\n".join(t for t in (check and check[0], brain) if t)}}
-    if check:   # shown even if the agent forgets the line
-        out["systemMessage"] = check[1]
+    out = {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "\n\n".join(said)}}
+    shown = " · ".join(part[1] for part in parts if part[1])
+    if shown:   # even if the agent forgets to say it
+        out["systemMessage"] = shown
     sys.stdout.write(json.dumps(out) + "\n")
 
 

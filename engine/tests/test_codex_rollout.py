@@ -24,6 +24,7 @@ import _codex_rollout as cr  # noqa: E402
 import codex_captures as cap  # noqa: E402
 
 DAY = "2026-10-14"
+DURING = tuple(time.mktime((2026, 10, d, 0, 0, 0, 0, 0, -1)) for d in (14, 15))
 # What Codex itself puts in a session for the model, in the captures: never the user's.
 ADDED = ("AGENTS-MARKER", "HOOK-CONTEXT", "<skills_instructions>", "<multi_agent", "<environment_context>",
          "# AGENTS.md instructions", "W0-SessionStart", "You are Codex")
@@ -183,7 +184,7 @@ class Lines(unittest.TestCase):
             m["payload"]["content"] = [dict(m["payload"]["content"][0], text="ODD-TIME " + ts)]
             odd.append(json.dumps(m))
         path = self.write("\n".join(lines[:1] + odd + lines[1:]) + "\n")
-        self.assertEqual([i.text for i in cr.read(path, DAY).items], ["Bonjour", "SPIKE-REPLY"])
+        self.assertEqual([i.text for i in cr.read(path, DURING).items], ["Bonjour", "SPIKE-REPLY"])
         s = cr.read(path)
         self.assertEqual([i.text for i in s.items if i.kind == "user"],
                          ["ODD-TIME 9999-12-31T23:59:59-14:00", "ODD-TIME 0001-01-01T00:00:00+14:00", "Bonjour"])
@@ -223,7 +224,7 @@ class Lines(unittest.TestCase):
     def test_only_the_days_items_the_whole_files_id_and_model(self):
         today = cap.moved(cap.VAULT, DAY, said=[("user", "TODAY")])
         text = cap.moved(cap.VAULT, "2026-10-13") + today.split("\n", 1)[1]   # one session, over two days
-        s = cr.read(self.write(text), DAY)
+        s = cr.read(self.write(text), DURING)
         self.assertEqual([i.text for i in s.items], ["Bonjour", "SPIKE-REPLY", "TODAY"])
         self.assertEqual((s.id, s.model), ("01a1409b-716f-7a21-ae00-8d29c48e5329", "gpt-6.1-sol"))
         self.assertEqual(len(cr.read(self.write(text)).items), 5)
@@ -251,6 +252,10 @@ class Lines(unittest.TestCase):
         self.assertEqual(cr.tool("view_image", json.dumps({"path": "/p/i.png"})), ("/p/i.png", None, ["/p/i.png"]))
         self.assertEqual(cr.tool("web", json.dumps({"query": "q"}))[0], "q")
         self.assertEqual(len(cr.tool("exec_command", json.dumps({"cmd": "x" * 1000}))[0]), cr.SUMMARY)
+        key = "ph" + "x_" + "aB3dE5" * 8   # cut short, it would no longer be told from a word
+        for name, args in (("exec_command", {"cmd": "x" * 280 + " " + key}), ("web", {"query": "x" * 280 + " " + key}),
+                           ("odd", {"a": "x" * 280 + " " + key})):
+            self.assertNotIn(key[:6], cr.tool(name, json.dumps(args))[0], name)
         self.assertEqual(cr.tool("odd", "{not json")[0], "{not json")
 
     def test_a_file_that_cannot_be_read_gives_none(self):
