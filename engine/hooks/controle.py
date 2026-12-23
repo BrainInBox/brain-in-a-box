@@ -526,6 +526,7 @@ class Run:
         self.t0 = time.time()
         self.actions, self.would, self.skipped = [], [], []
         self.points, self.alerts = [], []
+        self.emptied = []                 # notes that lost all their text: said in the morning
         self.touched, self.quarantine = set(), {}
         self.cause, self.claude = None, "saute:sans-claude"
         # Who the review may ask, read once. The engine is named (etat.json, journal, report) only
@@ -782,8 +783,9 @@ class Run:
                     lost[note.rel] = note
         except Exception as e:
             print("[controle] notes de la semaine non comparées : %s %s" % (type(e).__name__, e))
-        for rel, note in lost.items():
-            self.points.append(("note_fondue", rel, "tout son texte" if rules.empty_note(note.text, note.name)
+        self.emptied = [rel for rel, note in lost.items() if rules.empty_note(note.text, note.name)]
+        for rel in lost:
+            self.points.append(("note_fondue", rel, "tout son texte" if rel in self.emptied
                                 else "plus de la moitié de son texte"))
 
     def tool_versions(self):
@@ -1425,7 +1427,7 @@ class Run:
             etat = {"run": self.run, "mode": self.mode, "fin": end.replace(microsecond=0).isoformat(),
                     "dernier_succes": end.replace(microsecond=0).isoformat(), "verdict": verdict,
                     "corrections": len(done), "a_voir": len(shown), "secrets_a_changer": len(self.to_change),
-                    "secrets_ids": self.to_change,
+                    "secrets_ids": self.to_change, "notes_videes": self.emptied,
                     "rapport": report_rel or prev.get("rapport"), "rapport_reecrit": bool(report_rel),
                     "claude": self.claude, "cause": self.cause,
                     "alertes": [{"niveau": lv, "code": code} for lv, code, _ in self.alerts]}

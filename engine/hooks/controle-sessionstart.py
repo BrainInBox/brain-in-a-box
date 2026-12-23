@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""SessionStart: one line about the night (its check, its backup, gbrain's updates), at most, then the brain.
+"""SessionStart: one line when something needs the person, nothing otherwise, then the brain.
 
-The night's line. Reads three state files: etat.json, written by controle.py, and
+The night's line. Reads four state files: etat.json, written by controle.py, and
 sauvegarde.json, written by vault_backup.py, in ~/.brain-in-a-box/controle (or
-$BRAIN_CONTROLE_DIR), and last-update.json, written by gbrain_update.py in ~/.gbrain
-(or $GBRAIN_HOME/.gbrain). Never the network, never Claude. The line is made of fixed
-sentences with numbers, checked version strings and the names of two files at most in
-them: no text from a note, nor from Claude, can reach the session through it.
+$BRAIN_CONTROLE_DIR), last-update.json, written by gbrain_update.py in ~/.gbrain (or
+$GBRAIN_HOME/.gbrain), and daily-reflection.state.json, in ~/.claude/logs. Never the
+network, never Claude. The line is made of fixed sentences with numbers, dates, checked
+version strings and the names of two files at most in them: no text from a note, nor from
+Claude, can reach the session through it. What the night check fixed or found is for
+/controle to say, when the person asks.
 
 The dead man's switches are computed here, from the time of each job's last
 success: a job that stopped running is seen even when nothing runs to say so.
@@ -17,10 +19,10 @@ be read (etat.json), or the user's own nightly is kept and the kit's waits in
 switch is off without a gbrain clone in ~/DEV/gbrain or beside a
 gbrain-selfupdate.sh of the user's own, as in gbrain-update-check.py.
 
-A green or orange line is shown once per run, a red one once a day while its
-cause lasts, once a week for notes that are saved nowhere, or only on this computer
-(shown.json, next to etat.json), in whichever session starts first, whatever its
-agent. Silent when the session is resumed, cleared or compacted.
+It is shown once a day while its cause lasts, once a week for notes that are saved nowhere, or only
+on this computer, once for a key that left with the backup or a note that lost its text (shown.json,
+next to etat.json), in whichever session starts first, whatever its agent. Silent when the session is
+resumed, cleared or compacted.
 
 The brain, in every session wherever it starts (the vault's CLAUDE.md is read only in the vault):
 where the notes are (_vault_write.brain_dir), the language to speak (a fixed name, _langue.py: what
@@ -45,6 +47,7 @@ from datetime import datetime, timezone
 
 CHECK_DEAD_H = 48
 UPDATE_DEAD_H = 72
+SUMMARY_DEAD_H = 24   # the next run makes up for an evening without network, or a usage limit of a few hours
 LATE_DAYS = 14
 UNSENT_DAYS = 3   # a laptop without its network for an evening is no trouble
 # What the backup did not do, by its souci and its depot (sauvegarde.json).
@@ -59,7 +62,6 @@ UNSAVED = {
 }
 # Matched whole (fullmatch: no newline after it), ASCII digits only.
 VERSION = re.compile(r"v?\d+(\.\d+){2,3}", re.A)
-RUN_ID = re.compile(r"\d{8}-\d{4}(-\d{1,2})?", re.A)
 REPORTS = ("Profile/controle.md", "Profil/controle.md")
 HERE = os.path.dirname(os.path.abspath(__file__))
 # What each session is told of the person's lessons: each one costs every session its tokens. The rules are
@@ -140,8 +142,8 @@ def own_updater():
         return False
 
 
-def check_lines(etat, now, home):
-    """(reds, line of the run or None, run id) from etat.json."""
+def check_lines(etat, now, home, told):
+    """Reds from etat.json. A note that lost its text is said once: told are those that were."""
     reds, report = [], (etat or {}).get("rapport")
     report = report if report in REPORTS else REPORTS[0]
     last = parsed((etat or {}).get("dernier_succes"), "%Y-%m-%dT%H:%M:%S") if etat else None
@@ -161,37 +163,34 @@ def check_lines(etat, now, home):
             reds.append(("controle", "Le contrôle de nuit n'a pas tourné depuis %d jour%s (ordinateur éteint la "
                                      "nuit ?). Laisse l'ordinateur allumé : il se rattrape seul. Si tu revois ce "
                                      "message, tape /controle." % (n, s(n))))
-    if not etat:
-        return reds, None, None
-    who = "Contrôle de cette nuit" if etat.get("mode") == "nuit" else "Dernier contrôle"
     # Said every day until it is done, not only the night it was found.
-    secrets = num(etat.get("secrets_a_changer"))
+    secrets = num((etat or {}).get("secrets_a_changer"))
     if secrets == 1:
         reds.insert(0, ("secret", "Contrôle du cerveau : un mot de passe ou une clé était écrit en clair et déjà "
-                                  "enregistré. Je l'ai masqué, mais change-le (détail : %s)." % report))
+                                  "enregistré. Je l'ai masqué, mais change-le (détail : %s). Quand c'est fait, "
+                                  "dis-le-moi." % report))
     elif secrets > 1:
         reds.insert(0, ("secret", "Contrôle du cerveau : %d mots de passe ou clés étaient écrits en clair et déjà "
-                                  "enregistrés. Je les ai masqués, mais change-les (détail : %s)." % (secrets, report)))
-    run = etat.get("run") if isinstance(etat.get("run"), str) and RUN_ID.fullmatch(etat["run"]) else None
-    if not run or etat.get("rapport_reecrit") is not True or any(k == "controle" for k, _ in reds):
-        return reds, None, None   # a quiet night rewrites no report, and says nothing
-    fixed, look = num(etat.get("corrections")), num(etat.get("a_voir"))
-    alerts = [a for a in etat.get("alertes") or [] if isinstance(a, dict) and a.get("code") != "gbrain"]
-    if fixed and look:
-        line = ("%s : %d correction%s faite%s (annulable%s), %d point%s à regarder. Détail : %s — tape /controle "
-                "pour en parler." % (who, fixed, s(fixed), s(fixed), s(fixed), look, s(look), report))
-    elif fixed:
-        line = "%s : %d correction%s faite%s (annulable%s). Détail : %s." % (who, fixed, s(fixed), s(fixed), s(fixed),
-                                                                            report)
-    elif look:
-        line = "%s : %d point%s à regarder. Détail : %s — tape /controle pour en parler." % (who, look, s(look),
-                                                                                              report)
-    elif alerts:
-        line = ("%s : rien de corrigé, mais un point de santé est à regarder. Détail : %s — tape /controle pour en "
-                "parler." % (who, report))
-    else:
-        line = None
-    return reds, line, run
+                                  "enregistrés. Je les ai masqués, mais change-les (détail : %s). Quand c'est fait, "
+                                  "dis-le-moi." % (secrets, report)))
+    emptied = [note for note in listed(etat, "notes_videes") if note not in told]
+    if len(emptied) == 1:
+        reds.append(("notes_videes", "La note %s a perdu tout son texte : dis-moi “remets la version d'avant”."
+                     % named(emptied)))
+    elif emptied:
+        reds.append(("notes_videes", "Les notes %s ont perdu tout leur texte : dis-moi “remets les versions d'avant”."
+                     % named(emptied)))
+    return reds
+
+
+def summary_lines(home, now):
+    """A red when the summary of the day has failed for more than a day. Never its cause: another program's words."""
+    state = read_json(os.path.join(home, ".claude", "logs", "daily-reflection.state.json")) or {}
+    since = parsed(state.get("failing_since"), "%Y-%m-%d %H:%M")
+    if not since or (now - since).total_seconds() <= SUMMARY_DEAD_H * 3600:
+        return []
+    return [("resume", "Le résumé de ta journée échoue depuis le %s : dis-moi “regarde pourquoi”."
+             % since.strftime("%d/%m"))]
 
 
 def update_lines(info, now):
@@ -221,6 +220,11 @@ def update_lines(info, now):
     return reds
 
 
+def listed(known, key):
+    """The files' names a state file holds under key."""
+    return [name for name in (known or {}).get(key) or [] if isinstance(name, str)]
+
+
 def named(files):
     """The first two files, as the person reads them. A file's name can come from a web page (a clipped note):
     one that speaks to an AI is not said."""
@@ -239,17 +243,17 @@ def named(files):
 def backup_lines(known, told):
     """Reds from sauvegarde.json. A key that already left is said once: told is how many of `partis` were."""
     reds = []
-    gone, out = ([f for f in known.get(k) or [] if isinstance(f, str)] for k in ("partis", "ecartes"))
+    gone, out = listed(known, "partis"), listed(known, "ecartes")
     if known.get("public") is True:
         reds.append(("public", "N'importe qui peut lire le dépôt en ligne de ton cerveau : je n'y envoie plus rien. "
                                "Dis-moi “rends-le privé”, puis change les clés et les mots de passe qui y étaient."))
     gone = gone[told:]
     if len(gone) == 1:
         reds.append(("partis", "La clé ou le mot de passe écrit dans %s est déjà parti avec la sauvegarde : "
-                               "change-le là où tu l'as créé." % named(gone)))
+                               "change-le là où tu l'as créé. Quand c'est fait, dis-le-moi." % named(gone)))
     elif gone:
         reds.append(("partis", "Les clés et les mots de passe écrits dans %s sont déjà partis avec la sauvegarde : "
-                               "change-les là où tu les as créés." % named(gone)))
+                               "change-les là où tu les as créés. Quand c'est fait, dis-le-moi." % named(gone)))
     unsent = parsed(known.get("retard"), "%Y-%m-%d")
     late = days_since(unsent, datetime.now()) if unsent else 0
     if known.get("souci") in TROUBLE:
@@ -386,8 +390,8 @@ def brain_context(home, given, held, room, gbq=None):
 
 
 def check_part(home, held):
-    """(the night's sentence for the agent, the text shown to the person or None), or None when
-    there is nothing to say. Each line once: shown.json. held: the lessons held back."""
+    """(the night's sentence for the agent, the text shown to the person), or None when
+    there is nothing to say. What was said already: shown.json. held: the lessons held back."""
     state = os.environ.get("BRAIN_CONTROLE_DIR") or os.path.join(home, ".brain-in-a-box", "controle")
     gbrain = os.path.join(os.environ.get("GBRAIN_HOME", "").strip() or home, ".gbrain")
     etat = read_json(os.path.join(state, "etat.json"))
@@ -395,37 +399,34 @@ def check_part(home, held):
     backup = read_json(os.path.join(state, "sauvegarde.json")) or {}
     shown_path = os.path.join(state, "shown.json")
     shown = read_json(shown_path) or {}
+    now, told = datetime.now(), listed(shown, "notes_videes")
 
-    reds, line, run = check_lines(etat, datetime.now(), home)
-    reds = backup_lines(backup, num(shown.get("partis"))) + reds + update_lines(info, datetime.now(timezone.utc))
+    reds = backup_lines(backup, num(shown.get("partis"))) + check_lines(etat, now, home, told)
+    reds += (quietly(summary_lines, home, now) or []) + update_lines(info, datetime.now(timezone.utc))
     if held:
         reds.append(("lecon", "Une de tes leçons n'a pas l'air de venir de toi : je l'ai mise de côté, tes agents ne la "
                               "suivent pas. Dis-moi “montre-la-moi” pour la garder ou l'effacer." if held == 1 else
                      "%d de tes leçons n'ont pas l'air de venir de toi : je les ai mises de côté, tes agents ne les "
                      "suivent pas. Dis-moi “montre-les-moi” pour les garder ou les effacer." % held))
     seen = shown.get("rouge") if isinstance(shown.get("rouge"), dict) else {}
-    now = datetime.now()
-    parts = [(k, text) for k, text in reds if due(k, seen.get(k), now)]
-    if line and shown.get("run") != run:
-        parts.append(("run", line))
-    parts = parts[:2]
+    parts = [(k, text) for k, text in reds if due(k, seen.get(k), now)][:2]
     if not parts:
         return None
     for k, _ in parts:
-        if k == "run":
-            shown["run"] = run
-        elif k == "partis":
+        if k == "partis":
             shown[k] = len(backup[k])
+        elif k == "notes_videes":   # never forgotten: many people empty an inbox every day
+            shown[k] = sorted({*told, *listed(etat, k)})
         else:
             seen[k] = now.strftime("%Y-%m-%d")
     shown["rouge"] = {k: v for k, v in seen.items() if k in {r for r, _ in reds}}
     quietly(write_shown, shown_path, shown)   # a full disk is what must be said: twice, rather than never
 
     text = " · ".join(t for _, t in parts)
-    said = ("Contrôle du cerveau. Commence ta première réponse par cette ligne, telle quelle, puis réponds "
-            "normalement à la demande : « %s ». N'agis pas dessus sans que la personne le demande." % text)
-    # A red one is shown even if Claude forgets the line.
-    return said, text if any(k != "run" for k, _ in parts) else None
+    said = ("Check of this person's brain. Begin your first answer with this line, word for word if they speak French, "
+            "translated into their language if not, then answer their request as usual: « %s ». Do not act on it "
+            "unless they ask." % text)
+    return said, text
 
 
 def quietly(part, *args):
@@ -457,7 +458,7 @@ def main():
         return
     out = {"hookSpecificOutput": {"hookEventName": "SessionStart",
                                   "additionalContext": "\n\n".join(t for t in (check and check[0], brain) if t)}}
-    if check and check[1]:
+    if check:   # shown even if the agent forgets the line
         out["systemMessage"] = check[1]
     sys.stdout.write(json.dumps(out) + "\n")
 

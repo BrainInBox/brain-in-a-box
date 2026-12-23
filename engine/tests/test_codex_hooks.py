@@ -76,7 +76,7 @@ class Bench(unittest.TestCase):
         os.chmod(str(p), 0o600)
 
     def etat(self):
-        """A night with fixes, and a secret to change: a green line, and a red one (systemMessage)."""
+        """A night with fixes, and a secret to change: the night's line (systemMessage)."""
         state = self.brain / "controle"
         state.mkdir(parents=True, exist_ok=True)
         (state / "etat.json").write_text(json.dumps(
@@ -175,8 +175,7 @@ class Payloads(Bench):
                     self.assertEqual((code, err), (0, ""))
                     if hook == "controle-sessionstart":
                         answer = self.answered(event, out)
-                        self.assertIn("Contrôle de cette nuit : 2 corrections faites",
-                                      answer["hookSpecificOutput"]["additionalContext"])
+                        self.assertIn("mot de passe ou une clé", answer["hookSpecificOutput"]["additionalContext"])
                         self.assertIn("mot de passe ou une clé", answer["systemMessage"])
                     elif hook == "correction-detector":
                         self.assertEqual(out, "", "%r is not a correction" % payload["prompt"])
@@ -344,7 +343,7 @@ class Claude(Bench):
                                                       "transcript_path": "/x/claude.jsonl"}])
         said = {hook: out for hook, _, out, _ in before[0]}
         self.assertIn("CORRECTION DETECTED", said["correction-detector"])
-        self.assertIn("Contrôle de cette nuit", json.loads(said["controle-sessionstart"])["systemMessage"])
+        self.assertIn("Contrôle du cerveau", json.loads(said["controle-sessionstart"])["systemMessage"])
         for agents in (None, ["claude"], ["codex"]):
             with self.subTest(agents=agents):
                 self.choose(agents)

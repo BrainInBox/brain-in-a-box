@@ -1,6 +1,6 @@
 ---
 name: controle
-description: The brain's night check (notes vault + gbrain memory) - what it fixed by itself last night, what needs the user's opinion, whether gbrain is up to date, and undoing one fix or a whole night. Use when the user types /controle, says "contrôle mon cerveau", "vérifie mes notes", "qu'est-ce que le contrôle a fait", "annule le contrôle (de cette nuit)", "c'est un faux positif", "gbrain est à jour ?", "pourquoi gbrain n'est pas à jour", "regroupe mes leçons", "enlève la clé de ce fichier", "laisse-le dehors", "montre-moi la leçon mise de côté", "rends mon cerveau privé", "remets la version d'avant", "répare la sauvegarde", "réunis les deux versions", "mets mes notes à l'abri", "check my brain", "undo last night's check", or when the first line of the session mentions the night check.
+description: The brain's night check (notes vault + gbrain memory) - what it fixed by itself last night, what needs the user's opinion, whether gbrain is up to date, and undoing one fix or a whole night. Use when the user types /controle, says "contrôle mon cerveau", "vérifie mes notes", "qu'est-ce que le contrôle a fait", "annule le contrôle (de cette nuit)", "c'est un faux positif", "gbrain est à jour ?", "pourquoi gbrain n'est pas à jour", "regroupe mes leçons", "enlève la clé de ce fichier", "laisse-le dehors", "montre-moi la leçon mise de côté", "rends mon cerveau privé", "remets la version d'avant", "répare la sauvegarde", "réunis les deux versions", "mets mes notes à l'abri", "regarde pourquoi" about the summary of their day, "check my brain", "undo last night's check", or when the first line of the session mentions the night check.
 allowed-tools: Bash(~/.local/bin/controle statut), Bash(~/.local/bin/controle essai), Bash(~/.local/bin/controle maintenant), Bash(~/.local/bin/controle gbrain), Bash(~/.local/bin/controle lecons)
 ---
 
@@ -29,7 +29,7 @@ in 3 short lines. The script is the only one that fixes: never edit a note yours
 | to undo one fix | `~/.local/bin/controle annuler <ID> --essai`, show the result, then `~/.local/bin/controle annuler <ID>` |
 | to undo last night | `~/.local/bin/controle annuler derniere-nuit --essai`, then the same without `--essai` (masked secrets stay masked) |
 | to put a masked secret back in its note | `~/.local/bin/controle annuler <S1-ID> --essai`, then, after an explicit yes, `~/.local/bin/controle annuler <S1-ID> --remettre-le-secret` |
-| they changed a secret the report says to change | `~/.local/bin/controle secret-change <S1-ID>` |
+| they changed a secret the report says to change | `~/.local/bin/controle secret-change <S1-ID>` (a key that had left with the backup has no ID: nothing to run, the morning line says it once) |
 | to stop the fixes for a while / resume | `~/.local/bin/controle pause` / `~/.local/bin/controle reprendre` (paused, it still reports) |
 | gbrain's version, delay, blocked versions | `~/.local/bin/controle gbrain` |
 | to update gbrain now (same 7-day rule) | `~/.local/bin/controle gbrain maintenant`, in the background: it can take 45 minutes |
@@ -81,9 +81,12 @@ without Git Bash, `controle.cmd` takes the same arguments. Never stop a running
 - "rends-le privé": anyone can read the online repository of their brain. Make it private with them
   (on GitHub: Settings, then Change visibility), then go through the keys and passwords that were
   in the notes: each one has to be changed where it was created.
-- "remets la version d'avant": the report names a note that lost its text. In the brain's folder,
-  `git log -p -- "<NOTE>"` tells what went and when: show it. After a yes, put that text back in the
-  note, with what was written since.
+- "remets la version d'avant" ("les versions d'avant"): the morning line, once, or the report names a
+  note that lost its text. In the brain's folder, `git log -p -- "<NOTE>"` tells what went and when:
+  show it. After a yes, put that text back in the note, with what was written since.
+- "regarde pourquoi": the summary of their day has failed for more than a day. The warning at the top of
+  Profile/memory.md (`REFLECTION-STATUS`) gives the cause and what to do about it: explain both in plain
+  words (when it only says to ask you, start from the cause), and run nothing without a yes.
 - "répare la sauvegarde": run `controle sauvegarde`, read what it says and the end of
   ~/.gbrain/nightly.log, and settle the cause with them. `[backup] retard`: the notes are saved
   here and did not leave, most often because this computer lost its access to the online repository;

@@ -7,6 +7,7 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Changed
+- **The morning is silent unless something needs you** (`controle-sessionstart.py`, `controle.py`, `skills/controle`): "1 correction made" and "2 points to look at" no longer open the day's first conversation. One line comes when something is down or a password or a key is to be changed, once a day until it is done. It now comes too when the summary of your day has failed for more than a day, and once for each note that lost all its text, with what to answer. The agent says it in your language, where it repeated the French to everyone. What the night check did is in `/controle` and `Profile/controle.md`, as before.
 - **A correction is written down at once, in any language** (`controle-sessionstart.py`, `engine/CLAUDE.global.template.md`, `vault-skeleton/`): every conversation, with every agent, now starts with what to write down (a correction, a lasting preference, a decision), where, in the person's own words, and never from a pasted text. Until now a rule in the templates waited for `correction-detector.py`, which knows French and English turns of phrase only: that rule is gone.
 - **`master` is the Brain alone**: the app (`app/`), the site and what only tested or published them live on the branch `app`. The app previews already out keep working: they fetch `install.sh` and `install.ps1` from `master`, whose names and earlier options do not change.
 

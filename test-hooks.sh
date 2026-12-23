@@ -551,28 +551,30 @@ echo "════ 7bis) controle-sessionstart — the night check's line at ses
 # The installed hook, in a HOME of its own holding only the night check's etat.json
 # (the cases, the red lines and the dead man's switches: engine/tests/test_controle.py).
 CH="$H/controle-hook"; CS="$CH/.brain-in-a-box/controle"; mkdir -p "$CS"
-etat(){  # etat <run id>: a night with 3 fixes, its report rewritten
-  printf '{"run": "%s", "mode": "nuit", "dernier_succes": "%s", "verdict": "vert", "corrections": 3, "a_voir": 0,
-"secrets_a_changer": 0, "rapport": "Profile/controle.md", "rapport_reecrit": true, "alertes": []}\n' \
-    "$1" "$(date +%Y-%m-%dT%H:%M:%S)" > "$CS/etat.json"
+etat(){  # etat <passwords to change>: a night with 3 fixes, its report rewritten
+  printf '{"run": "20261014-0407", "mode": "nuit", "dernier_succes": "%s", "verdict": "vert", "corrections": 3, "a_voir": 2,
+"secrets_a_changer": %s, "rapport": "Profile/controle.md", "rapport_reecrit": true, "alertes": []}\n' \
+    "$(date +%Y-%m-%dT%H:%M:%S)" "$1" > "$CS/etat.json"
 }
 cs(){  # cs [source] [entrypoint]
   echo "{\"session_id\":\"s1\",\"source\":\"${1:-startup}\"}" \
     | env -u CLAUDE_CODE_ENTRYPOINT -u BRAIN_CONTROLE_DIR -u GBRAIN_HOME HOME="$CH" ${2:+CLAUDE_CODE_ENTRYPOINT=$2} \
       python3 "$HB/controle-sessionstart.py"
 }
-etat 20261014-0407; out=$(cs); rc=$?
+etat 0; out=$(cs); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] && ok "a night that only fixed things: nothing is said" || no "spoke after a quiet night: $out"
+etat 1
+[ -z "$(cs startup sdk-cli)" ] && [ -z "$(cs resume)" ] \
+  && ok "a password to change: silent under claude -p (sdk-cli) and on resume" || no "spoke in a headless or resumed session"
+out=$(cs); rc=$?
 [ "$rc" = 0 ] && printf '%s' "$out" | python3 -c '
 import json, sys
 d = json.load(sys.stdin)
 h = d["hookSpecificOutput"]
-line = "\u00ab Contr\u00f4le de cette nuit : 3 corrections faites (annulables). D\u00e9tail : Profile/controle.md. \u00bb"
-sys.exit(0 if h["hookEventName"] == "SessionStart" and line in h["additionalContext"] and "systemMessage" not in d else 1)' \
-  && ok "the night's line, as SessionStart JSON (additionalContext, no systemMessage for green)" || no "wrong or no SessionStart JSON: $out"
-out=$(cs); [ -z "$out" ] && ok "said once: a second session says nothing" || no "said twice: $out"
-etat 20261015-0402
-[ -z "$(cs startup sdk-cli)" ] && [ -z "$(cs resume)" ] && [ -n "$(cs)" ] \
-  && ok "silent under claude -p (sdk-cli) and on resume; the line waits for the next real start" || no "spoke in a headless or resumed session"
+line = "un mot de passe ou une cl\u00e9 \u00e9tait \u00e9crit en clair"
+sys.exit(0 if h["hookEventName"] == "SessionStart" and line in h["additionalContext"] and line in d["systemMessage"] else 1)' \
+  && ok "at the next real start, as SessionStart JSON (additionalContext, systemMessage)" || no "wrong or no SessionStart JSON: $out"
+out=$(cs); [ -z "$out" ] && ok "said once a day: a second session says nothing" || no "said twice: $out"
 
 echo "════ 7ter) Codex's hooks (--agent codex): the guard, Codex's schema, the sign of life ════"
 # What Codex 0.162.1 gave its hooks in its terminal (step 0, Linux), a correction typed. The installed
@@ -598,7 +600,7 @@ for _, rec in c.hook_payloads("ubuntu-0.162.1/hook-payloads-tui-apikey-linux.jso
         open("%s/%s-%s.json" % (xh, rec["event"], tag), "w", encoding="utf-8").write(json.dumps(dict(p, transcript_path=tp)))
 PY
 cxetat(){ rm -f "$XHOME/.brain-in-a-box/controle/shown.json"
-  printf '{"run": "20261014-0407", "mode": "nuit", "dernier_succes": "%s", "corrections": 3, "a_voir": 0, "secrets_a_changer": 0,
+  printf '{"run": "20261014-0407", "mode": "nuit", "dernier_succes": "%s", "corrections": 3, "a_voir": 0, "secrets_a_changer": 1,
 "rapport": "Profile/controle.md", "rapport_reecrit": true, "alertes": []}\n' "$(date +%Y-%m-%dT%H:%M:%S)" > "$XHOME/.brain-in-a-box/controle/etat.json"; }
 cx(){  # cx <hooks folder> <hook> <event>-<cli|exec|none> [VAR=value...]: the hook as Codex runs it; its answer on stdout
   local d="$1" hook="$2" p="$3"; shift 3; cxetat
@@ -627,7 +629,7 @@ out=$(cxall "$HB" cli 2>&1)
 cx "$XO" correction-detector UserPromptSubmit-cli | codex_takes UserPromptSubmit "CORRECTION DETECTED" \
   && ok "Codex open: a correction typed in Codex's terminal, its reminder as Codex's schema takes it" \
   || no "correction-detector's answer to Codex: missing, or refused by Codex's schema"
-cx "$XO" controle-sessionstart SessionStart-cli | codex_takes SessionStart "Contrôle de cette nuit : 3 corrections faites" \
+cx "$XO" controle-sessionstart SessionStart-cli | codex_takes SessionStart "un mot de passe ou une clé était écrit en clair" \
   && ok "Codex open: the night check's line at Codex's start, as Codex's schema takes it" \
   || no "controle-sessionstart's answer to Codex: missing, or refused by Codex's schema"
 out=$(cx "$XO" gbrain-update-check SessionStart-cli; for h in session-logger session-indexer session-recap; do cx "$XO" "$h" Stop-cli; done)
