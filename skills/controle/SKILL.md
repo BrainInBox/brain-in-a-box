@@ -1,6 +1,6 @@
 ---
 name: controle
-description: The brain's night check (notes vault + gbrain memory) - what it fixed by itself last night, what needs the user's opinion, whether gbrain is up to date, and undoing one fix or a whole night. Use when the user types /controle, says "contrôle mon cerveau", "vérifie mes notes", "qu'est-ce que le contrôle a fait", "annule le contrôle (de cette nuit)", "c'est un faux positif", "gbrain est à jour ?", "pourquoi gbrain n'est pas à jour", "regroupe mes leçons", "check my brain", "undo last night's check", or when the first line of the session mentions the night check.
+description: The brain's night check (notes vault + gbrain memory) - what it fixed by itself last night, what needs the user's opinion, whether gbrain is up to date, and undoing one fix or a whole night. Use when the user types /controle, says "contrôle mon cerveau", "vérifie mes notes", "qu'est-ce que le contrôle a fait", "annule le contrôle (de cette nuit)", "c'est un faux positif", "gbrain est à jour ?", "pourquoi gbrain n'est pas à jour", "regroupe mes leçons", "enlève la clé de ce fichier", "laisse-le dehors", "rends mon cerveau privé", "check my brain", "undo last night's check", or when the first line of the session mentions the night check.
 allowed-tools: Bash(~/.local/bin/controle statut), Bash(~/.local/bin/controle essai), Bash(~/.local/bin/controle maintenant), Bash(~/.local/bin/controle gbrain), Bash(~/.local/bin/controle lecons)
 ---
 
@@ -33,6 +33,7 @@ in 3 short lines. The script is the only one that fixes: never edit a note yours
 | gbrain's version, delay, blocked versions | `~/.local/bin/controle gbrain` |
 | to update gbrain now (same 7-day rule) | `~/.local/bin/controle gbrain maintenant`, in the background: it can take 45 minutes |
 | to retry gbrain updates after 3 failures paused them | `~/.local/bin/controle gbrain reprendre`, in the background |
+| they looked at a file the backup left out: no key in it | `~/.local/bin/controle pas-une-cle "<FILE>"` (its path in the brain). It names the lines of several values: show them all, and add `--toutes` only after a yes |
 | to group lessons into rules | see "Lessons" below |
 
 `controle nuit` is the nightly's own command: use `maintenant` instead. On Windows
@@ -46,7 +47,8 @@ without Git Bash, `controle.cmd` takes the same arguments. Never stop a running
    ask for the user's permission every time: that is on purpose.
 2. A masked secret (an ID starting with S1) is never put back by undoing a night. Its
    own command puts it back in the note: say first that it will then be saved in the
-   brain's history and online backup, and run it only after an explicit yes.
+   brain's history, and online if the brain is backed up there, and run it only after
+   an explicit yes.
 3. "C'est un faux positif" about one fix = `annuler <ID>`: the check will never redo it.
 4. For a point "À regarder": show both quotes, ask which one is true, then edit the
    note normally with the user. Remove the matching "Contrôle" callout once settled.
@@ -54,10 +56,24 @@ without Git Bash, `controle.cmd` takes the same arguments. Never stop a running
 6. Never print or read anything under ~/.brain-in-a-box/controle/quarantaine.
 7. If the launcher answers "déjà en cours", wait a minute and run `statut`; do not
    start another one.
-8. If an undo answers that unsaved notes hold a password or a key, say so and offer
+8. If an undo answers that the note holds another password or key, say so and offer
    `controle maintenant` (it masks them); undo only after that.
 9. Never run `git reset`, `git push --force`, or edit files under
    ~/.brain-in-a-box/controle yourself.
+
+## What the morning line asks the user to tell you
+
+- "enlève la clé de ce fichier": a file with a key in it was left out of the backup. Say where the
+  key is, never the key itself. After a yes, replace it with where it is kept (a password manager,
+  the keychain) once it is safe there: the file is saved the next night. No key in it, they say:
+  `pas-une-cle`.
+- "laisse-le dehors": they want the key where it is. Say that the file will then be on this computer
+  only, and after a yes add its path to the `.gitignore` of the brain's folder, on a line of its own:
+  a `/` in front, a `\` before each `*`, `?`, `[` or `\`. Run there, `git check-ignore --no-index
+  "<FILE>"` must print it. Never `git rm`: the file would go from their other computers.
+- "rends-le privé": anyone can read the online repository of their brain. Make it private with them
+  (on GitHub: Settings, then Change visibility), then go through the keys and passwords that were
+  in the notes: each one has to be changed where it was created.
 
 ## Lessons ("regroupe mes leçons", /controle leçons)
 

@@ -5,7 +5,7 @@
 # both shells. Absolute paths on purpose: the scheduler starts without the user shell PATH.
 #
 # Steps: stale-lock recovery → self-update GBrain → night check of the vault
-# (controle.py) → commit + push personal vault → sync personal
+# (controle.py) → commit + push personal vault (vault_backup.py) → sync personal
 # (gbrain-sync-vault.py) → [if company vault present: git pull + sync 'company'
 # source] → dream cycle.
 
@@ -95,35 +95,11 @@ if [ -f "$CONTROLE" ]; then
     echo "[controle] exit $?" >> "$LOG"
 fi
 
-# 1. Commit the personal vault first (sync is git-diff based → without a commit, edits are invisible).
-if cd "$VAULT" 2>/dev/null && [ -n "$(git status --porcelain 2>/dev/null)" ]; then
-    git add -A >> "$LOG" 2>&1
-    git -c user.email="brain@local" -c user.name="brain" commit -q -m "nightly $(date '+%Y-%m-%d')" >> "$LOG" 2>&1 \
-        && echo "[git] personal vault committed" >> "$LOG"
-fi
-# 1bis. Back up the vault off-machine. The vault is the only copy otherwise
-# (local commits aren't worth much if the disk dies). Best-effort: a remote may
-# be absent and a cron may lack creds — never block the cycle.
-# GIT_TERMINAL_PROMPT=0 so a missing credential fails fast instead of hanging.
-# A failed push is retried and logged with its real cause: nothing downstream
-# ever notices that origin fell behind.
-if cd "$VAULT" 2>/dev/null && git remote get-url origin >/dev/null 2>&1; then
-    if [ "$NET_OK" -ne 0 ]; then
-        echo "[git] vault push SKIPPED — no network (commits stay local, origin falls behind)" >> "$LOG"
-    else
-        for attempt in 1 2 3; do
-            if GIT_TERMINAL_PROMPT=0 git push origin HEAD >> "$LOG" 2>&1; then
-                echo "[git] vault pushed to origin (attempt $attempt)" >> "$LOG"
-                break
-            fi
-            if [ "$attempt" -eq 3 ]; then
-                echo "[git] vault push FAILED after 3 attempts — origin is now behind, see errors above" >> "$LOG"
-            else
-                sleep 60
-            fi
-        done
-    fi
-fi
+# 1. Commit the personal vault first (sync is git-diff based → without a commit, edits are invisible), then
+# back it up off-machine: the vault is the only copy otherwise (local commits aren't worth much if the disk
+# dies). A file with a key written in it stays out of both. Best-effort: never blocks the cycle.
+no_net=""; [ "$NET_OK" -eq 0 ] || no_net="--no-network"
+cd "$VAULT" 2>/dev/null && python3 -I "$HERE/vault_backup.py" "$VAULT" $no_net >> "$LOG" 2>&1
 # Import and embed are split on purpose (2026-07-16). `sync` with its built-in
 # embed fails on most files with "[embed(zeroentropyai:zembed-1)] Invalid JSON
 # response", reported as "N file(s) failed to parse" — a lie: the parse is fine.

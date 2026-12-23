@@ -8,6 +8,7 @@ rest in Profile/controle.md for the user to look at.
     controle.py annuler <ID>|derniere-nuit [--nuit RUN] [--essai]
     controle.py annuler S1-... --remettre-le-secret    puts a masked secret back in its note
     controle.py secret-change S1-...          the user changed that secret: stop saying so
+    controle.py pas-une-cle FILE [--toutes]   no key in that file, the user says: back it up
     controle.py statut | pause | reprendre | lecons
     controle.py gbrain [maintenant|reprendre]
 
@@ -16,8 +17,6 @@ rewrites history, never follows a link, never writes outside the vault and its
 own state folder. Exit code 0 unless it crashes.
 """
 import argparse
-import hashlib
-import hmac
 import json
 import os
 import re
@@ -34,7 +33,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _controle_rules as rules  # noqa: E402
 import _controle_judge as judge  # noqa: E402
 import _agents  # noqa: E402
+import _sans_secret as last_look  # noqa: E402
 from _headless_claude import which  # noqa: E402
+from _sans_secret import IDENT, NO_WINDOW, Git  # noqa: E402
 
 ENV_HELP = """environment (all optional):
   BRAIN_DIR            the vault (default ~/Documents/Brain); --brain wins
@@ -49,8 +50,6 @@ RUN_ID = re.compile(r"^\d{8}-\d{4}(-\d{1,2})?$")
 ACTION_ID = re.compile(r"^[A-Z][0-9]-\d{6}-\d{2,3}$")
 TRAILER = re.compile(r"^Brain-Controle-(Run|Action|Masque|Annule): (\S+)$", re.M)
 MASK_ID = re.compile(r"\[secret masqué par le contrôle · (S1-\d{6}-\d{2,3})\]")
-IDENT = ["-c", "user.email=brain@local", "-c", "user.name=brain"]
-NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 EDIT_GUARD = 600
 RUN_BUDGET = 20 * 60
 KEEP_RUNS = 30
@@ -101,10 +100,13 @@ POINT_TEXT = {
     "doublon_profil": "[[{n}]] et [[{m}]] ont exactement le même contenu. Je ne supprime rien dans Profile/ ni "
                       "Decisions/ : choisis laquelle garder.",
     "doublon_lie": "[[{n}]] est une copie exacte de [[{m}]], mais d'autres notes pointent vers elle : je l'ai gardée.",
+    "secret_ecarte": "Le fichier {rel} contient une clé ou un mot de passe : je l'ai laissé hors de la sauvegarde, il "
+                     "est intact. Dis « enlève la clé de ce fichier », il repartira la nuit suivante, ou « laisse-le "
+                     "dehors ».",
     "secret_cache": "Le fichier caché {rel} contient {x} secret{s} écrit{s} en clair. Je ne modifie pas les fichiers "
-                    "cachés : retire-le{s} toi-même (le cerveau est sauvegardé en ligne).",
+                    "cachés : retire-le{s} toi-même.",
     "fichier_secret": "Le fichier {rel} ressemble à un fichier de secrets. S'il contient une vraie clé, sors-le du "
-                      "cerveau : il est sauvegardé en ligne.",
+                      "cerveau.",
     "dossiers_casse": "Les dossiers {x} existent tous les deux : tes notes sont indexées deux fois. À regrouper à la "
                       "main (/controle t'explique comment).",
     "chemin_absent": "[[{n}]] parle de {x}, qui n'existe pas sur cet ordinateur.",
@@ -210,7 +212,7 @@ def home():
 
 
 def state_dir(opts):
-    return Path(opts.etat or os.environ.get("BRAIN_CONTROLE_DIR") or home() / ".brain-in-a-box" / "controle")
+    return Path(opts.etat or last_look.state_dir())
 
 
 def gbrain_dir():
@@ -324,35 +326,6 @@ class Lock:
         if self.held:
             self.f.close()
             self.f, self.held = None, False
-
-
-class Git:
-    def __init__(self, binary, cwd):
-        self.binary, self.cwd = binary, str(cwd)
-
-    def run(self, *args, data=None, timeout=60):
-        env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_LITERAL_PATHSPECS="1", GIT_EDITOR="true")
-        try:
-            p = subprocess.run([self.binary, "-C", self.cwd] + list(args), input=data, capture_output=True,
-                               timeout=timeout, env=env, creationflags=NO_WINDOW)
-        except subprocess.TimeoutExpired:
-            return 124, b"", b"timeout"
-        except OSError as e:
-            return 127, b"", str(e).encode()
-        return p.returncode, p.stdout, p.stderr
-
-    def ok(self, *args, **kw):
-        return self.run(*args, **kw)[0] == 0
-
-    def text(self, *args, **kw):
-        rc, out, _ = self.run(*args, **kw)
-        return out.decode("utf-8", "replace") if rc == 0 else None
-
-    def commit(self, message, paths=None):
-        args = IDENT + ["commit", "-q", "-F", "-"]
-        if paths:
-            args += ["--"] + list(paths)
-        return self.ok(*args, data=message.encode("utf-8"))
 
 
 def find_git(opts):
@@ -560,6 +533,7 @@ class Run:
         self.to_change = []
         self.explanations = []
         self.leftover = set()
+        self.left_out = set()             # files kept out of git: a key is written in them
         self.notes_count = 0
         self.exclusions = []
         self.gbrain_version = None
@@ -567,7 +541,7 @@ class Run:
     # ---- identifiers and fingerprints
 
     def fp(self, *parts):
-        return hmac.new(self.key, "\0".join(parts).encode("utf-8"), hashlib.sha256).hexdigest()
+        return last_look.fingerprint(self.key, *parts)
 
     def new_run_id(self):
         base = self.now.strftime("%Y%m%d-%H%M")
@@ -644,7 +618,8 @@ class Run:
         if self.git_ok:
             self.git_facts()
         an = rules.analyze(scan, self.ctx)
-        self.points += an.points
+        self.points += [p for p in an.points if p[0] not in ("secret_cache", "fichier_secret")
+                        or rules.nfc(p[1]) not in self.left_out]
         for level, code, x in an.alerts:
             self.alert(level, code, x)
         self.extra_checks(scan, profile)
@@ -699,8 +674,13 @@ class Run:
     def commit_notes(self):
         if not status_paths(self.git):
             return True
-        if not self.git.ok("add", "-A"):
+        left_out = last_look.stage(self.git, self.state.dir)
+        if left_out is None:
             return False
+        self.left_out = {rules.nfc(f) for f in left_out}
+        self.points += [("secret_ecarte", f, None) for f in left_out]
+        if self.git.ok("diff", "--cached", "--quiet"):
+            return True
         day = self.today.isoformat()
         msg = "nightly %s" % day if self.mode == "nuit" else "notes du %s (avant contrôle)" % day
         if self.masked_ids:
@@ -713,6 +693,7 @@ class Run:
         rc, out, _ = self.git.run("ls-files", "-z")
         if rc == 0:
             self.tracked = {rules.nfc(p) for p in out.decode("utf-8", "surrogateescape").split("\0") if p}
+            self.tracked -= self.left_out   # a fix would commit the file, and its key with it
         log = self.git.text("-c", "core.quotepath=off", "log", "--no-renames", "--name-only", "--format=@@%ct")
         last, first, when = {}, {}, None
         for line in (log or "").split("\n"):
@@ -1555,7 +1536,7 @@ class Run:
         # What the user wrote in the report since its last commit (answers, notes) goes
         # into git first: rewriting it must not lose a line (in pause too).
         if rel in (status_paths(self.git) or []) and not (
-                self.git.ok("add", "--", rel) and self.git.commit("notes avant rapport\n", [rel])):
+                last_look.stage(self.git, self.state.dir, rel) == [] and self.git.commit("notes avant rapport\n", [rel])):
             return None
         try:
             prev = rules.read_note(str(self.vault), rel)
@@ -1607,6 +1588,7 @@ class Undo:
         self.now = parse_now(opts.maintenant)
         self.essai = opts.essai
         self.put_back = opts.remettre_le_secret
+        self.left_out = []
         binary = find_git(opts)
         self.git = Git(binary, self.vault) if binary else None
 
@@ -1627,22 +1609,9 @@ class Undo:
         return bool(self.git.text("log", "-n", "1", "--format=%H", "--grep=^Brain-Controle-Annule: %s$" % aid))
 
     def prepare(self):
-        """Commits pending notes first; refuses when they hold a secret not masked yet."""
-        if self.essai:
-            return True
-        pending = status_paths(self.git)
-        if pending is None:
-            return False
-        if not pending:
-            return True
-        from _redact import find_secrets
-        for rel in pending:
-            n = rules.read_note(str(self.vault), rel) if rel.lower().endswith(".md") else None
-            if n is not None and find_secrets(n.text):
-                self.say("Des notes pas encore enregistrées contiennent un mot de passe ou une clé : lance d'abord "
-                         "« controle maintenant », puis recommence l'annulation.")
-                return False
-        return self.git.ok("add", "-A") and self.git.commit("notes avant annulation\n")
+        """Commits the pending notes first. Those that hold a key stay as they are: the undo leaves them alone."""
+        self.left_out = last_look.save(self.git, "notes avant annulation", self.state.dir)
+        return self.left_out is not None
 
     def run_one(self, aid):
         action = self.find_action(aid)
@@ -1655,10 +1624,9 @@ class Undo:
         if self.undone(aid):
             self.say("La correction %s est déjà annulée." % aid)
             return 0
-        files = (self.git.text("show", "--name-only", "--format=", sha) or "").split()
         if self.essai:
             self.say("J'annulerais la correction %s (%s), qui a touché : %s." % (
-                aid, rules.TYPE_NAMES.get(aid[:2], aid[:2]), ", ".join(safe_name(f) for f in files)))
+                aid, rules.TYPE_NAMES.get(aid[:2], aid[:2]), ", ".join(safe_name(f) for f in self.touched(sha))))
             return 0
         if not self.prepare():
             return 1
@@ -1667,7 +1635,20 @@ class Undo:
             self.refuse(action)
         return 0 if result == "ok" else 1
 
+    def touched(self, sha):
+        return (self.git.text("show", "-z", "--name-only", "--format=", sha) or "").split("\0")[:-1]
+
+    def holds_a_key(self, files):
+        """Says which of these notes was left out of the commit made just before: git undoes nothing in it."""
+        held = [f for f in files if f in self.left_out]
+        if held:
+            self.say("La note %s contient un autre mot de passe ou une autre clé, pas encore masqué : lance d'abord "
+                     "« controle maintenant », puis recommence l'annulation." % safe_name(held[0]))
+        return bool(held)
+
     def revert(self, aid, sha):
+        if self.holds_a_key(self.touched(sha)):
+            return "main"
         rc = self.git.run(*(IDENT + ["revert", "--no-commit", sha]))[0]
         if rc != 0:
             self.git.run(*(IDENT + ["revert", "--abort"]))
@@ -1710,6 +1691,8 @@ class Undo:
                      "--remettre-le-secret." % (aid, warning))
             return 1
         if not self.prepare():
+            return 1
+        if self.holds_a_key([rel]):
             return 1
         note = rules.read_note(str(self.vault), rel)
         if note is None:
@@ -1807,7 +1790,7 @@ class Undo:
         profile = next((p for p in ("Profile", "Profil") if (self.vault / p).is_dir()), "Profile")
         rel = profile + "/controle.md"
         note = rules.read_note(str(self.vault), rel)
-        if note is None:
+        if note is None or rel in self.left_out:
             return
         text = note.text.rstrip("\n") + "\n\n## Annulé le %s\n\nJ'ai défait %d correction%s de la nuit %s%s.\n" % (
             self.now.strftime("%d/%m/%Y"), len(ok), plural(len(ok)), run,
@@ -1916,6 +1899,34 @@ def cmd_secret_changed(opts):
     return 0
 
 
+def cmd_not_a_key(opts):
+    """What was taken for a key in this file is not one, the user says: accepted from now on, wherever it is. Of
+    several, one may be real: they are accepted together only when that is asked."""
+    state, vault = State(state_dir(opts)), str(vault_dir(opts))
+    path = os.path.realpath(os.path.join(vault, opts.cible or ""))
+    if not os.path.isfile(path) or not rules.inside(path, vault):
+        print("Donne un fichier du cerveau, par son chemin (ex. « Projects/export.csv »).")
+        return 1
+    with open(path, "rb") as f:
+        text = last_look.text_of(f.read(last_look.READ_MAX))
+    state.ensure()
+    key, white = state.key(), state.load("blanche.json", {})
+    fine = last_look.said_fine(state.dir, "valeur")
+    values = {v for v in last_look.secret_values(path, text) if not fine(v)}
+    if len(values) > 1 and not opts.toutes:
+        lines = sorted({text.count("\n", 0, text.find(v)) + 1 for v in values if v in text})
+        print("%d valeurs de ce fichier ressemblent à une clé ou à un mot de passe (lignes %s%s). Regarde-les toutes : "
+              "si aucune n'en est une, relance avec --toutes." % (
+                  len(values), ", ".join(map(str, lines[:20])), "…" if len(lines) > 20 else ""))
+        return 1
+    for value in values:
+        white[last_look.fingerprint(key, "valeur", value)] = parse_now(opts.maintenant).date().isoformat()
+    state.save("blanche.json", white)
+    print("C'est noté (%d valeur%s) : ce fichier repart avec la sauvegarde dès la nuit prochaine." % (
+        len(values), plural(len(values))))
+    return 0
+
+
 def cmd_lessons(opts):
     vault = vault_dir(opts)
     profile = next((p for p in ("Profile", "Profil") if (vault / p).is_dir()), "Profile")
@@ -2005,6 +2016,9 @@ def parser():
         sub.add_parser(name, parents=[common], help=text)
     p = sub.add_parser("secret-change", parents=[common], help="the user changed a secret git already had (S1-...)")
     p.add_argument("cible", nargs="?")
+    p = sub.add_parser("pas-une-cle", parents=[common], help="a file left out of the backup holds no key: back it up")
+    p.add_argument("cible", nargs="?", metavar="FILE")
+    p.add_argument("--toutes", action="store_true", help="none of the values it names is a key")
     p = sub.add_parser("gbrain", parents=[common], help="gbrain's version and updates")
     p.add_argument("cible", nargs="?", choices=["maintenant", "reprendre"])
     return ap
@@ -2031,6 +2045,8 @@ def main(argv=None):
         return cmd_lessons(opts)
     if opts.cmd == "secret-change":
         return cmd_secret_changed(opts)
+    if opts.cmd == "pas-une-cle":
+        return cmd_not_a_key(opts)
     if opts.cmd == "gbrain":
         return cmd_gbrain(opts)
     parser().print_help()

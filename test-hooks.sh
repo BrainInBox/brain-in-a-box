@@ -655,7 +655,7 @@ assert "« ## Langue »" in text, "soul.md's language under a heading _langue.py
 assert "else `~/Brain`" in (repo / "engine" / "CLAUDE.global.template.md").read_text(encoding="utf-8")
 assert "- Path B only: your global instructions" in before and "On Path A, leave it" in before
 assert "~/.claude/CLAUDE.md" not in path_a
-assert 'git -C "<brain>" add -A && git -C "<brain>" commit' in text and "git add -A" not in text
+assert '_sans_secret.py "<brain>"' in text and "add -A" not in text, "saved with the look for keys"
 skeleton = (repo / "vault-skeleton" / "CLAUDE.md").read_text(encoding="utf-8")
 assert skeleton.startswith("> Cette note est pour Claude. Pour toi : ouvre « Commence ici ».\n"), "Obsidian lists CLAUDE first"
 PY
@@ -665,31 +665,40 @@ echo "════ 9) gbrain-nightly — night check, then commit; waits for the
 # stubbed. python3 (the DNS probe, and the night check) and sleep are shadowed
 # through ~/.bun/bin, which comes first on the nightly's PATH: a dead resolver is
 # faked without waiting 5 min, no real DNS is needed, and the check (controle.py,
-# tested in engine/tests) only records how it was called and exits with $3.
+# tested in engine/tests) only records how it was called and exits with $3. The
+# backup (vault_backup.py) is the real one, without its wait between two tries.
 # Under each shell that starts it: zsh (launchd, macOS), bash (systemd and cron, Linux).
 NIGHT_SHELLS="bash"; command -v zsh >/dev/null 2>&1 && NIGHT_SHELLS="zsh bash"
+REAL_PY="$(command -v python3)"
+backup_to() { cp "$REPO"/engine/hooks/{vault_backup,_sans_secret,_redact,_vault_write,_headless_claude}.py "$1/"; }
+FAKE_KEY="sk-ant-api03-$(printf 'A1b2C3d4%.0s' 1 2 3 4 5 6)"
 nightly_run() {   # $1 = probe exit code (0 = network up), $2 = vault remote ("" = a local bare repo), $3 = check's exit code
   NH="$(mktemp -d "${TMPDIR:-/tmp}/biab-nightly.XXXXXX")"
   mkdir -p "$NH/.bun/bin" "$NH/.gbrain" "$NH/nightly" "$NH/Documents/Brain"
   printf '#!/bin/sh\necho "gbrain $1" >> "$HOME/gbrain-calls"\n[ -z "$CLAUDE_CODE_OAUTH_TOKEN" ] || echo "gbrain $1" >> "$HOME/gbrain-saw-token"\nexit 0\n' > "$NH/.bun/bin/gbrain"
   printf '#!/bin/sh\nexit 0\n' > "$NH/.bun/bin/sleep"
-  printf '#!/bin/sh\ncase "$*" in *controle.py*) echo "$*" >> "$HOME/controle.calls"; exit %s;; esac\nexit %s\n' \
-    "${3:-0}" "$1" > "$NH/.bun/bin/python3"
+  printf '#!/bin/sh\ncase "$*" in *controle.py*) echo "$*" >> "$HOME/controle.calls"; exit %s;; *vault_backup.py*) exec "%s" "$@" --wait 0;; esac\nexit %s\n' \
+    "${3:-0}" "$REAL_PY" "$1" > "$NH/.bun/bin/python3"
   printf '#!/bin/sh\nexit 0\n' > "$NH/nightly/gbrain-selfupdate.sh"
-  cp "$REPO/engine/nightly/gbrain-nightly.sh" "$REPO/engine/hooks/controle.py" "$NH/nightly/"
+  cp "$REPO/engine/nightly/gbrain-nightly.sh" "$REPO/engine/hooks/controle.py" "$NH/nightly/"; backup_to "$NH/nightly"
   chmod +x "$NH/.bun/bin/"* "$NH/nightly/"*.sh
   git init -q --bare "$NH/remote.git"
   git -C "$NH/Documents/Brain" init -q
   git -C "$NH/Documents/Brain" remote add origin "${2:-$NH/remote.git}"
-  echo note > "$NH/Documents/Brain/a.md"
-  CLAUDE_CODE_OAUTH_TOKEN=canari-claude-token HOME="$NH" "$NSH" "$NH/nightly/gbrain-nightly.sh" 2>/dev/null
+  echo note > "$NH/Documents/Brain/a.md"; printf 'site,login\nbank,%s\n' "$FAKE_KEY" > "$NH/Documents/Brain/export.csv"
+  # LC_ALL: git writes "fatal:" in the log, whatever the machine's language.
+  LC_ALL=C CLAUDE_CODE_OAUTH_TOKEN=canari-claude-token HOME="$NH" "$NSH" "$NH/nightly/gbrain-nightly.sh" 2>/dev/null
   NLOG="$NH/.gbrain/nightly.log"
 }
 first(){ grep -n -m1 -- "$1" "$NLOG" | cut -d: -f1; }
 for NSH in $NIGHT_SHELLS; do
 nightly_run 0 ""
-grep -q "vault pushed to origin (attempt 1)" "$NLOG" && git --git-dir="$NH/remote.git" rev-parse -q --verify HEAD >/dev/null \
-  && ok "$NSH: network up: vault committed and pushed" || no "$NSH: network up: vault not pushed"
+grep -q "vault pushed to origin (attempt 1)" "$NLOG" && [ "$(git --git-dir="$NH/remote.git" ls-tree -r --name-only HEAD)" = a.md ] \
+  && ok "$NSH: network up: vault committed and pushed, but the file with a key in it" || no "$NSH: network up: pushed $(git --git-dir="$NH/remote.git" ls-tree -r --name-only HEAD 2>&1 | tr '\n' ' ')"
+grep -q "$FAKE_KEY" "$NH/Documents/Brain/export.csv" && ! grep -qF "$FAKE_KEY" "$NLOG" \
+  && echo '{"source": "startup"}' | env -u CLAUDE_CODE_ENTRYPOINT -u BRAIN_DIR -u BRAIN_CONTROLE_DIR HOME="$NH" python3 "$HB/controle-sessionstart.py" \
+    | python3 -c 'import json,sys; assert "Le fichier export.csv contient une clé" in json.load(sys.stdin)["systemMessage"]' \
+  && ok "$NSH: that file stays as it was, and the morning names it" || no "$NSH: the file left out was changed, or the morning says nothing"
 [ "$(cat "$NH/controle.calls" 2>/dev/null)" = "-I $(cd "$NH/nightly" && pwd -P)/controle.py nuit --brain $NH/Documents/Brain" ] \
   && [ -n "$(first '^\[controle\] exit 0$')" ] && [ "$(first '^\[controle\] exit')" -lt "$(first 'vault pushed')" ] \
   && ok "$NSH: night check: python -I controle.py nuit on the vault, '[controle] exit 0' logged before the push" || no "$NSH: night check not run as expected: $(cat "$NH/controle.calls" 2>/dev/null)"
@@ -697,7 +706,7 @@ grep -q "gbrain embed" "$NH/gbrain-calls" 2>/dev/null && [ ! -f "$NH/gbrain-saw-
   && ok "$NSH: nightly: gbrain never gets a CLAUDE_CODE_OAUTH_TOKEN the job was started with" || no "$NSH: nightly: gbrain got the Claude token ($(tr '\n' ' ' < "$NH/gbrain-saw-token"))"
 rm -rf "$NH"
 nightly_run 0 "" 1
-grep -q '^\[controle\] exit 1$' "$NLOG" && [ -z "$(git -C "$NH/Documents/Brain" status --porcelain)" ] \
+grep -q '^\[controle\] exit 1$' "$NLOG" && [ "$(git -C "$NH/Documents/Brain" status --porcelain)" = "?? export.csv" ] \
   && grep -q "vault pushed to origin (attempt 1)" "$NLOG" && git --git-dir="$NH/remote.git" rev-parse -q --verify HEAD >/dev/null \
   && ok "$NSH: night check crashed (exit 1): the vault is still committed and pushed" || no "$NSH: a crashed night check stopped the commit or the push"
 rm -rf "$NH"
@@ -789,7 +798,7 @@ sv_home taken; mkdir -p "$V" "$T/elsewhere"; sv_sources "default $CD 0" "vault $
 # that imported the vault into gbrain's folder is repaired by the next 04:00 run.
 sv_home nightly; mkdir -p "$T/nightly" "$V"; sv_sources "default $CD 1"; sv_pages default a; sv_pages vault a
 printf '#!/bin/sh\nexit 0\n' > "$T/.bun/bin/sleep"; printf '#!/bin/sh\nexit 0\n' > "$T/nightly/gbrain-selfupdate.sh"
-cp "$REPO/engine/nightly/gbrain-nightly.sh" "$REPO/engine/nightly/gbrain-sync-vault.py" "$T/nightly/"
+cp "$REPO/engine/nightly/gbrain-nightly.sh" "$REPO/engine/nightly/gbrain-sync-vault.py" "$T/nightly/"; backup_to "$T/nightly"
 chmod +x "$T/.bun/bin/sleep" "$T/nightly/"*
 ( cd "$V" && git init -q && echo note > a.md )
 HOME="$T" bash "$T/nightly/gbrain-nightly.sh" 2>/dev/null   # zsh: section 9
@@ -932,7 +941,7 @@ for c in query search; do [ "$(cat "$GW/cwd-$c" 2>/dev/null)" = "$mine" ] || bad
 NW="$H/nightly-home"; NV="$NW/Brain"; NWB="$NW/.claude/hooks/brain"; GIT="$(command -v git)"
 mkdir -p "$NW/.bun/bin" "$NW/.brain-search" "$NV" "$NWB"
 cp "$BS" "$NW/.brain-search/"; echo gbrain > "$NW/.brain-search/engine"
-cp "$REPO/engine/nightly/windows-nightly.py" "$NWB/"
+cp "$REPO/engine/nightly/windows-nightly.py" "$NWB/"; backup_to "$NWB"
 printf '#!/usr/bin/env bash\necho "gbrain $*" >> "$HOME/gbrain-calls"\n[ -z "$CLAUDE_CODE_OAUTH_TOKEN" ] || echo "gbrain $1" >> "$HOME/gbrain-saw-token"\n' > "$NW/.bun/bin/gbrain"; chmod +x "$NW/.bun/bin/gbrain"
 for st in gbrain_update:0 controle:3; do
   cat > "$NWB/${st%:*}.py" <<STUB
@@ -948,12 +957,13 @@ sys.exit(${st#*:})
 STUB
 done
 ( cd "$NV" && git init -q && printf '# A\n' > a.md && git add -A && git -c user.email=t@t -c user.name=t commit -qm init )
-printf '# Lighthouse\n\nThe keeper logs every storm.\n' > "$NV/lighthouse.md"
+printf '# Lighthouse\n\nThe keeper logs every storm.\n' > "$NV/lighthouse.md"; echo "$FAKE_KEY" > "$NV/.env"
+git init -q --bare "$NW/remote.git"; git -C "$NV" remote add origin "$NW/remote.git"
 nightly_win(){ env -u BUN_INSTALL -u GBRAIN_HOME HOME="$NW" FAKE_API_KEY=canari CLAUDE_CODE_OAUTH_TOKEN=canari-claude-token GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader \
   GIT_CONFIG_VALUE_0="Authorization: Bearer canari" BRAIN_SEARCH_INDEX="$NW/index.json" python3 "$NWB/windows-nightly.py" --brain "$NV" --git "$GIT"; }
 nightly_win
-[ -z "$(git -C "$NV" status --porcelain)" ] && git -C "$NV" log -1 --format=%s | grep -q nightly \
-  && ok "windows nightly: commits the day's notes, even though the night check crashed" || no "windows nightly: vault not committed"
+[ "$(git -C "$NV" status --porcelain)" = "?? .env" ] && git --git-dir="$NW/remote.git" log -1 --format=%s | grep -q nightly \
+  && ok "windows nightly: saves and sends the day's notes, but the file with a key in it, even though the night check crashed" || no "windows nightly: vault not saved or not sent"
 [ "$(cat "$NW/steps" 2>/dev/null)" = "$(printf 'gbrain_update isolated=1 dirty=1 secret=0 args=--log %s --git %s\ncontrole isolated=1 dirty=1 secret=0 args=nuit --brain %s --git %s' "$NW/.gbrain/nightly.log" "$GIT" "$NV" "$GIT")" ] \
   && ok "windows nightly: gbrain update, then the night check, before the commit (python -I, no credential)" \
   || { no "windows nightly: update/check not run as expected"; cat "$NW/steps" 2>/dev/null; }
@@ -1703,9 +1713,22 @@ else
 fi
 grep -q "cd $IX/home/Documents/Brain && claude" "$IX/out-default" \
   && ok "e2e: nothing chosen: the onboarding opens Claude in the vault" || no "e2e: default onboarding line lost"
+EV="$IX/home/Documents/Brain"
+[ "$(mode "$EV")" = 700 ] && grep -qx '\.trash/' "$EV/.gitignore" \
+  && ok "e2e: a new vault is its owner's alone, and what they delete in Obsidian stays out of git" \
+  || no "e2e: new vault: rights $(mode "$EV"), .gitignore: $(tr '\n' ' ' < "$EV/.gitignore")"
 [ "$(grep '^test-hooks.sh ' "$IX/calls-default")" = "test-hooks.sh BIAB_FROM_INSTALL=1" ] \
   && ok "e2e: install.sh runs test-hooks.sh once, last, telling it to leave this section out" \
   || no "e2e: install.sh runs test-hooks.sh with this section: $(grep '^test-hooks.sh ' "$IX/calls-default")"
+
+# A vault already there, a key written in one of its files: neither of install.sh's two commits takes that file.
+ixhome; mkdir -p "$EV/Profile"; chmod 755 "$EV"; echo note > "$EV/a.md"
+printf 'site,login\nbank,%s\n' "$FAKE_KEY" | tee "$IX/export.csv" > "$EV/export.csv"
+ixrun "$KIT"; rc=$?
+[ "$rc" = 0 ] && [ "$(git -C "$EV" log --format= --name-only | sort -u | tr '\n' ' ')" = ".gitignore a.md " ] \
+  && cmp -s "$EV/export.csv" "$IX/export.csv" && [ "$(mode "$EV")" = 755 ] \
+  && ok "e2e: a vault already there: saved but the file with a key in it, left as it was; the folder's rights too" \
+  || no "e2e: a vault already there (rc $rc): rights $(mode "$EV"), saved: $(git -C "$EV" log --format= --name-only | tr '\n' ' ')"
 
 # Claude chosen, on the command line or through the app's variable: the same install, one file
 # and one line more.

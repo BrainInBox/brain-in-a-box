@@ -14,6 +14,8 @@ Format inspired by [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **`brain-verify`**: a real question to the memory, whose page must come back; run at the end of every install, whose last lines say so when it does not answer, and every night by the terrain. It also says how much of the vault can be found by meaning.
 
 ### Fixed
+- **A key stays out of the backup** (`engine/hooks/_sans_secret.py`, `engine/hooks/vault_backup.py`, both nightlies, `controle.py`, `install.sh`, `install.ps1`): before every commit of the vault, each changed text file is looked at, a `.env` or a browser's export of passwords like a note (Word, Excel and PDF files are not read). One with a key or a password written in it stays out, untouched on the disk; the rest is saved, and the morning names the file and what to say to put it right, or to leave it out for good. A key `origin` already has is named once: that key is to be changed. A repository anyone can read is refused, and the morning says so. `_redact.py` holds the one list of key formats, longer than before. A file that holds no key after all: `controle.py pas-une-cle <file>`.
+- **A new brain opens for its owner alone** (Mac, Linux), and what Obsidian puts in its trash stays out of git (`vault-skeleton/.gitignore`).
 - `gbq query` said nothing, as if it had succeeded, when gbrain warned on stderr before its results: the warning started the 3 seconds after which a silent gbrain is stopped. Only its results count now, and a search cut short exits 124.
 
 ### Added, with the app

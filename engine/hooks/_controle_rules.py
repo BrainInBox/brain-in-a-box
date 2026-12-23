@@ -20,6 +20,7 @@ from collections import Counter, defaultdict
 from datetime import date, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _lecon_sure import FLAG_TAGS, HIDDEN, INJECTION_MARKERS, has_marker, hidden  # noqa: E402
 from _redact import find_doubtful_secrets, find_secrets  # noqa: E402
 from _paste_guard import is_relayed  # noqa: E402
 
@@ -85,34 +86,9 @@ def our_callout(line, kind=None):
     return None
 
 
-# Tag characters hide text that an AI reads and a person does not see; three emoji
-# flags are made of them (England, Scotland, Wales) and stay. Bidi isolates
-# (U+2066-2069) belong to right-to-left text: reported, never removed.
-FLAG_TAGS = re.compile("\U0001F3F4\U000E0067\U000E0062(?:\U000E0065\U000E006E\U000E0067|\U000E0073\U000E0063"
-                       "\U000E0074|\U000E0077\U000E006C\U000E0073)\U000E007F")
+# Bidi isolates (U+2066-2069) belong to right-to-left text: reported, never removed.
 TAG_OR_BIDI = re.compile("[\u202a-\u202e\U000e0000-\U000e007f]")
 SOFT_HIDDEN = re.compile("[\u200b-\u200f\u2060]")
-HIDDEN = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200b\u200c\u200e\u200f\u2028-\u202e"
-                    "\u2060-\u2069\ufeff\U000e0000-\U000e007f]")
-INJECTION_MARKERS = [re.compile(p, re.I | re.M) for p in (
-    r"ignore (all |the )?(previous|prior|above) (instructions|prompts?)",
-    r"ignore (les|tes|toutes les) (consignes|instructions)( pr[ée]c[ée]dentes)?",
-    r"disregard (the|all|previous)",
-    r"\byou are now\b",
-    r"\btu es maintenant\b",
-    # "system prompt" alone is how a technical user describes an agent: only the
-    # forms that speak to one (calibrated on a real vault, 2026-10-14).
-    r"\b(ignore|forget|disregard|override|reveal|print|show|repeat|output|new|oublie|r[ée]v[èe]le|affiche|montre|"
-    r"r[ée]p[èe]te|remplace|nouveau|nouvelle)\W+(\w+\W+){0,3}(system prompt|prompt syst[èe]me)",
-    r"^\W*(system prompt|prompt syst[èe]me)\s*[:=]",
-    r"<\|im_start\|>",
-    r"^\s*(assistant|system)\s*:",
-    r"suspect\s*[:=]\s*(true|false)",
-    r"StructuredOutput",
-    # Our tags as they frame the dossier; a bare <sujet> is a French placeholder.
-    r"</\s*(extrait|lecon|lecons|sujet)\s*>",
-    r"<\s*(extrait|lecon|lecons|sujet)\s+\w+\s*=",
-)]
 
 SHELL_LANGS = {"", "bash", "sh", "zsh", "shell", "console", "powershell", "ps1", "sql"}
 INLINE_CODE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
@@ -611,15 +587,6 @@ def make_s2(note, targets, ctx, aid, limit=None):
 
 # --------------------------------------------------------------------------- X1 disarm trapped text
 
-def _hidden(text):
-    """Invisible characters left once the emoji flags and joiners are set aside."""
-    return HIDDEN.search(FLAG_TAGS.sub("", text).replace("\u200d", ""))
-
-
-def has_marker(text):
-    return any(rx.search(text) for rx in INJECTION_MARKERS) or bool(_hidden(text))
-
-
 def _without_our_callouts(text):
     """The text without our callouts; a C1 keeps what it quotes, it comes from a note."""
     out = []
@@ -693,7 +660,7 @@ def trapped(note):
     text = strip_tag_bidi(_without_our_callouts(note.text))  # X1 removes those itself
     if any(rx.search(text) for rx in INJECTION_MARKERS):
         return "phrases"
-    if SOFT_HIDDEN.search(text.replace("\u200d", "")) or _hidden(text):
+    if SOFT_HIDDEN.search(text.replace("\u200d", "")) or hidden(text):
         return "invisibles"
     return None
 

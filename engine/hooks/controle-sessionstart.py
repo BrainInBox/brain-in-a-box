@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""SessionStart: one line about the night check and gbrain's updates, at most, then the brain.
+"""SessionStart: one line about the night (its check, its backup, gbrain's updates), at most, then the brain.
 
-The night check's line. Reads two state files: etat.json, written by controle.py in
-~/.brain-in-a-box/controle (or $BRAIN_CONTROLE_DIR), and last-update.json,
-written by gbrain_update.py in ~/.gbrain (or $GBRAIN_HOME/.gbrain). Never the
-vault, never the network, never Claude. The line is made of fixed sentences
-with numbers and checked version strings in them: no text from a note, nor
-from Claude, can reach the session through it.
+The night's line. Reads three state files: etat.json, written by controle.py, and
+sauvegarde.json, written by vault_backup.py, in ~/.brain-in-a-box/controle (or
+$BRAIN_CONTROLE_DIR), and last-update.json, written by gbrain_update.py in ~/.gbrain
+(or $GBRAIN_HOME/.gbrain). Never the network, never Claude. The line is made of fixed
+sentences with numbers, checked version strings and the names of two files at most in
+them: no text from a note, nor from Claude, can reach the session through it.
 
 The dead man's switches are computed here, from the time of each job's last
 success: a job that stopped running is seen even when nothing runs to say so.
@@ -19,7 +19,7 @@ gbrain-selfupdate.sh of the user's own, as in gbrain-update-check.py.
 
 A green or orange line is shown once per run, a red one once a day while its
 cause lasts (shown.json, next to etat.json), in whichever session starts first,
-Claude Code's or Codex's. Silent when the session is resumed, cleared or compacted.
+whatever its agent. Silent when the session is resumed, cleared or compacted.
 
 The brain, in every session wherever it starts (the vault's CLAUDE.md is read only in the vault):
 where the notes are (BRAIN_DIR, else ~/Documents/Brain, else ~/Brain), the language to speak (a
@@ -197,6 +197,46 @@ def update_lines(info, now):
     return reds
 
 
+def named(files):
+    """The first two files, as the person reads them. A file's name can come from a web page (a clipped note):
+    one that speaks to an AI is not said."""
+    from _lecon_sure import held_back
+    from _vault_write import clean_item
+    said = []
+    for f in files[:2]:
+        name = re.sub("[«»“”]", "'", clean_item("/" + f, 1000))[1:]   # "/": "1. Projects" is no list to clean
+        if len(name) > 80:
+            name = "…" + name[-79:]
+        said.append("(nom masqué)" if held_back(f) or not name else name)
+    rest = len(files) - 2
+    return " et ".join(said) if rest <= 0 else "%s et %d autre%s" % (", ".join(said), rest, s(rest))
+
+
+def backup_lines(known, told):
+    """Reds from sauvegarde.json. A key that already left is said once: told is how many of `partis` were."""
+    reds = []
+    gone, out = ([f for f in known.get(k) or [] if isinstance(f, str)] for k in ("partis", "ecartes"))
+    if known.get("public") is True:
+        reds.append(("public", "N'importe qui peut lire le dépôt en ligne de ton cerveau : je n'y envoie plus rien. "
+                               "Dis-moi “rends-le privé”, puis change les clés et les mots de passe qui y étaient."))
+    gone = gone[told:]
+    if len(gone) == 1:
+        reds.append(("partis", "La clé dans %s est déjà partie avec la sauvegarde : change-la là où tu l'as créée."
+                     % named(gone)))
+    elif gone:
+        reds.append(("partis", "Les clés dans %s sont déjà parties avec la sauvegarde : change-les là où tu les as "
+                               "créées." % named(gone)))
+    if len(out) == 1:
+        reds.append(("ecartes", "Le fichier %s contient une clé ou un mot de passe : je l'ai laissé hors de ta "
+                                "sauvegarde, il est intact. Dis-moi “enlève la clé de ce fichier” et il repartira la "
+                                "nuit prochaine, ou “laisse-le dehors”." % named(out)))
+    elif out:
+        reds.append(("ecartes", "%d fichiers contiennent une clé ou un mot de passe (%s) : je les ai laissés hors de "
+                                "ta sauvegarde, ils sont intacts. Dis-moi “enlève les clés de ces fichiers” et ils "
+                                "repartiront la nuit prochaine, ou “laisse-les dehors”." % (len(out), named(out))))
+    return reds
+
+
 def write_shown(path, shown):
     fd, tmp = tempfile.mkstemp(prefix=".shown-", dir=os.path.dirname(path))
     try:
@@ -299,17 +339,18 @@ def brain_context(home, room=CONTEXT_MAX):
 
 
 def check_part(home):
-    """(the night check's sentence for Claude, the text shown to the person or None), or None
-    when there is nothing to say. Each line once: shown.json."""
+    """(the night's sentence for the agent, the text shown to the person or None), or None when
+    there is nothing to say. Each line once: shown.json."""
     state = os.environ.get("BRAIN_CONTROLE_DIR") or os.path.join(home, ".brain-in-a-box", "controle")
     gbrain = os.path.join(os.environ.get("GBRAIN_HOME", "").strip() or home, ".gbrain")
     etat = read_json(os.path.join(state, "etat.json"))
     info = read_json(os.path.join(gbrain, "last-update.json"))
-    reds, line, run = check_lines(etat, datetime.now(), home)
-    reds += update_lines(info, datetime.now(timezone.utc))
-
+    backup = read_json(os.path.join(state, "sauvegarde.json")) or {}
     shown_path = os.path.join(state, "shown.json")
     shown = read_json(shown_path) or {}
+
+    reds, line, run = check_lines(etat, datetime.now(), home)
+    reds = backup_lines(backup, num(shown.get("partis"))) + reds + update_lines(info, datetime.now(timezone.utc))
     seen = shown.get("rouge") if isinstance(shown.get("rouge"), dict) else {}
     today = datetime.now().strftime("%Y-%m-%d")
     parts = [(k, text) for k, text in reds if seen.get(k) != today]
@@ -321,6 +362,8 @@ def check_part(home):
     for k, _ in parts:
         if k == "run":
             shown["run"] = run
+        elif k == "partis":
+            shown[k] = len(backup[k])
         else:
             seen[k] = today
     shown["rouge"] = {k: v for k, v in seen.items() if k in {r for r, _ in reds}}
@@ -346,8 +389,8 @@ def main():
     if os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "sdk-cli":
         return
     payload = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace") or "{}")
+    sys.path.insert(0, HERE)
     if sys.argv[1:] == ["--agent", "codex"]:
-        sys.path.insert(0, HERE)
         import _agents
         if not _agents.codex_hook("controle-sessionstart", payload):
             return

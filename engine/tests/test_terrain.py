@@ -734,8 +734,8 @@ class MergeGuard(unittest.TestCase):
         return p.returncode, p.stdout.decode() + p.stderr.decode()
 
     @unittest.skipIf(sys.platform == "win32", "the check runs on ubuntu-latest")
-    def test_a_fix_of_the_night_check_with_a_new_test_passes(self):
-        rc, said = self.garde([("engine/hooks/_controle_rules.py", "", 3), ("engine/tests/test_controle.py", "", 0),
+    def test_a_fix_of_a_hook_with_a_new_test_passes(self):
+        rc, said = self.garde([("engine/hooks/session-recap.py", "", 3), ("engine/tests/test_session_recap.py", "", 0),
                                ("engine/tests/test_nouveau.py", "", 0, "added"), ("docs/terrain-bugs.md", "", 0),
                                ("engine/tests/fake_claude.py", "", 0)])
         self.assertEqual(rc, 0, said)
@@ -754,6 +754,7 @@ class MergeGuard(unittest.TestCase):
     def test_the_maintainers_paths_or_a_weakened_test_go_red(self):
         for files in ([("install.ps1", "", 1)], [(".github/workflows/terrain.yml", "", 0)],
                       [("engine/nightly/gbrain-nightly.sh", "", 0)], [("engine/hooks/_redact.py", "", 2)],
+                      [("engine/hooks/controle.py", "", 1)], [("vault-skeleton/CLAUDE.md", "", 0)],
                       [("docs/terrain-agent.md", "", 1)], [("engine/hooks/x.py", "engine/hooks/_headless_claude.py", 0)],
                       [("engine/tests/test_controle.py", "", 1)], [("test-hooks.sh", "", 4)],
                       [("docs/%d.md" % i, "", 0) for i in range(300)]):

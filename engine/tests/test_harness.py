@@ -93,6 +93,20 @@ class Bridge(Home):
         self.assertEqual(self.ask("antigravity", {**say, "conversationId": "a2", "lastUserInput": "x"}), {})
         self.assertEqual(self.journal().count("sid:`"), 1)
 
+    def test_what_the_night_has_to_tell_the_person_reaches_every_agent(self):
+        state = self.home / ".brain-in-a-box" / "controle"
+        plugin = {"session_id": "s1", "prompt": "bonjour", "cwd": "/srv/x", "start": True}
+        for agent, payload in (
+                ("hermes", plugin), ("opencode", plugin),
+                ("gemini", {"hook_event_name": "SessionStart", "session_id": "g1", "cwd": "/srv/x", "source": "startup"}),
+                ("antigravity", {"conversationId": "a1", "lastUserInput": "bonjour", "cwd": "/srv/x"})):
+            with self.subTest(agent):
+                shutil.rmtree(state, ignore_errors=True)
+                state.mkdir(parents=True)
+                (state / "sauvegarde.json").write_text('{"ecartes": ["export.csv"]}', encoding="utf-8")
+                self.assertIn("Le fichier export.csv contient une clé",
+                              json.dumps(self.ask(agent, payload), ensure_ascii=False))
+
     def test_silent_without_a_person_and_on_anything_unexpected(self):
         whole = {"session_id": "s1", "prompt": WRONG, "cwd": "/srv/x", "start": True}
         self.assertEqual(self.ask("hermes", whole, BRAIN_HEADLESS="1"), {})
